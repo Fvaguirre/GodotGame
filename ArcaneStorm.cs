@@ -20,6 +20,7 @@ public partial class ArcaneStorm : Node3D
     public void Init(Player caster, Vector3 pos, float radius, float dur, bool remote, bool mod, int tier,
                      float baseDmg, float hpScale, float bossCapMul, float critChance, float critMul)
     {
+        VfxPlay.Add("fx_arcane_storm", pos, DamageTypes.Col(DamageType.Arcane), radius, dur);
         _caster = caster; _pos = pos; _radius = radius; _dur = dur; _remote = remote; _mod = mod; _tier = tier;
         _baseDmg = baseDmg; _hpScale = hpScale; _bossCapMul = bossCapMul; _critChance = critChance; _critMul = critMul;
         GlobalPosition = pos;
@@ -112,7 +113,7 @@ public partial class ArcaneStorm : Node3D
         float dmg = _baseDmg + hpBonus;
         bool crit = GD.Randf() < _critChance;
         if (crit) dmg *= _critMul;
-        e.Hurt(dmg, DamageType.Arcane, true, crit);
+        Game.HurtCredit(e, dmg, DamageType.Arcane, _caster, true, crit);
         var at = new Vector3(e.GlobalPosition.X, Game.I.SurfaceHeight(e.GlobalPosition, e.GlobalPosition.Y), e.GlobalPosition.Z);
         BoltVfx(at, crit ? 0.65f : 0.45f, true);
     }

@@ -25,6 +25,7 @@ public partial class GardenPortal : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_garden_portal", this, DamageTypes.Col(DamageType.Arcane));
         var col = Tint;
         var stone = Game.ToonEmissive(new Color(0.44f, 0.44f, 0.42f), 0.05f, 0.03f);
         var stoneDk = Game.ToonEmissive(new Color(0.30f, 0.30f, 0.29f), 0.04f, 0.03f);

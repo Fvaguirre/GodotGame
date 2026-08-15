@@ -15,8 +15,16 @@ public partial class WindOrb : Node3D
     private readonly List<MeshInstance3D> _gusts = new();
     private readonly List<float> _gAng = new(), _gR = new(), _gSpin = new(), _gDraw = new();
 
+    // The orb is PURELY VISUAL — Implosion's damage and pull live on the Cyclone spawned beside it, which keeps the
+    // full gameplay radius. So the visual can be shrunk on its own without touching the ability's reach, which is
+    // the point: at 1:1 the funnel swallowed the fight it was happening in. Applied inside Init so the caster and the
+    // remote copy (Net kind 15 calls this same method) can never disagree about how big it looks.
+    public const float VisualScale = 0.40f;
+
     public void Init(Vector3 pos, float radius, float dur)
     {
+        radius *= VisualScale;
+        VfxPlay.Add("fx_wind_orb", pos, DamageTypes.Col(DamageType.Wind), radius);
         _radius = radius; _dur = dur;
         GlobalPosition = new Vector3(pos.X, 0f, pos.Z);
         var col = DamageTypes.Col(DamageType.Wind);
@@ -29,7 +37,7 @@ public partial class WindOrb : Node3D
         // bright dense inner core
         var coreMat = Game.ToonEmissive(col.Lerp(Colors.White, 0.35f), 3.4f, 0f);
         coreMat.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
-        var core = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.5f, Height = 1.0f }, MaterialOverride = coreMat };
+        var core = new MeshInstance3D { Mesh = Vis.Sphere(0.5f, 1.0f), MaterialOverride = coreMat };
         _core.AddChild(core);
 
         // translucent outer shell for volume
@@ -38,7 +46,7 @@ public partial class WindOrb : Node3D
         shellMat.AlbedoColor = new Color(col.R, col.G, col.B, 0.22f);
         shellMat.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
         shellMat.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
-        var shell = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.95f, Height = 1.9f }, MaterialOverride = shellMat };
+        var shell = new MeshInstance3D { Mesh = Vis.Sphere(0.95f, 1.9f), MaterialOverride = shellMat };
         _core.AddChild(shell);
 
         // three flattened swirl bands on tilted axes — the fast spin gives the rasengan cross-swirl
@@ -49,7 +57,7 @@ public partial class WindOrb : Node3D
         bandMat.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
         for (int i = 0; i < 3; i++)
         {
-            var band = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.85f, Height = 0.28f }, MaterialOverride = bandMat };
+            var band = new MeshInstance3D { Mesh = Vis.Sphere(0.85f, 0.28f), MaterialOverride = bandMat };
             band.RotationDegrees = new Vector3(i * 55f, i * 40f, i * 30f);
             _bands.Add(band);
             _core.AddChild(band);
@@ -63,7 +71,7 @@ public partial class WindOrb : Node3D
         discMat.AlbedoColor = new Color(col.R, col.G, col.B, 0.08f);
         discMat.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
         discMat.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
-        var disc = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = _radius, BottomRadius = _radius, Height = 0.04f, RadialSegments = 32 }, MaterialOverride = discMat };
+        var disc = new MeshInstance3D { Mesh = Vis.Cylinder(_radius, _radius, 0.04f, 32), MaterialOverride = discMat };
         disc.Position = new Vector3(0, 0.05f, 0);
         AddChild(disc);
 
@@ -76,7 +84,7 @@ public partial class WindOrb : Node3D
         int n = 14;
         for (int i = 0; i < n; i++)
         {
-            var g = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.35f, 0.28f, 2.6f) }, MaterialOverride = gustMat };
+            var g = new MeshInstance3D { Mesh = Vis.Box(new Vector3(0.35f, 0.28f, 2.6f)), MaterialOverride = gustMat };
             AddChild(g);
             _gusts.Add(g);
             _gAng.Add(GD.Randf() * Mathf.Tau);

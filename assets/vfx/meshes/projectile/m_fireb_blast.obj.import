@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://b4dw0eisluxgk"
+path="res://.godot/imported/m_fireb_blast.obj-ad5d443c9bf3c601aa60ffcd96e8c58e.mesh"
+
+[deps]
+
+files=["res://.godot/imported/m_fireb_blast.obj-ad5d443c9bf3c601aa60ffcd96e8c58e.mesh"]
+
+source_file="res://assets/vfx/meshes/projectile/m_fireb_blast.obj"
+dest_files=["res://.godot/imported/m_fireb_blast.obj-ad5d443c9bf3c601aa60ffcd96e8c58e.mesh", "res://.godot/imported/m_fireb_blast.obj-ad5d443c9bf3c601aa60ffcd96e8c58e.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

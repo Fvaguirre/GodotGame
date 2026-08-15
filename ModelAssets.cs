@@ -41,6 +41,10 @@ public static class ModelAssets
     //   3. flat key-named file   WitchDir/<key>.glb     (fine for a single quick drop; shares one Textures/ folder)
     private static string OverridePath(string key)
     {
+        // WitchModel.KeyFor returns NULL for an out-of-range witch index, and a null key threw straight out of the
+        // dictionary lookup below — crashing the game on Confirm rather than falling back to the procedural body.
+        // "no key" and "no asset for this key" mean the same thing to every caller, so answer null.
+        if (string.IsNullOrEmpty(key)) return null;
         if (Overrides.TryGetValue(key, out var rel) && ResourceLoader.Exists(Root + rel)) return Root + rel;
         string sub = Root + WitchDir + key + "/";
         var da = DirAccess.Open(sub);

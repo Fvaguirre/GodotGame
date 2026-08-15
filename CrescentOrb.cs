@@ -26,6 +26,7 @@ public partial class CrescentOrb : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_crescent", this, DamageTypes.Col(DamageType.Lunar));
         // build an actual crescent: a tapered arc of glowing segments forming a C (not a full ring)
         var mat = Game.ToonEmissive(DamageTypes.Col(DamageType.Lunar), 1.5f, 0.02f);
         int seg = 9;
@@ -35,7 +36,7 @@ public partial class CrescentOrb : Node3D
             float t = i / (float)(seg - 1);          // 0..1 along the arc
             float a = -span / 2f + span * t;
             float taper = 0.18f + 0.42f * Mathf.Sin(t * Mathf.Pi);   // fat belly, thin cusps
-            var s = new MeshInstance3D { Mesh = new SphereMesh { Radius = taper, Height = taper * 2f } };
+            var s = new MeshInstance3D { Mesh = Vis.Sphere(taper, taper * 2f) };
             s.MaterialOverride = mat;
             s.Position = new Vector3(Mathf.Cos(a) * 0.8f, Mathf.Sin(a) * 0.8f, 0);
             AddChild(s);
@@ -80,7 +81,7 @@ public partial class CrescentOrb : Node3D
                     if (!_hitCd.TryGetValue(id, out float t) || now >= t)
                     {
                         _hitCd[id] = now + 0.4f;
-                        e.Hurt(Dmg, DamageType.Lunar, false); e.HitFrom(GlobalPosition);
+                        Game.HurtCredit(e, Dmg, DamageType.Lunar, Game.I.Player); e.HitFrom(GlobalPosition);
                         Game.I.Player?.ComboFromSource();
                         Game.I.Sfx?.Impact(DamageType.Lunar);
                     }

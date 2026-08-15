@@ -16,6 +16,7 @@ public partial class Fairy : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_fairy", this, new Color(0.7f, 0.95f, 1f), 1f);   // the maze guide
         var col = new Color(0.82f, 0.96f, 0.72f);
         _body = new Node3D { Position = new Vector3(0, 1.5f, 0) };
         AddChild(_body);

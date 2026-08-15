@@ -17,6 +17,7 @@ public partial class GalePad : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_gale_pad", this, DamageTypes.Col(DamageType.Wind));
         var c = DamageTypes.Col(DamageType.Wind);
         var bright = new StandardMaterial3D {
             AlbedoColor = c, EmissionEnabled = true, Emission = c, EmissionEnergyMultiplier = 3f,

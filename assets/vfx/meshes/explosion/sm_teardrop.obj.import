@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://bxqsg7qs1cji"
+path="res://.godot/imported/sm_teardrop.obj-a3f427e25245ec18cfba5494f54feffe.mesh"
+
+[deps]
+
+files=["res://.godot/imported/sm_teardrop.obj-a3f427e25245ec18cfba5494f54feffe.mesh"]
+
+source_file="res://assets/vfx/meshes/explosion/sm_teardrop.obj"
+dest_files=["res://.godot/imported/sm_teardrop.obj-a3f427e25245ec18cfba5494f54feffe.mesh", "res://.godot/imported/sm_teardrop.obj-a3f427e25245ec18cfba5494f54feffe.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

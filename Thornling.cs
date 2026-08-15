@@ -16,6 +16,13 @@ public partial class Thornling : Node3D
     private float _retarget = 0f;
     private Enemy _tgt;
     private Node3D _body;
+    private Creature _ent;            // the authored chibi-ent body (null → the hand-built fallback below is in use)
+    public const float EntBodyRadius = 0.62f;   // x heightMul 2.6 in AuthoredEnt => ~1.6u tall, the old body's silhouette
+    public bool AuthoredBody => _ent != null && GodotObject.IsInstanceValid(_ent);
+    public float DebugWalkLen => AuthoredBody ? _ent.DebugWalkLen : 0f;
+    public void DebugStrike() { if (AuthoredBody) _ent.Strike(); }   // (HARNESS) chop on demand so a capture can catch the arms
+    private bool _litPooled = false;  // did this ent take a slot from Game's shared dynamic-light pool?
+    public override void _ExitTree() { if (_litPooled) { Game.DynLightRemove(); _litPooled = false; } }
     private MeshInstance3D _thorns;   // Barkskin thorn shell — shown while the owning witch has Barkskin up
     private float _vy = 0f;
     public bool Ghost = false;        // network copy on an ally's screen: follows synced transform, no AI/damage
@@ -44,6 +51,12 @@ public partial class Thornling : Node3D
     private Node3D _hpBar; private MeshInstance3D _hpFill; private const float HpBarW = 0.95f;
 
     private const float Speed = 7.5f;
+    // (FAE) Dance of the Butterfly hastes allied MINIONS too, not just wardens. Refreshed while the ult runs and
+    // allowed to lapse shortly after, the same way WindZoneT does for players — so nothing has to hunt them down
+    // to switch it back off.
+    public float HasteT = 0f; private float _hasteMul = 1f;
+    public float HasteMul => HasteT > 0f ? _hasteMul : 1f;
+    public void GrantHaste(float mul, float dur) { _hasteMul = Mathf.Max(1f, mul); HasteT = Mathf.Max(HasteT, dur); }
     private const float Reach = 2.2f;
     private const float SightR = 30f;
 
@@ -52,20 +65,46 @@ public partial class Thornling : Node3D
     // motes). Callers that don't animate can pass discards (out _). A round BARK body so it reads brown, not green.
     // `segs` > 0 builds the SAME body at a low tessellation — the stampede bakes 80 of these into one MultiMesh, so
     // its critters must be cheap; the live ent (segs = 0) keeps Godot's default smooth primitives.
+    // (PERF) SHARED body materials, one set for the whole game. Every ent used to build its own nine — twenty ents was
+    // 180 unique ShaderMaterials re-uploading their uniforms every frame, which is precisely the cost FaeGuardian's
+    // header records as 8-11 fps for the same mistake. Every ent looks identical, so one set serves all of them.
+    // (Anything that needs to tint ONE ent must give that node its own override rather than touching these.)
+    private static Material _mBark, _mBarkDark, _mBarkWarm, _mLeaf, _mLeafDk, _mGlow, _mWhite, _mCheek, _mFlower;
+    private static StandardMaterial3D _mThornShell; private static Material _mSpike;
+    private static StandardMaterial3D _mBarBg;   // (no shared FILL — see BuildHpBar)
+    private static void EnsureEntMats()
+    {
+        if (_mBark != null) return;
+        // PAINTERLY, not toon. Every one of these was Game.ToonEmissive with an ink-OUTLINE width in its third
+        // argument (0.03/0.04/0.02), which is the look the project explicitly dropped — see the shaders/ rules and
+        // decisions/0002. Bark and leaves are exactly what the painterly macro variation is for. Vis.Painterly is
+        // also cache-keyed, so identical colours collapse to one material across the whole grove for free.
+        _mBark     = Vis.Painterly(new Color(0.44f, 0.30f, 0.17f), 0.92f, 0.18f, 0.16f, 0.05f, 0.09f);   // mid brown bark
+        _mBarkDark = Vis.Painterly(new Color(0.30f, 0.20f, 0.11f), 0.94f, 0.16f, 0.14f, 0.04f, 0.09f);   // knots / feet
+        _mBarkWarm = Vis.Painterly(new Color(0.57f, 0.41f, 0.24f), 0.90f, 0.18f, 0.16f, 0.05f, 0.09f);   // belly / muzzle
+        _mLeaf     = Vis.Painterly(new Color(0.30f, 0.70f, 0.34f), 0.80f, 0.20f, 0.14f, 0.06f, 0.12f,
+                                   emission: new Color(0.30f, 0.70f, 0.34f), emissionEnergy: 0.25f);
+        _mLeafDk   = Vis.Painterly(new Color(0.20f, 0.50f, 0.24f), 0.84f, 0.18f, 0.12f, 0.05f, 0.12f);
+        _mGlow     = Vis.Painterly(new Color(0.65f, 1f, 0.55f), 0.35f, 0.05f, 0.03f, 0.01f, 0.05f,       // eye pupils
+                                   emission: new Color(0.65f, 1f, 0.55f), emissionEnergy: 2.2f);
+        _mWhite    = Vis.Painterly(new Color(0.96f, 1f, 0.93f), 0.45f, 0.06f, 0.04f, 0.01f, 0.05f,       // sclera
+                                   emission: new Color(0.96f, 1f, 0.93f), emissionEnergy: 0.35f);
+        _mCheek    = Vis.Painterly(new Color(1f, 0.55f, 0.45f), 0.85f, 0.10f, 0.08f, 0.03f, 0.08f);      // rosy cheeks
+        _mFlower   = Vis.Painterly(new Color(1f, 0.82f, 0.35f), 0.70f, 0.12f, 0.08f, 0.03f, 0.07f,       // bloom accent
+                                   emission: new Color(1f, 0.82f, 0.35f), emissionEnergy: 1.2f);
+    }
+
     public static void BuildEntBody(Node3D body, out Node3D footL, out Node3D footR, out Node3D armL, out Node3D armR, out Node3D tuft, out Node3D eyeL, out Node3D eyeR, out Node3D motes, bool detailed = true, int segs = 0)
     {
         int rs = segs > 0 ? segs : 64, rg = segs > 0 ? Mathf.Max(2, segs / 2) : 32;   // SphereMesh defaults are 64/32
-        SphereMesh Sp(float r, float h) => new SphereMesh { Radius = r, Height = h, RadialSegments = rs, Rings = rg };
-        CylinderMesh Cy(float top, float bot, float h) => new CylinderMesh { TopRadius = top, BottomRadius = bot, Height = h, RadialSegments = rs };
-        var bark = Game.ToonEmissive(new Color(0.44f, 0.30f, 0.17f), 0.28f, 0.03f);   // mid brown bark
-        var barkDark = Game.ToonEmissive(new Color(0.30f, 0.20f, 0.11f), 0.22f, 0.03f);   // knots / feet
-        var barkWarm = Game.ToonEmissive(new Color(0.57f, 0.41f, 0.24f), 0.30f, 0.03f);   // lighter belly / muzzle
-        var leaf = Game.ToonEmissive(new Color(0.30f, 0.70f, 0.34f), 0.6f, 0.04f);
-        var leafDk = Game.ToonEmissive(new Color(0.20f, 0.50f, 0.24f), 0.5f, 0.04f);
-        var glow = Game.ToonEmissive(new Color(0.65f, 1f, 0.55f), 2.2f, 0.02f);   // eye pupils
-        var white = Game.ToonEmissive(new Color(0.96f, 1f, 0.93f), 0.6f, 0f);     // sclera + eye highlight
-        var cheek = Game.ToonEmissive(new Color(1f, 0.55f, 0.45f), 0.5f, 0f);     // rosy cheeks
-        var flower = Game.ToonEmissive(new Color(1f, 0.82f, 0.35f), 1.4f, 0f);    // little bloom accent
+        // (PERF) CACHED primitives, not fresh ones. Every ent used to allocate ~20 of its own 64x32 SphereMeshes and
+        // CylinderMeshes; Vis keys its cache on the exact dimensions AND segment counts, so the whole grove — and the
+        // 80-critter stampede — now shares one resource per distinct shape, which also lets Godot instance them.
+        Mesh Sp(float r, float h) => Vis.Sphere(r, h, rs, rg);
+        Mesh Cy(float top, float bot, float h) => Vis.Cylinder(top, bot, h, rs);
+        EnsureEntMats();
+        Material bark = _mBark, barkDark = _mBarkDark, barkWarm = _mBarkWarm, leaf = _mLeaf, leafDk = _mLeafDk,
+                 glow = _mGlow, white = _mWhite, cheek = _mCheek, flower = _mFlower;
         void Add(Node3D p, Mesh m, Material mat, Vector3 pos, Vector3 rotDeg = default)
         { var mi = new MeshInstance3D { Mesh = m, MaterialOverride = mat }; mi.Position = pos; mi.RotationDegrees = rotDeg; p.AddChild(mi); }
         MeshInstance3D M(Node3D p, Mesh m, Material mat, Vector3 pos)
@@ -130,10 +169,36 @@ public partial class Thornling : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_thornling", this, DamageTypes.Col(DamageType.Nature));
         _body = new Node3D();
         AddChild(_body);
-        BuildEntBody(_body, out _footL, out _footR, out _armL, out _armR, out _tuft, out _eyeL, out _eyeR, out _motes);
-        AddChild(new OmniLight3D { Position = new Vector3(0, 1.0f, 0), OmniRange = 3.4f, LightColor = new Color(0.4f, 0.9f, 0.45f), LightEnergy = 0.5f });
+        // THE AUTHORED ENT. It is on the SAME Meshy biped rig as the goblin/zombie/skeleton line (LeftArm/RightArm/
+        // LeftShoulder/Hips/Spine01 all identical), so Creature drives it with no new machinery: its one baked clip is
+        // the chibi SKIP, which registers as the walk, and every hit is the procedural arm chop — strictly ALTERNATING
+        // left/right rather than rolled, so a slow heavy swinger never appears to whiff by swinging the same arm twice.
+        // The hand-built body is the FALLBACK, the same contract Creature.Build gives every other authored biped.
+        // ADD FIRST, THEN Build. AuthoredBiped grounds the model by reading _gobSkel.GlobalTransform and
+        // GlobalPosition, which are only valid inside the tree — building first spammed `!is_inside_tree()` and left
+        // every ent ungrounded. The procedural kinds get away with the other order because they never read a global.
+        _ent = new Creature();
+        _body.AddChild(_ent);
+        _ent.Build(CreatureKind.Ent, EntBodyRadius, null, null, Game.Emissive(new Color(0.55f, 1f, 0.5f), 2f));
+        // LIFT IT BY ONE RADIUS. AuthoredBiped grounds a model for ENEMY convention — feet at Creature-local −Radius,
+        // because Enemy's origin sits Radius ABOVE its feet. A Thornling's origin IS the ground (its hand-built body
+        // put the feet at y≈0), so parenting the Creature at 0 buried the ent up to its waist.
+        _ent.Position = new Vector3(0f, EntBodyRadius, 0f);
+        if (!_ent.IsAuthoredGoblin) { _ent.QueueFree(); _ent = null; }
+        if (_ent == null)
+            BuildEntBody(_body, out _footL, out _footR, out _armL, out _armR, out _tuft, out _eyeL, out _eyeR, out _motes);
+        // (PERF) The ent light now goes through the SHARED dynamic-light pool it was always bypassing. It added one
+        // unconditionally, so a full grove was up to twenty permanent lights outside the budget entirely — with the
+        // ceiling raised toward twenty ents that alone would have swallowed DynLightCap and starved every bolt and
+        // orb light in the scene. Ents past the budget simply go unlit; their eyes and bloom are emissive anyway.
+        if (Game.DynLightRoom)
+        {
+            Game.DynLightAdd(); _litPooled = true;
+            AddChild(new OmniLight3D { Position = new Vector3(0, 1.0f, 0), OmniRange = 3.4f, LightColor = new Color(0.4f, 0.9f, 0.45f), LightEnergy = 0.5f });
+        }
 
         // a persistent floating nameplate so allies (and you) can spot ents in a crowd
         var plate = new Label3D {
@@ -146,18 +211,20 @@ public partial class Thornling : Node3D
         AddChild(plate);
 
         // Barkskin thorn shell (matches the player/avatar version, scaled to the ent). Hidden until the owner barks.
-        _thorns = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.85f, Height = 1.7f } };
+        _thorns = new MeshInstance3D { Mesh = Vis.Sphere(0.85f, 1.7f) };
         _thorns.Position = new Vector3(0, 0.95f, 0);
-        _thorns.MaterialOverride = new StandardMaterial3D {
+        // (PERF) the Barkskin shell + its spikes are SHARED too. They were the last per-ent materials: the dedup pass
+        // measured 85 distinct materials across 19 ents, which is ~4.5 each, and these were four of them.
+        // The shell stays a StandardMaterial3D because it is an alpha-blended hull — painterly is opaque.
+        _mThornShell ??= new StandardMaterial3D {
             AlbedoColor = new Color(0.30f, 0.85f, 0.40f, 0.18f),
             EmissionEnabled = true, Emission = new Color(0.35f, 0.95f, 0.45f), EmissionEnergyMultiplier = 1.3f,
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled
         };
-        var spikeMat = new StandardMaterial3D {
-            AlbedoColor = new Color(0.22f, 0.55f, 0.26f),
-            EmissionEnabled = true, Emission = new Color(0.30f, 0.80f, 0.35f), EmissionEnergyMultiplier = 0.8f
-        };
+        _thorns.MaterialOverride = _mThornShell;
+        var spikeMat = _mSpike ??= Vis.Painterly(new Color(0.22f, 0.55f, 0.26f), 0.75f, 0.12f, 0.10f, 0.03f, 0.07f,
+                                                 emission: new Color(0.30f, 0.80f, 0.35f), emissionEnergy: 0.8f);
         int spikes = 11;
         for (int i = 0; i < spikes; i++)
         {
@@ -166,7 +233,7 @@ public partial class Thornling : Node3D
             float yy = 1f - 2f * u;
             float ring = Mathf.Sqrt(Mathf.Max(0f, 1f - yy * yy));
             var dir = new Vector3(Mathf.Cos(theta) * ring, yy, Mathf.Sin(theta) * ring);
-            var spike = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.08f, Height = 0.34f }, MaterialOverride = spikeMat };
+            var spike = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.08f, 0.34f), MaterialOverride = spikeMat };
             spike.Position = dir * 0.85f;
             var axis = Vector3.Up.Cross(dir);
             float ang = Mathf.Acos(Mathf.Clamp(Vector3.Up.Dot(dir), -1f, 1f));
@@ -189,15 +256,19 @@ public partial class Thornling : Node3D
     {
         _hpBar = new Node3D { Position = new Vector3(0, 2.4f, 0), Visible = false };
         AddChild(_hpBar);
-        Material Bar(Color c) => new StandardMaterial3D
+        StandardMaterial3D MakeBar(Color c) => new StandardMaterial3D
         {
             AlbedoColor = c, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
             BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled, NoDepthTest = true,
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha, RenderPriority = 9
         };
-        var bg = new MeshInstance3D { Mesh = new QuadMesh { Size = new Vector2(HpBarW, 0.13f) }, MaterialOverride = Bar(new Color(0, 0, 0, 0.7f)) };
+        // The BACKDROP is shared; the FILL deliberately is NOT. UpdateHpBar writes AlbedoColor on the fill every
+        // frame to tint it green->red with health, so one shared instance would repaint every ent's bar in the grove
+        // to whichever one was hurt last. Exactly the trap the shared-material comment warns about.
+        _mBarBg ??= MakeBar(new Color(0, 0, 0, 0.7f));
+        var bg = new MeshInstance3D { Mesh = Vis.Quad(new Vector2(HpBarW, 0.13f)), MaterialOverride = _mBarBg };
         _hpBar.AddChild(bg);
-        _hpFill = new MeshInstance3D { Mesh = new QuadMesh { Size = new Vector2(HpBarW, 0.11f) }, MaterialOverride = Bar(new Color(0.45f, 0.9f, 0.4f, 0.95f)) };
+        _hpFill = new MeshInstance3D { Mesh = Vis.Quad(new Vector2(HpBarW, 0.11f)), MaterialOverride = MakeBar(new Color(0.45f, 0.9f, 0.4f, 0.95f)) };
         _hpFill.Position = new Vector3(0, 0, 0.001f);
         _hpBar.AddChild(_hpFill);
     }
@@ -215,6 +286,17 @@ public partial class Thornling : Node3D
         mat.AlbedoColor = new Color(Mathf.Lerp(0.95f, 0.45f, frac), Mathf.Lerp(0.25f, 0.9f, frac), 0.35f, 0.95f);
     }
     private Node3D _armL, _armR, _footL, _footR, _tuft, _eyeL, _eyeR, _motes;
+    public const float IdleSwing = 0.32f;   // the skip keeps playing at this rate while standing (arms keep swinging)
+    public const float SepDist = 1.15f;     // how close two ents may get before they shoulder each other apart
+    // A slot's own standing place inside the herd. sqrt() over the index is the sunflower distribution: it fills a
+    // DISC evenly instead of stacking a ring, so density stays flat as the herd grows.
+    private Vector3 FormationGoal(Vector3 center, float inner, int herd)
+    {
+        float ga = Slot * 2.39996323f;                                   // golden angle
+        float spread = 1.5f + 0.13f * herd;                              // the disc opens as the grove grows
+        float r = inner + spread * Mathf.Sqrt((Mathf.Abs(Slot) % herd + 0.5f) / herd);
+        return center + new Vector3(Mathf.Cos(ga) * r, 0f, Mathf.Sin(ga) * r);
+    }
     private float _moveAmt = 0f, _targetMove = 0f, _motePhase = 0f, _blink = 2f, _blinkPhase = 0f, _leafT = 3f;
 
     public void SetThorns(bool on) { if (_thorns != null && _thorns.Visible != on) _thorns.Visible = on; }
@@ -229,7 +311,8 @@ public partial class Thornling : Node3D
         if (_elemNode != null && GodotObject.IsInstanceValid(_elemNode)) { _elemNode.QueueFree(); _elemNode = null; }
         if (!_hasElement || _body == null) return;
         var col = DamageTypes.Col(e);
-        var mat = Game.ToonEmissive(col, 2.6f, 0f);
+        // painterly + cache-keyed: nine element colours collapse to nine materials for the whole grove, not one per ent
+        var mat = Vis.Painterly(col, 0.4f, 0.06f, 0.04f, 0.02f, 0.06f, emission: col, emissionEnergy: 2.6f);
         _elemNode = new Node3D { Position = new Vector3(0, 1.75f, 0.05f) };
         _body.AddChild(_elemNode);
         if (e == DamageType.Ember)   // a flickering flame crest
@@ -237,7 +320,7 @@ public partial class Thornling : Node3D
             for (int i = 0; i < 3; i++)
             {
                 float s = 0.22f - i * 0.05f;
-                var f = new MeshInstance3D { Mesh = new SphereMesh { Radius = s, Height = s * 2f }, MaterialOverride = mat };
+                var f = new MeshInstance3D { Mesh = Vis.Sphere(s, s * 2f), MaterialOverride = mat };
                 f.Position = new Vector3(0, 0.18f + i * 0.16f, 0);
                 _elemNode.AddChild(f);
             }
@@ -247,7 +330,7 @@ public partial class Thornling : Node3D
             for (int i = 0; i < 4; i++)
             {
                 float a = i / 4f * Mathf.Tau;
-                var c = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.08f, Height = 0.34f }, MaterialOverride = mat };
+                var c = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.08f, 0.34f), MaterialOverride = mat };
                 c.Position = new Vector3(Mathf.Cos(a) * 0.18f, 0.14f, Mathf.Sin(a) * 0.18f);
                 c.RotationDegrees = new Vector3(0, 0, Mathf.Cos(a) * 18f);
                 _elemNode.AddChild(c);
@@ -255,11 +338,11 @@ public partial class Thornling : Node3D
         }
         else   // a glowing orb + two orbiting motes (arcane / curse / holy / lunar / wind / blood)
         {
-            var core = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.15f, Height = 0.3f }, MaterialOverride = mat };
+            var core = new MeshInstance3D { Mesh = Vis.Sphere(0.15f, 0.3f), MaterialOverride = mat };
             core.Position = new Vector3(0, 0.2f, 0); _elemNode.AddChild(core);
             for (int i = 0; i < 2; i++)
             {
-                var b = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.07f, Height = 0.14f }, MaterialOverride = mat };
+                var b = new MeshInstance3D { Mesh = Vis.Sphere(0.07f, 0.14f), MaterialOverride = mat };
                 b.Position = new Vector3(i == 0 ? 0.22f : -0.22f, 0.24f, 0); _elemNode.AddChild(b);
             }
         }
@@ -301,13 +384,14 @@ public partial class Thornling : Node3D
 
         Vector3 goal;
         bool combat = _tgt != null && GodotObject.IsInstanceValid(_tgt) && !_tgt.Dead && Game.I.MazeHasLoS(GlobalPosition, _tgt.GlobalPosition);   // drop the chase if it loses sight (maze hedges)
-        if (combat) goal = _tgt.GlobalPosition;
-        else
-        {
-            // no foes — drift back to the witch's side
-            float a = Slot * 2.3f;
-            goal = Caster.GlobalPosition + new Vector3(Mathf.Cos(a) * 2.6f, 0, Mathf.Sin(a) * 2.6f);
-        }
+        int herd = Mathf.Max(1, Caster.CountEnts());
+        // FORMATION, both at her side AND on a foe. Every ent used to steer at the SAME point: idling they shared one
+        // fixed 2.6u ring whatever the count, and in combat all of them drove at the target's exact origin. At four
+        // that reads as a pack; at twenty they interpenetrate into a single mass. Slots now spread by the GOLDEN
+        // ANGLE over a DISC — even area coverage with no spokes, and no two slots ever line up — and the disc grows
+        // with the herd, so summoning more opens the formation up instead of packing it tighter.
+        if (combat) goal = FormationGoal(_tgt.GlobalPosition, _tgt.Radius + Reach * 0.55f, herd);
+        else        goal = FormationGoal(Caster.GlobalPosition, 1.8f, herd);
 
         if (_slowT > 0f) _slowT -= dt;
         if (_blessT > 0f) _blessT -= dt;   // (FIX) bless no longer direct-heals — it only amplifies healing RECEIVED (see Heal below)
@@ -315,17 +399,47 @@ public partial class Thornling : Node3D
         if (_hurtPunch > 0f) _hurtPunch -= dt;
         Vector3 to = goal - GlobalPosition; to.Y = 0f;
         float dist = to.Length();
-        float stop = combat ? Reach : 0.4f;
-        float spd = Speed * (_slowT > 0f ? 0.5f : 1f) * (_windBoonT > 0f ? 1.35f : 1f);   // Eyewall move-speed buff (NEW)
+        // `goal` is this ent's OWN SLOT now, not the foe, so the stop distance is just "close enough to my place".
+        // Attack range is measured against the foe itself, below — conflating the two is what let the old code park
+        // every ent on top of the target.
+        float stop = 0.35f;
+        float tgtDist = combat ? new Vector2(_tgt.GlobalPosition.X - GlobalPosition.X, _tgt.GlobalPosition.Z - GlobalPosition.Z).Length() : 1e9f;
+        if (HasteT > 0f) HasteT -= (float)delta;
+        float spd = Speed * (_slowT > 0f ? 0.5f : 1f) * (_windBoonT > 0f ? 1.35f : 1f) * HasteMul;   // Eyewall move-speed buff (NEW); HasteMul = Dance of the Butterfly
         if (dist > stop)
         {
             var dir = to.Normalized();
             GlobalPosition += dir * spd * dt;
-            float yaw = Mathf.Atan2(dir.X, dir.Z);
-            _body.Rotation = new Vector3(0, Mathf.LerpAngle(_body.Rotation.Y, yaw, dt * 9f), 0);
             _phase += dt * 9f;
         }
         else _phase += dt * 2f;
+        // FACE THE FOE while fighting, not the way you happen to be shuffling — an ent sidestepping into its slot
+        // would otherwise swing at nothing while looking away from the thing it is hitting.
+        Vector3 look = combat ? (_tgt.GlobalPosition - GlobalPosition) : to;
+        look.Y = 0f;
+        if (look.LengthSquared() > 0.0004f)
+        {
+            float yaw = Mathf.Atan2(look.X, look.Z);
+            _body.Rotation = new Vector3(0, Mathf.LerpAngle(_body.Rotation.Y, yaw, dt * 9f), 0);
+        }
+
+        // SEPARATION. Slots keep the herd spread while it holds formation, but a moving witch or a dying foe drags
+        // everyone down the same corridor, and slots alone cannot stop two bodies occupying one spot in transit.
+        // A single shoulder-barge pass is enough and is O(herd) against a list that is capped at twenty.
+        if (Caster != null && GodotObject.IsInstanceValid(Caster))
+        {
+            Vector3 push = Vector3.Zero;
+            foreach (var o in Caster.Ents)
+            {
+                if (o == null || o == this || !GodotObject.IsInstanceValid(o)) continue;
+                float dx = GlobalPosition.X - o.GlobalPosition.X, dz = GlobalPosition.Z - o.GlobalPosition.Z;
+                float d2 = dx * dx + dz * dz;
+                if (d2 >= SepDist * SepDist || d2 < 1e-5f) continue;
+                float d = Mathf.Sqrt(d2);
+                push += new Vector3(dx / d, 0f, dz / d) * (SepDist - d);
+            }
+            if (push.LengthSquared() > 1e-6f) GlobalPosition += push * Mathf.Min(1f, spd * dt * 2.2f);
+        }
 
         GlobalPosition = PushOutSolids(GlobalPosition);   // (NEW) minions collide with trees + structure walls too
         // follow the ground
@@ -335,12 +449,13 @@ public partial class Thornling : Node3D
         _targetMove = dist > stop ? 1f : 0f;
         AnimateBody(dt);
 
-        if (combat && dist <= stop + _tgt.Radius && _atkCd <= 0f)
+        if (combat && tgtDist <= Reach + _tgt.Radius && _atkCd <= 0f)
         {
             _atkCd = Mathf.Clamp(0.8f * (Caster.S.FireCd / 0.28f), 0.4f, 1.1f) * (_windBoonT > 0f ? 0.7f : 1f);   // attack speed tracks the witch's cast rate; Eyewall hastens it (NEW)
             _atkAnim = 0.32f; AtkPulse = 0.2f;                 // lunge (synced to allies)
+            if (_ent != null && GodotObject.IsInstanceValid(_ent)) _ent.Strike();   // procedural chop, alternating arms
             float dmg = Caster.MinionStrike(Caster.MinionDamage(), out bool crit);
-            _tgt.Hurt(dmg, DamageType.Nature, true, crit); _tgt.HitFrom(GlobalPosition);
+            Game.HurtCredit(_tgt, dmg, DamageType.Nature, Caster, true, crit); _tgt.HitFrom(GlobalPosition);
             _tgt.Root(0.5f);                                   // entangle on hit
             _tgt.Poison(Caster.PoisonDps() * 0.5f, 3f);          // a touch of poison too
             Caster.ComboFromSource();
@@ -376,6 +491,18 @@ public partial class Thornling : Node3D
     {
         if (_body == null) return;
         _moveAmt = Mathf.MoveToward(_moveAmt, _targetMove, dt * 6f);
+        // The authored body owns its own animation: hand it the move amount and stop here. Everything below is the
+        // hand-built fallback's procedural waddle, and every line of it is already null-guarded, so this early return
+        // is belt-and-braces rather than load-bearing.
+        // IDLE = ARMS ONLY. The clip keeps running so the arm swing continues (it is the only swing this body owns),
+        // but EntIdleMod pins the hips and both legs back to their rest pose, so a standing ent stops striding and
+        // stops bouncing. Slowing the clip alone was not enough — that just skipped on the spot more slowly.
+        if (_ent != null && GodotObject.IsInstanceValid(_ent))
+        {
+            _ent.Animate(dt, Mathf.Max(_moveAmt, IdleSwing));
+            _ent.SetIdlePin(1f - Mathf.Clamp(_moveAmt / 0.6f, 0f, 1f));   // eased, so stopping settles instead of snapping
+            return;
+        }
         float walk = _moveAmt;
         float bob = Mathf.Abs(Mathf.Sin(_phase)) * (0.05f + 0.08f * walk);
         float lunge = _atkAnim > 0f ? Mathf.Sin((1f - _atkAnim / 0.32f) * Mathf.Pi) : 0f;   // 0→1→0 thrust
@@ -433,8 +560,10 @@ public partial class Thornling : Node3D
     private void DropLeaf()
     {
         if (Game.I == null) return;
-        var mat = Game.ToonEmissive(GD.Randf() < 0.5f ? new Color(0.30f, 0.70f, 0.34f) : new Color(0.20f, 0.50f, 0.24f), 0.5f, 0.04f);
-        var leaf = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.06f, Height = 0.12f }, MaterialOverride = mat };
+        // the shed leaf reuses the body's own leaf materials — two colours, cached, instead of one per leaf dropped
+        EnsureEntMats();
+        var mat = GD.Randf() < 0.5f ? _mLeaf : _mLeafDk;
+        var leaf = new MeshInstance3D { Mesh = Vis.Sphere(0.06f, 0.12f), MaterialOverride = mat };
         leaf.Scale = new Vector3(1.6f, 0.25f, 1f);
         Game.I.AddChild(leaf);
         var start = GlobalPosition + new Vector3((GD.Randf() - 0.5f) * 0.5f, 1.5f, (GD.Randf() - 0.5f) * 0.5f);
@@ -516,7 +645,7 @@ public partial class Thornling : Node3D
             {
                 float hit = dmg; bool dcrit = false;
                 if (Caster != null && GodotObject.IsInstanceValid(Caster)) hit = Caster.MinionStrike(dmg, out dcrit);   // crit + lifesteal per foe caught
-                e.Hurt(hit, dtype, true, dcrit); e.HitFrom(GlobalPosition); e.Poison(Caster != null ? Caster.PoisonDps() : 4f, 4f); e.Root(1.6f); Caster?.ComboFromSource();
+                Game.HurtCredit(e, hit, dtype, Caster, true, dcrit); e.HitFrom(GlobalPosition); e.Poison(Caster != null ? Caster.PoisonDps() : 4f, 4f); e.Root(1.6f); Caster?.ComboFromSource();
                 if (Caster != null && GodotObject.IsInstanceValid(Caster) && Caster.EntElementChosen) Caster.ApplyEntStatus(e, GlobalPosition);   // (NEW) element rider (burn/freeze/etc.)
                 if (e.Remote ? e.Hp <= hit : e.Dead) kills++;   // host: real death; client: estimate from the synced HP (so a client-Verdant's charged detonation also refunds)
             }   // the blast roots + feeds combo
@@ -528,7 +657,7 @@ public partial class Thornling : Node3D
         Game.I.DamageWorld(GlobalPosition, rad, dmg);   // (FIX) the ent blast breaks props in its radius too
         Game.I.VfxRing(GlobalPosition, col, rad + 0.5f, 0.4f);
         var v = new Vfx(); Game.I.AddChild(v); v.GlobalPosition = GlobalPosition + Vector3.Up * 0.6f;
-        v.Init(new SphereMesh { Radius = 2.8f, Height = 5.6f }, col, 0.4f, 6f);
+        v.Init(Vis.Sphere(2.8f, 5.6f), col, 0.4f, 6f);
         QueueFree();
         return kills;
     }
@@ -564,12 +693,12 @@ public partial class Thornling : Node3D
             {
                 if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) continue;
                 if (new Vector2(e.GlobalPosition.X - GlobalPosition.X, e.GlobalPosition.Z - GlobalPosition.Z).Length() < drad + e.Radius)
-                { e.Hurt(dpop, dtype, true); e.HitFrom(GlobalPosition); e.Poison(Caster != null ? Caster.PoisonDps() * 0.5f : 2f, 3f); if (Caster != null && Caster.EntElementChosen) Caster.ApplyEntStatus(e, GlobalPosition); }
+                { Game.HurtCredit(e, dpop, dtype, Caster, true); e.HitFrom(GlobalPosition); e.Poison(Caster != null ? Caster.PoisonDps() * 0.5f : 2f, 3f); if (Caster != null && Caster.EntElementChosen) Caster.ApplyEntStatus(e, GlobalPosition); }
             }
         }
         Game.I?.VfxRing(GlobalPosition, col, drad - 0.6f, 0.3f);            // smaller, dimmer than a detonation nova
         var v = new Vfx(); Game.I?.AddChild(v); v.GlobalPosition = GlobalPosition + Vector3.Up * 0.6f;
-        v.Init(new SphereMesh { Radius = 1.1f, Height = 2.2f }, col, 0.3f, 5f);
+        v.Init(Vis.Sphere(1.1f, 2.2f), col, 0.3f, 5f);
         if (!Ghost && Game.I != null && GD.Randf() < 0.5f) Say(GD.Randf() < 0.5f ? "Auuugh!" : "For... the grove...", 2, col);
         QueueFree();   // the witch's CountEnts prunes the freed ent next snapshot
     }

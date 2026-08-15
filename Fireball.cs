@@ -32,16 +32,17 @@ public partial class Fireball : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_fireball", this, DamageTypes.Col(DamageType.Ember));
         var col = DamageTypes.Col(DamageType.Ember);
         // (PHASE 3) authored COMET silhouette: an elongated teardrop of painterly flame (not a glowing sphere) + a dense hot core.
         var flame = new MeshInstance3D
         {
-            Mesh = new SphereMesh { Radius = 0.42f, Height = 0.84f, RadialSegments = 12, Rings = 9 },
+            Mesh = Vis.Sphere(0.42f, 0.84f, 12, 9),
             Scale = new Vector3(0.66f, 0.66f, 1.9f),   // stretch into a teardrop along local Z (the travel axis)
             MaterialOverride = FlameMat()
         };
         AddChild(flame);
-        AddChild(new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.2f, Height = 0.4f, RadialSegments = 8, Rings = 6 }, MaterialOverride = Game.Emissive(new Color(1f, 0.92f, 0.7f), 3.5f) });
+        AddChild(new MeshInstance3D { Mesh = Vis.Sphere(0.2f, 0.4f, 8, 6), MaterialOverride = Game.Emissive(new Color(1f, 0.92f, 0.7f), 3.5f) });
         _light = new OmniLight3D { OmniRange = 6f, LightColor = col, LightEnergy = 2.5f };
         AddChild(_light);
         AddChild(Fx.Trail(new Color(1f, 0.55f, 0.2f), 0.3f, 22, 0.5f, 1.2f));   // (PHASE 3) soft round ember trail (right for fire, unlike sharp sparks)
@@ -77,7 +78,7 @@ public partial class Fireball : Node3D
         {
             if (direct != null && GodotObject.IsInstanceValid(direct) && !direct.Dead)
             {
-                direct.Hurt(DirectDmg, DamageType.Ember, true);
+                Game.HurtCredit(direct, DirectDmg, DamageType.Ember, Src, true);
                 direct.AddBurn(2f, BurnPer, BurnBomb, 0f, OwnerPeer);
                 if (Src != null && GodotObject.IsInstanceValid(Src)) Src.OnHitDirect(direct, direct.Dead, DirectDmg, DamageType.Ember);
             }
@@ -85,7 +86,7 @@ public partial class Fireball : Node3D
             {
                 if (e == null || e.Dead || e == direct || !GodotObject.IsInstanceValid(e)) continue;
                 if (new Vector2(e.GlobalPosition.X - at.X, e.GlobalPosition.Z - at.Z).Length() < BlastRadius + e.Radius)
-                { e.Hurt(BlastDmg, DamageType.Ember, true); e.AddBurn(1f, BurnPer, BurnBomb, 0f, OwnerPeer); }
+                { Game.HurtCredit(e, BlastDmg, DamageType.Ember, Src, true); e.AddBurn(1f, BurnPer, BurnBomb, 0f, OwnerPeer); }
             }
             g.DamageWorld(at, BlastRadius, BlastDmg);
             if (Cataclysm > 0)   // Evo B Cataclysm: leave a lingering re-igniting ember field

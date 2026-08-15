@@ -34,6 +34,9 @@ public partial class ArrowVolley : Node3D
     {
         Radius = radius; Dps = dps; VenomDps = venomDps;
         GlobalPosition = new Vector3(pos.X, 0f, pos.Z);
+        // (NEW) the lab had an fx_arrow_volley slot with no call site at all — nothing authored there could ever play.
+        // Attached, so it lives and dies with the volley circle.
+        VfxPlay.Attach("fx_arrow_volley", this, DamageTypes.Col(DamageType.Nature), Radius);
 
         // ground circle — a projected decal so it conforms to terrain instead of clipping through hills
         _decal = new Decal

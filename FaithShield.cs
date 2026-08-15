@@ -48,6 +48,7 @@ void fragment() {
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_faith_shield", this, DamageTypes.Col(DamageType.Holy));
         var col = DamageTypes.Col(DamageType.Holy);
         var tint = new Color(col.R, col.G, col.B).Lerp(new Color(1f, 0.96f, 0.8f), 0.45f);   // holy, warmed toward radiant white
         _mat = new ShaderMaterial { Shader = new Shader { Code = ShieldShader } };
@@ -90,7 +91,7 @@ void fragment() {
                 {
                     float k = rim / Mathf.Max(d, 0.001f);
                     e.GlobalPosition = new Vector3(GlobalPosition.X + off.X * k, e.GlobalPosition.Y, GlobalPosition.Z + off.Y * k);
-                    if (tick) e.Hurt((Reflect ? MeleeDmg * 1.8f : MeleeDmg) * 0.25f, DamageType.Holy, false);
+                    if (tick) Game.HurtCredit(e, (Reflect ? MeleeDmg * 1.8f : MeleeDmg) * 0.25f, DamageType.Holy, Game.I.Player);
                     _flash = 0.14f;
                 }
             }
@@ -134,7 +135,7 @@ void fragment() {
             {
                 if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) continue;
                 var off = new Vector2(e.GlobalPosition.X - GlobalPosition.X, e.GlobalPosition.Z - GlobalPosition.Z);
-                if (off.Length() < BurstRadius + e.Radius) { e.Hurt(BurstDmg * (Reflect ? 1.4f : 1f), DamageType.Holy, true); e.Knockback(GlobalPosition, Knock); }
+                if (off.Length() < BurstRadius + e.Radius) { Game.HurtCredit(e, BurstDmg * (Reflect ? 1.4f : 1f), DamageType.Holy, Game.I.Player, true); e.Knockback(GlobalPosition, Knock); }
             }
             g.DamageWorld(GlobalPosition, BurstRadius, BurstDmg);
         }

@@ -34,6 +34,7 @@ public partial class FrostWall : Node3D
 
     public void Init(Player owner, Vector3 center, Vector3 along, float halfLen, float dur, float shatterDmg, float shatterRad, int id, bool remote)
     {
+        VfxPlay.Add("fx_frost_wall", center, DamageTypes.Col(DamageType.Frost), halfLen, dur);   // dur: the wall stands until it shatters
         _owner = owner; Center = center; HalfLen = halfLen; Dur = dur; ShatterDmg = shatterDmg; ShatterRad = shatterRad; Id = id; Remote = remote;
         along.Y = 0f; Along = along.LengthSquared() > 0.001f ? along.Normalized() : Vector3.Right;
         _t = dur;
@@ -69,14 +70,10 @@ public partial class FrostWall : Node3D
             sh.RotationDegrees = new Vector3((float)GD.RandRange(-12.0, 12.0), (float)GD.RandRange(0.0, 360.0), (float)GD.RandRange(-12.0, 12.0));
             _riser.AddChild(sh);
         }
-        // a couple of bright inner shards so it reads as glinting ice
-        for (int i = 0; i < 3; i++)
-        {
-            float f = (float)GD.RandRange(-0.7, 0.7);
-            var core = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.2f, Height = 2.2f, RadialSegments = 4 }, MaterialOverride = Game.ToonEmissive(IceCol.Lerp(Colors.White, 0.6f), 1.8f, 0.05f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
-            core.Position = Along * (f * HalfLen) + new Vector3(0, 1.3f, 0);
-            _riser.AddChild(core);
-        }
+        // (REMOVED) three "bright inner shards": CylinderMesh with TopRadius 0 and RadialSegments 4 is a four-sided
+        // PYRAMID, and on a 1.8-energy emissive it read as a glowing shield prop stuck through the wall rather than as
+        // glinting ice. The 5-sided crest above is the wall's actual ice silhouette; the slab's own material carries
+        // the glint. If inner sparkle is ever wanted back, it should be a highlight in IceWallMat, not extra geometry.
         _riser.AddChild(new OmniLight3D { OmniRange = HalfLen * 2.2f, LightColor = IceCol, LightEnergy = 1.6f, ShadowEnabled = false, Position = new Vector3(0, 1.6f, 0) });
 
         // heave up out of the ground with a slight overshoot
@@ -128,7 +125,7 @@ public partial class FrostWall : Node3D
                     _pulseT = Mathf.Max(0.4f, 1.2f - 0.15f * Pulse);
                     foreach (var e in Game.I.Enemies.ToArray())
                         if (e != null && !e.Dead && GodotObject.IsInstanceValid(e) && Flat(e, Center) < ShatterRad + e.Radius)
-                            e.Hurt(ShatterDmg * (0.12f + 0.04f * Pulse), DamageType.Frost, true);
+                            Game.HurtCredit(e, ShatterDmg * (0.12f + 0.04f * Pulse), DamageType.Frost, _owner, true);
                     Game.I.SpawnFrostShatter(Center + Vector3.Up * 0.5f, ShatterRad * 0.6f);
                 }
             }
@@ -153,7 +150,7 @@ public partial class FrostWall : Node3D
             {
                 if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) continue;
                 if (Flat(e, Center) > ShatterRad + e.Radius) continue;
-                e.Hurt(ShatterDmg, DamageType.Frost, true);
+                Game.HurtCredit(e, ShatterDmg, DamageType.Frost, _owner, true);
                 e.Slow(2.0f, 0.55f);
             }
             Game.I.DamageWorld(Center, ShatterRad, ShatterDmg);

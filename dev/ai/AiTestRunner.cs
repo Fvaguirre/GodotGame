@@ -41,15 +41,36 @@ namespace Grove.Dev.Ai
             { "hollow_man", 1 },        // THE HOLLOW MOON: authored GLB + every attack's wind-up clip/gesture/hand-glow + the 20%-HP charge
             { "hollow_phase2", 1 },     // …his PHASE 2: fake death -> laugh -> rise -> arcane aura, triple charge, vortex-to-stomp
             { "withered_caster", 1 },   // THE WITHERED KING body on caster/stunner/healer/empowerer + the mage cast grafted onto the ogre-bodied bolt throwers
+            { "boss_reset", 9 },        // BOSS CYCLE: killing the boss must WIPE the horde and restart its count, while difficulty keeps climbing
+            { "vfx_tracks", 9 },        // VFX LOG HYGIENE: fire every authored slot past the light budget; no "couldn't resolve track" spam
+            { "roll_bias", 9 },         // NOVELTY BIAS: proves rarity/luck odds are UNCHANGED while unseen-card coverage improves
+            { "status_tells", 9 },      // STATUS TELLS: the registry-driven foe PIP ROW and ally CHIP STRIP actually on screen
+            { "keyword_cards", 9 },     // KEYWORDS: StatusReg drives card text — colouring, case-sensitivity, punctuation, multi-word, and the hover definition panel
+            { "grimoire", 7 },          // TAB PAGE: the rebuilt sheet — ult + tier pips, every combo/modifier with its live upgrade tree, minors, journey
+            { "marksman", 1 },          // THE MARKSMAN special: bow-aimed walk, the laser-sighted draw, the loose on the LAST frame, and the PIERCING arrow
+            { "faeskip", 1 },          // FAESKIP (Fae finisher): the solved bounce path, fields + spacing, pass-through, the yank, the nova, and wall DEFLECTION
+            { "sorceress", 1 },         // THE SORCERESS special: her own GLB (idle/walk/summon/cast4), the raise → 3 skeletons, the 10-minion budget cap, and the skeletons' L/R chop
+            { "risen", 0 },             // RISEN skeletons: the burrow-emerge read frame by frame, and the invulnerable/frozen/unshovable window while it climbs
             { "wild_swarm", 3 },        // Verdant's Wild Swarm ult — the stampede critters must BE her tree-ents (baked ent body), not brown capsules
+            { "grove_ents", 3 },        // VERDANT: the raised ent ceiling (12 -> ~20) — mesh/material dedup + the light budget PROVEN as counts, then fps at each load, then the look inside the Haunt
             { "perk_audit", 0 },        // every perk node + hidden route on all 9 witches: applies cleanly AND actually changes a stat (no dead nodes)
             { "card_conditions", 0 },   // the situational card bonuses: each one is OFF until its condition holds, and ON when it does
             { "card_pool_audit", 0 },   // every witch must actually HAVE her affinity cards + the Coven ladder — no witch left thin
             { "perf_cpu", 0 },          // CPU-vs-GPU split + per-enemy main-thread cost. Answers "are we CPU-bound?" — which perf_haunt can't
+            { "perf_ember", 7 },        // PERF: Ember's kit costed one effect at a time (finishers/mods/3 ults/Living Bombs) + the authored-VFX-on-vs-off A/B
+            { "perf_hold", 7 },         // PERF: NO phases, NO captures — just holds the worst-case combat load steady so an external CPU profiler can sample it
             { "drawcall_audit", 0 },    // WHERE do the ~1200 empty-world draw calls come from? Inventory by subsystem, then hide each and measure the real delta
             { "haunt_storm", 0 },       // Haunt lightning: purple/red telegraph reads, the bolt lands, and it hurts+stuns foes AND the witch
             { "haunt_vfx", 0 },         // the Haunt's own dressing up close: authored leaves, soft wisps (no cards), the phantoms' silhouette
             { "forsaken_doom", 6 },     // FORSAKEN REWORK: the Doom bank/fuse/execute loop, Focus across a target switch, charge-to-detonate, Danse Macabre + Rout, and the walking corpse
+            { "haunt_lull", 0 },        // THE BREATH: the break's collapse (inside dies, outside + miniboss live), the lull actually stopping the stream, and the hold-to-skip
+            { "world_task", 0 },        // THE ASK: feasibility gating (both directions), calibration locking then unlocking a measured objective, progress → reward, and the HUD
+            { "arcane_nuke", 0 },       // the shared detonation bloom across its whole life at 3 hues — does a 100% re-tint keep the core→body→smoke structure? — plus the small copy the arcane bomb uses
+            { "respec_flow", 9 },       // JUST the unweaving performance: stone + weaver spawn, one respec, and a dense strip of captures through the walk / grab / carry / present / burst. No maths, no gates, no clock.
+            { "respec_live", 9 },       // THE SAME PERFORMANCE, FOR A HUMAN: real time, no captures, no slow motion — the burst is 0.85s and every capture-based look at it is a flip-book. Watch it, then use respec_flow to pick it apart.
+            { "respec_max", 9 },        // A FULL KIT, LIVE: 5 combos + 3 modifiers at the slot caps, every one a DIFFERENT damage type (8 distinct sigils), then unwoven back to back inside the stone's 60s window
+            { "respec_stone", 9 },      // THE UNWEAVING STONE: the refund math, the dynamic groove count, the arm→confirm gate, the ceremony, the freed slot, single-use, and the 60s clock (incl. that it HOLDS while you decide)
+            { "unweaving_stone_showcase", 0 },   // THE UNWEAVING STONE, visual bench: the procedural boulder + hat + carved grooves at 3/5/8 capacity, then idle → spider → thread → unravel → dead groove — NOT the respec_stone gameplay scenario
         };
 
         private string _scenario = "witch_cast_jump";
@@ -58,7 +79,7 @@ namespace Grove.Dev.Ai
         private int _capturesWritten;
         private int _frame;
         private ulong _startMs;
-        private const int GlobalTimeoutFrames = 6000;   // hard cap (~50s @120fps) so a hang can never wedge the run
+        private const int GlobalTimeoutFrames = 40000;   // raised: vfx_gallery pages through 127 effects   // hard cap so a hang can never wedge the run (raised: forsaken_doom now has 10 legs)
 
         public const long DefaultScenarioSeed = 733;   // a known map that frames well at spawn; override with `-- --seed <n>`
 
@@ -130,12 +151,15 @@ namespace Grove.Dev.Ai
                 case "collision_audit": await CollisionAudit(); break;
                 case "pause_menu": await PauseMenu(); break;
                 case "collider_editor": await ColliderEditorScenario(); break;
+                case "vfx_gallery": await VfxGalleryScenario(); break;
                 case "zombie_showcase": await ZombieShowcase(); break;
                 case "ogre_showcase": await OgreShowcase(); break;
                 case "taker_showcase": await TakerShowcase(); break;
                 case "biped_fling": await BipedFling(); break;
                 case "graft_retarget": await GraftRetarget(); break;
                 case "perf_haunt": await PerfHaunt(); break;
+                case "perf_ember": await PerfEmber(); break;
+                case "perf_hold": await PerfHold(); break;
                 case "conduit_check": await ConduitCheck(); break;
                 case "flyer_showcase": await FlyerShowcase(); break;
                 case "floating_avatar": await FloatingAvatarShowcase(); break;
@@ -146,6 +170,16 @@ namespace Grove.Dev.Ai
                 case "hollow_man": await HollowMoonScenario(); break;
                 case "hollow_phase2": await HollowPhase2Scenario(); break;
                 case "withered_caster": await WitheredCasterScenario(); break;
+                case "sorceress": await SorceressScenario(); break;
+                case "risen": await RisenScenario(); break;
+                case "marksman": await MarksmanScenario(); break;
+                case "faeskip": await FaeSkipScenario(); break;
+                case "boss_reset": await BossReset(); break;
+                case "vfx_tracks": await VfxTracks(); break;
+                case "roll_bias": await RollBias(); break;
+                case "status_tells": await StatusTells(); break;
+                case "keyword_cards": await KeywordCards(); break;
+                case "grimoire": await GrimoireScenario(); break;
                 case "wild_swarm": await WildSwarmScenario(); break;
                 case "perk_audit": await PerkAudit(); break;
                 case "card_conditions": await CardConditions(); break;
@@ -154,7 +188,16 @@ namespace Grove.Dev.Ai
                 case "drawcall_audit": await DrawCallAudit(); break;
                 case "haunt_storm": await HauntStorm(); break;
                 case "haunt_vfx": await HauntVfx(); break;
+                case "grove_ents": await GroveEnts(); break;
                 case "forsaken_doom": await ForsakenDoom(); break;
+                case "haunt_lull": await HauntLull(); break;
+                case "world_task": await WorldTask(); break;
+                case "arcane_nuke": await ArcaneNukeScenario(); break;
+                case "respec_flow": await RespecFlowScenario(); break;
+                case "respec_live": await RespecFlowScenario(true); break;
+                case "respec_max": await RespecMaxScenario(); break;
+                case "respec_stone": await RespecStoneScenario(); break;
+                case "unweaving_stone_showcase": await UnweavingStoneShowcase(); break;
                 default: _errors.Add($"unknown scenario '{_scenario}'"); break;
             }
         }
@@ -792,8 +835,11 @@ namespace Grove.Dev.Ai
             // ---- head-on: the herd charges from 48u out straight back at the camera, past markEnt at 13u ----
             var head = Launch(stage + fwd * 48f, -fwd, 9f, 9f);
             await WaitFrames(20);
-            _warnings.Add($"HEAD-ON: surfaces={head.DebugSurfaces} live={head.DebugLive}");
-            if (head.DebugSurfaces <= 1) _errors.Add($"critter mesh has {head.DebugSurfaces} surface(s) — that's a single-material blob, not the baked tree-ent body");
+            _warnings.Add($"HEAD-ON: surfaces={head.DebugSurfaces} verts={head.DebugCritVerts} live={head.DebugLive}");
+            // The critters must be a REAL ent body, not the bare-capsule regression. Surface count used to prove that
+            // (the hand-built body baked one surface per material) but the authored GLB is one textured mesh and
+            // legitimately bakes to a single surface — so the check is now vertex count, which a capsule cannot fake.
+            if (head.DebugCritVerts < 500) _errors.Add($"critter mesh has only {head.DebugCritVerts} verts — that's a blob, not the posed ent body");
             if (head.DebugLive <= 0) _errors.Add("no critters spawned");
 
             await Run(head, 20f, "01_charge_far");            // front of the herd ~28u out
@@ -833,14 +879,20 @@ namespace Grove.Dev.Ai
                 Add(s.ShieldPct); Add(s.ShieldDelay); Add(s.ShieldRegen);
                 Add(p.CrescentPierceBonus); Add(p.CrescentSizeMul); Add(p.LunarBonus); Add(p.UltChargeMul);
                 Add(p.BlessBonus); Add(p.MoteFork); Add(p.Interventions);
-                Add(p.AuraBonusR); Add(p.AuraHealMul); Add(p.FinHpCost); Add(p.MaxArmor);
+                // (CRIMSON) BloodStackBonus is NEW and run-scoped — her stack ceiling used to be a const, so nothing
+                // could leak. It can now, which is exactly what this enumeration exists to catch.
+                Add(p.AuraBonusR); Add(p.AuraHealMul); Add(p.FinHpCost); Add(p.MaxArmor); Add(p.BloodStackBonus);
                 Add(p.GroveEvery); Add(p.GroveBonusEnts); Add(p.MinionDmgMul); Add(p.PoisonMul);
                 Add(p.GustPower);
                 Add(p.FreezeRate); Add(p.FrostDurBonus); Add(p.FreezeThreshMul); Add(p.ShatterPowerMul); Add(p.ShatterFreezeStacks);
                 Add(p.MaxLinks); Add(p.CurseRate); Add(p.CurseShareFrac); Add(p.CurseSpreadRange);
                 Add(p.CurseBonusMul); Add(p.CurseStackCap); Add(p.CurseBeamLifesteal);
                 Add(p.EmberBurnMul); Add(p.FlameReachMul); Add(p.LivingBombMul);
-                Add(p.ArcanePowerMul); Add(p.ArcaneCritHealBonus); Add(p.ArcaneMarkDur);
+                Add(p.ArcanePowerMul); Add(p.ArcaneCritManaBonus); Add(p.ArcaneMarkDur);
+                // (FAE) her ring cap and both Wild Magic knobs — a tree column and a card ladder BOTH feed these, so
+                // they need to be in the independent enumeration or her nodes read as "changed NOTHING" and the reset
+                // round-trip stops covering the one field that used to compound across runs (MaxFaeGuardians).
+                Add(p.MaxFaeGuardians); Add(p.WildMagicBonus); Add(p.WildMagicIcdMul); Add(p.WildMagicPower);
                 // the run-scoped legendary gates a restart must also drop
                 Add(p.MinionChain ? 1 : 0); Add(p.GravityWell ? 1 : 0); Add(p.Bloodbath ? 1 : 0); Add(p.SanguineFrenzy ? 1 : 0);
                 Add(p.Hemoclast ? 1 : 0); Add(p.MartyrGrace ? 1 : 0); Add(p.RadiantMote ? 1 : 0); Add(p.GuardianAegis ? 1 : 0);
@@ -850,6 +902,7 @@ namespace Grove.Dev.Ai
                 Add(p.SoulTether ? 1 : 0); Add(p.WitheringPresence ? 1 : 0); Add(p.CurseBonusType2);
                 Add(p.EmberInferno ? 1 : 0); Add(p.FervorWildfire); Add(p.FervorPhoenix);
                 Add(p.ArcaneChainReaction ? 1 : 0); Add(p.ArcanePersistMarks ? 1 : 0); Add(p.ArcaneLiving ? 1 : 0);
+                Add(p.EndlessRevel ? 1 : 0); Add(p.Wyrd ? 1 : 0);
                 Add(p.EntElementChosen ? 1 : 0); Add((int)p.EntElement); Add((int)p.CurseBonusType);
                 // (CARDS) the situational bonuses + on-hit behaviours a restart must also drop
                 Add(p.SitNight); Add(p.SitAirborne); Add(p.SitLowHp); Add(p.SitHighHp); Add(p.SitComboCap);
@@ -1214,6 +1267,293 @@ namespace Grove.Dev.Ai
             await Capture("00_perf_cpu");
         }
 
+        // PERF: THE EMBER CASE. The complaint is specific — "I drop ~20 frames when a Living Bomb goes off in front of me",
+        // and the same for flame dash and Ember Fervor. perf_haunt sweeps graphics settings and perf_cpu sweeps enemy count;
+        // neither can name the AUTHORED VFX, which is the thing that actually changed. This one does, three ways:
+        //   (1) it reads the REAL per-viewport GPU and CPU render times instead of inferring a bound from fps;
+        //   (2) it isolates each Ember cost centre on its own — primary, the 3 finishers, the 2 charged mods, the 3 ults,
+        //       and Living Bombs both as a one-frame mass detonation and as a sustained stream — so the expensive one is named;
+        //   (3) it A/Bs the IDENTICAL load with VfxPlay.Enabled off then on. That delta is the price of the imported packs.
+        // The camera is deliberately HELD STILL facing the pack. "It explodes in front of me" is a fill-rate case, and the
+        // panning Guard the other perf scenarios use would swing the blast off-screen and measure the wrong frame.
+        private async Task PerfEmber()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            Engine.MaxFps = 0;
+            DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
+            g.NoSpawn = true; g.ClearEnemies();
+            var vpRid = GetViewport().GetViewportRid();
+            RenderingServer.ViewportSetMeasureRenderTime(vpRid, true);   // real GPU/CPU ms, the same source PerfHud reads
+
+            var foes = new List<Enemy>();
+            const int PackSize = 40;
+            System.Action repopulate = null;   // assigned once the spawn ring below is defined
+
+            // Foes MUST be killable: a Living Bomb's real cost is EmberDeathBurst, which only runs on DEATH — Z blasts
+            // 0.2s apart, each one an ember_burst that damages nearby foes and cascades. Invincible foes would measure
+            // only the small threshold pop and miss the whole thing. So instead of immortality, the pack is REPOPULATED.
+            // Level-ups are blocked at the source (XpNext out of reach) rather than by fighting GameState — the pick-3
+            // opens from inside the XP-add loop, so forcing State back afterwards would already be a frame too late.
+            void Guard()
+            {
+                if (g.State != GameState.Playing) { g.State = GameState.Playing; Input.MouseMode = Input.MouseModeEnum.Captured; }
+                p.Hp = 100000f; p.Mana = 100f; p.XpNext = 1e9f; p.Xp = 0f;
+                repopulate?.Invoke();
+            }
+            async Task GWait(int n) { for (int i = 0; i < n; i++) { await NextFrame(); _frame++; Guard(); } }
+
+            double Mon(Performance.Monitor m) { try { return Performance.GetMonitor(m); } catch { return -1; } }
+            double Median(List<double> v) { if (v.Count == 0) return 0; v.Sort(); return v[v.Count / 2]; }
+
+            // `during` runs every sampled frame — that's how a cost centre is held ON for the whole window.
+            //
+            // MEASUREMENT NOTE. Two things used to poison this. (1) Engine.GetFramesPerSecond() is SMOOTHED, so one
+            // stalled frame drags the reported rate for a long time afterwards; we now take the real unsmoothed
+            // per-frame delta instead. (2) Capture() does a GPU→CPU readback — ~32MB at 4K — which stalls hard, and a
+            // sample starting right after one was measuring the screenshot, not the game. Every sample now burns a
+            // settle window first. This is exactly what made "02 primary cast held" read 18ms once and 250ms the next.
+            const int Settle = 30;
+            async Task<(double ms, double gpu, double cpu)> Sample(string tag, int frames, System.Action during = null)
+            {
+                var msV = new List<double>(); var gpuV = new List<double>(); var cpuV = new List<double>(); var scrV = new List<double>();
+                double draws = 0, nodes = 0;
+                for (int i = 0; i < Settle; i++)
+                {
+                    await NextFrame(); _frame++; Guard();
+                    try { during?.Invoke(); } catch { }
+                }
+                for (int i = 0; i < frames; i++)
+                {
+                    await NextFrame(); _frame++; Guard();
+                    try { during?.Invoke(); } catch (System.Exception ex) { _warnings.Add($"{tag}: during() threw {ex.GetType().Name}"); during = null; }
+                    double f = 1.0 / Mathf.Max(0.0001f, (float)GetProcessDeltaTime()); if (f <= 0) continue;
+                    msV.Add(1000.0 / f);
+                    gpuV.Add(RenderingServer.ViewportGetMeasuredRenderTimeGpu(vpRid));
+                    cpuV.Add(RenderingServer.ViewportGetMeasuredRenderTimeCpu(vpRid));
+                    scrV.Add(Mon(Performance.Monitor.TimeProcess) * 1000.0);
+                    draws = Mon(Performance.Monitor.RenderTotalDrawCallsInFrame);
+                    nodes = Mon(Performance.Monitor.ObjectNodeCount);
+                }
+                if (msV.Count == 0) { _warnings.Add($"{tag}: no frames"); return (0, 0, 0); }
+                double ms = Median(msV), gpu = Median(gpuV), cpu = Median(cpuV), scr = Median(scrV);
+                _warnings.Add($"{tag,-34} {1000.0 / ms,5:0} fps | frame {ms,6:0.00}ms | GPU {gpu,6:0.00} | CPUrender {cpu,6:0.00} | script {scr,5:0.00} | draws {draws,5:0} | nodes {nodes,6:0} | alive {Alive()}");
+                return (ms, gpu, cpu);
+            }
+
+            // ---- kit: everything the report named, at legendary so the stacks are live ----
+            p.Ult = Player.UltKind.MeteorDescent;
+            p.EquipFinisher(FinType.Fireball, 1, 1f, Rarity.Legendary);
+            p.EquipFinisher(FinType.FireWall, 1, 1f, Rarity.Legendary);
+            p.EquipFinisher(FinType.EmberFervor, 1, 1f, Rarity.Legendary);
+            p.EquipModifier(ModType.Meteor, 5.5f, Rarity.Legendary);
+            p.EquipModifier(ModType.Eruption, 5.5f, Rarity.Legendary);
+
+            await GWait(30);
+            Vector3 fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+            Vector3 c = p.GlobalPosition + fwd * 15f;    // the pack sits IN FRONT of her, so every blast is on-screen
+            var res = DisplayServer.WindowGetSize();
+
+            string[] mix = { "shade", "swarmer", "caster", "archer", "brute", "zapper" };
+            int spawnSeq = 0;
+            void SpawnOne()
+            {
+                float a = spawnSeq * 2.399963f, r = 3f + (spawnSeq % 5) * 2.6f;
+                var pos = c + new Vector3(Mathf.Cos(a) * r, 0, Mathf.Sin(a) * r); pos.Y = g.SurfaceHeight(pos, 1e9f);
+                var e = g.SpawnEnemyForTest(mix[spawnSeq % mix.Length], pos);
+                spawnSeq++;
+                if (e != null) { e.WakeSilent(); foes.Add(e); }
+            }
+            int Alive() { int n = 0; foreach (var e in foes) if (e != null && GodotObject.IsInstanceValid(e) && !e.Dead) n++; return n; }
+            // Refill toward PackSize, but only a couple per frame: instancing the authored GLBs is expensive, and dumping
+            // 40 at once would put a spawn spike inside the sample instead of the effect being measured.
+            repopulate = () =>
+            {
+                foes.RemoveAll(e => e == null || !GodotObject.IsInstanceValid(e) || e.Dead);
+                for (int i = 0; i < 2 && foes.Count < PackSize; i++) SpawnOne();
+            };
+
+            // A REAL Living Bomb death. Brand the foe with `stacks` Living Bomb stacks (bombFlat kept negligible so the
+            // threshold pops don't kill it before the stacks pile up), then kill it — which is what actually spawns
+            // EmberDeathBurst: `stacks` blasts 0.2s apart, each chaining damage into the neighbours and detonating them too.
+            void Bombs(int stacks, int count)
+            {
+                int done = 0;
+                foreach (var e in foes.ToArray())
+                {
+                    if (done >= count) break;
+                    if (e == null || !GodotObject.IsInstanceValid(e) || e.Dead) continue;
+                    e.AddBurn(e.LivingBombThreshold * stacks + 0.01f, 4f, 0.1f, 0f, g.LocalPeer);
+                    e.Hurt(e.MaxHp * 10f, DamageType.Ember, true);
+                    done++;
+                }
+            }
+
+            await GWait(200);   // long warmup: shader compile + streaming settle, or sample 1 is a lie
+            await Sample($"00 world only [{res.X}x{res.Y}]", 120);
+
+            for (int i = 0; i < PackSize; i++) SpawnOne();
+            await GWait(240);   // the spawn spike (authored GLBs instancing) must fully decay before sampling
+            var idle = await Sample($"01 +{PackSize} foes, idle", 150);
+            await Capture("01_pack_idle");
+
+            // ---- each Ember cost centre alone ----
+            await Sample("02 primary cast held", 150, () => p.DevFirePrimary(0f));
+
+            int rot = 0;
+            await Sample("03 finisher Fireball", 120, () => { if (++rot % 12 == 0) p.DevCastFinisher(FinType.Fireball); });
+            await GWait(60);
+            await Sample("04 finisher FireWall", 120, () => { if (++rot % 20 == 0) p.DevCastFinisher(FinType.FireWall); });
+            await GWait(60);
+            await Sample("05 finisher EmberFervor", 120, () => { if (++rot % 20 == 0) p.DevCastFinisher(FinType.EmberFervor); });
+            await Capture("05_ember_fervor");
+            await GWait(60);
+
+            await Sample("06 mod Meteor (charged RMB)", 120, () => { if (++rot % 18 == 0) p.DevCastMod(ModType.Meteor, c); });
+            await GWait(60);
+            await Sample("07 mod Eruption (charged RMB)", 120, () => { if (++rot % 18 == 0) p.DevCastMod(ModType.Eruption, c); });
+            await Capture("07_mod_eruption");
+            await GWait(60);
+
+            // ---- Living Bombs: the headline complaint. The cost is the DEATH cascade, so these kill for real. ----
+            var beforeBurst = await Sample("08 quiet (pre-bomb reference)", 120);
+            Bombs(4, PackSize);                          // the whole pack dies carrying 4 stacks → 160 chained blasts
+            var burst = await Sample("09 BOMB CASCADE (whole pack)", 120);
+            await Capture("09_bomb_cascade");
+            await GWait(150);                            // let the cascade finish AND the pack refill before the next leg
+            await Sample("10 bombs sustained (~3 deaths/s)", 180, () => { if (++rot % 20 == 0) Bombs(3, 3); });
+            await Capture("10_bombs_sustained");
+            await GWait(150);
+
+            // ---- the three ults ----
+            async Task Ult(string tag, Player.UltKind k, string cap)
+            {
+                p.Ult = k; p.UltCharge = 1f; p.TryUlt();
+                await GWait(20);
+                await Sample(tag, 130);
+                await Capture(cap);
+                await GWait(120);   // let the window/linger expire before the next one
+            }
+            await Ult("11 ult Meteor Descent", Player.UltKind.MeteorDescent, "11_meteor_descent");
+            p.Ult = Player.UltKind.WildfireRush; p.UltCharge = 1f; p.TryUlt();
+            await GWait(20);
+            await Sample("12 ult Wildfire + flame dash", 130, () => { if (++rot % 30 == 0) p.TryUlt(); });   // Q during the window = a flame dash
+            await Capture("12_flame_dash");
+            await GWait(150);
+            await Ult("13 ult Phoenix Ascendant", Player.UltKind.PhoenixAscend, "13_phoenix");
+
+            // ---- WORST CASE: everything at once, then the decisive A/B on that exact load ----
+            void Everything()
+            {
+                p.DevFirePrimary(0f);
+                rot++;
+                if (rot % 10 == 0) p.DevCastFinisher(FinType.Fireball);
+                if (rot % 24 == 0) p.DevCastFinisher(FinType.EmberFervor);
+                if (rot % 26 == 0) p.DevCastMod(ModType.Meteor, c);
+                if (rot % 15 == 0) Bombs(3, 4);   // a steady stream of 4-stack deaths cascading through the pack
+            }
+            var worstOn = await Sample("14 WORST CASE, authored VFX ON", 150, Everything);
+            await Capture("14_worst_case");
+
+            VfxPlay.Enabled = false;                     // the whole point: same load, packs off
+            await GWait(90);
+            var worstOff = await Sample("15 WORST CASE, authored VFX OFF", 150, Everything);
+            await Capture("15_worst_vfx_off");
+            VfxPlay.Enabled = true;
+            await GWait(90);
+
+            // ---- levers, all measured on the worst-case load ----
+            g.SetVfxDensity(0.55f);
+            var dens = await Sample("16 worst @ VfxDensity 0.55", 150, Everything);
+            g.SetVfxDensity(1f); await GWait(60);
+            g.SetUpscaleMode(0); g.SetRenderScale(0.5f); await GWait(90);
+            var half = await Sample("17 worst @ renderScale 0.5", 150, Everything);
+            g.SetRenderScale(0.25f); await GWait(90);
+            var quarter = await Sample("18 worst @ renderScale 0.25", 150, Everything);
+            g.SetRenderScale(1f);
+
+            // ---- reading ----
+            _warnings.Add("---- READING ----");
+            _warnings.Add($"idle 40 foes {idle.ms:0.0}ms  →  worst case {worstOn.ms:0.0}ms   (Ember's whole kit costs {worstOn.ms - idle.ms:0.0}ms)");
+            _warnings.Add($"LIVING BOMB death cascade (whole pack, 4 stacks each): {burst.ms:0.0}ms vs {beforeBurst.ms:0.0}ms quiet  (+{burst.ms - beforeBurst.ms:0.0}ms, GPU {beforeBurst.gpu:0.0}→{burst.gpu:0.0}, CPU {beforeBurst.cpu:0.0}→{burst.cpu:0.0})");
+            _warnings.Add($"AUTHORED VFX PRICE: {worstOn.ms:0.0}ms on vs {worstOff.ms:0.0}ms off = {worstOn.ms - worstOff.ms:0.0}ms  (GPU {worstOn.gpu - worstOff.gpu:+0.0;-0.0}, CPU {worstOn.cpu - worstOff.cpu:+0.0;-0.0})");
+            _warnings.Add($"levers on that load: VfxDensity 0.55 {dens.ms:0.0}ms | renderScale 0.5 {half.ms:0.0}ms | 0.25 {quarter.ms:0.0}ms  (vs {worstOn.ms:0.0}ms)");
+            double pixels = worstOn.ms - quarter.ms;
+            if (pixels < worstOn.ms * 0.25)
+                _warnings.Add($"VERDICT: CPU-BOUND. Quartering the pixels only saved {pixels:0.0}ms of {worstOn.ms:0.0}ms — the cost is scene instantiation / draw submission, so POOL the authored scenes; render scale and Effect Density will barely help.");
+            else
+                _warnings.Add($"VERDICT: GPU/FILL-BOUND — {pixels:0.0}ms of {worstOn.ms:0.0}ms was pixels. Cut overdraw (particle count/size, additive layers), not node counts.");
+            _warnings.Add($"NOTE: measured at {res.X}x{res.Y}. The CPU/script figures carry to 4K unchanged; the GPU share does NOT — it grows with pixels.");
+            await Capture("19_perf_ember_done");
+        }
+
+        // PERF PROFILING RIG. Our own in-engine counters have now lied to us twice (TimeProcess reporting 220ms inside an
+        // 11.9ms frame; a screenshot's GPU readback bleeding into the next sample through Godot's SMOOTHED fps). So this
+        // scenario measures nothing at all — it just builds the worst-case Ember combat load and HOLDS it, steady, with
+        // no phase changes and no captures, so an external CPU sampler (dotnet-trace) sees one homogeneous workload and
+        // can name the actual hot methods. Everything interesting is in the trace, not in result.json.
+        private async Task PerfHold()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            Engine.MaxFps = 0;
+            DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
+            g.NoSpawn = true; g.ClearEnemies();
+
+            var foes = new List<Enemy>();
+            const int PackSize = 40;
+            string[] mix = { "shade", "swarmer", "caster", "archer", "brute", "zapper" };
+            int seq = 0;
+            Vector3 c = Vector3.Zero;
+            void SpawnOne()
+            {
+                float a = seq * 2.399963f, r = 3f + (seq % 5) * 2.6f;
+                var pos = c + new Vector3(Mathf.Cos(a) * r, 0, Mathf.Sin(a) * r); pos.Y = g.SurfaceHeight(pos, 1e9f);
+                var e = g.SpawnEnemyForTest(mix[seq % mix.Length], pos); seq++;
+                if (e != null) { e.WakeSilent(); foes.Add(e); }
+            }
+            void Guard()
+            {
+                if (g.State != GameState.Playing) { g.State = GameState.Playing; Input.MouseMode = Input.MouseModeEnum.Captured; }
+                p.Hp = 100000f; p.Mana = 100f; p.XpNext = 1e9f; p.Xp = 0f;
+                foes.RemoveAll(e => e == null || !GodotObject.IsInstanceValid(e) || e.Dead);
+                for (int i = 0; i < 2 && foes.Count < PackSize; i++) SpawnOne();
+            }
+            async Task GWait(int n) { for (int i = 0; i < n; i++) { await NextFrame(); _frame++; Guard(); } }
+
+            p.Ult = Player.UltKind.MeteorDescent;
+            p.EquipFinisher(FinType.Fireball, 1, 1f, Rarity.Legendary);
+            p.EquipFinisher(FinType.EmberFervor, 1, 1f, Rarity.Legendary);
+            p.EquipModifier(ModType.Meteor, 5.5f, Rarity.Legendary);
+            p.EquipModifier(ModType.Eruption, 5.5f, Rarity.Legendary);
+            await GWait(30);
+            Vector3 fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f;
+            c = p.GlobalPosition + fwd.Normalized() * 15f;
+            for (int i = 0; i < PackSize; i++) SpawnOne();
+            await GWait(300);   // spawn spike + shader compile must be fully behind us before the sampler starts
+
+            _warnings.Add("HOLD BEGINS — attach the profiler now; steady worst-case load follows");
+            int rot = 0;
+            // ~90s at 30fps. The load is identical every frame so the sampler's aggregate IS the per-frame cost profile.
+            for (int i = 0; i < 2700; i++)
+            {
+                await NextFrame(); _frame++; Guard();
+                p.DevFirePrimary(0f);
+                rot++;
+                if (rot % 10 == 0) p.DevCastFinisher(FinType.Fireball);
+                if (rot % 24 == 0) p.DevCastFinisher(FinType.EmberFervor);
+                if (rot % 26 == 0) p.DevCastMod(ModType.Meteor, c);
+                if (rot % 15 == 0)
+                    foreach (var e in foes.ToArray())
+                    {
+                        if (e == null || !GodotObject.IsInstanceValid(e) || e.Dead) continue;
+                        e.AddBurn(e.LivingBombThreshold * 3 + 0.01f, 4f, 0.1f, 0f, g.LocalPeer);
+                        e.Hurt(e.MaxHp * 10f, DamageType.Ember, true);
+                        break;
+                    }
+            }
+            _warnings.Add("HOLD ENDS");
+            await Capture("00_hold_done");
+        }
+
         // WHERE do the ~1200 empty-world draw calls come from? Two passes that check each other:
         //  (a) a static inventory of every visible VisualInstance3D, bucketed by the subsystem node it hangs under,
         //      counting surfaces AND next-pass chains (an inverted-hull outline doubles a surface's draw calls), then
@@ -1366,6 +1706,1814 @@ namespace Grove.Dev.Ai
             var base1 = await Read(90);
             _warnings.Add($"BASELINE RECHECK: {base1.draws:0} draws, {base1.fps:0} fps (opened at {base0.draws:0}/{base0.fps:0}) — deltas are only meaningful if these agree");
             await Capture("00_world");
+        }
+
+        // RISEN: a skeleton claws out of the ground instead of walking in. Two things are being proven here, and only
+        // one of them is visual. The captures step through the arrival so the mound, the arm, the climb and the
+        // break-free burst can be judged frame by frame. The assertions cover the part a screenshot cannot show: while
+        // it is still buried it must be unkillable, unmoving and unshovable — a foe you can delete mid-animation turns
+        // its own telegraph into a liability and makes spawn-camping the correct play.
+        private async Task RisenScenario()
+        {
+            var p = Game.I?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            Game.I.NoSpawn = true; Game.I.ClearEnemies();
+            await WaitFrames(20);
+            // DRY GROUND OR THE TEST IS WORTHLESS. The first run of this scenario put the whole thing in a pond: a
+            // mound of earth under water reads as a floating plate and proves nothing. Sweep the compass for a spot
+            // that is actually land before spawning anything.
+            Vector3 fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+            Vector3 at = p.GlobalPosition + fwd * 6.5f;
+            // MOVE THE WITCH TO THE SUBJECT, don't hunt for a subject around the witch. The run starts her in a pond,
+            // and searching outward from there either finds water (a mound under water reads as a floating plate) or
+            // finds land 50° off her heading — which is dry, and almost entirely behind the HUD. There is no harness
+            // hook to turn her, so the only way to get the mound centred is to place her looking at it.
+            bool dry = false;
+            Vector3 start = p.GlobalPosition;
+            for (int ring = 1; ring <= 12 && !dry; ring++)
+            {
+                for (int i = 0; i < 12 && !dry; i++)
+                {
+                    float a = i / 12f * Mathf.Tau;
+                    var cand = start + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * (ring * 6f);
+                    var behind = cand - fwd * 4.5f;                      // close, so a foot-height effect actually fills some frame
+                    float gy = Game.I.SurfaceHeight(cand, start.Y + 6f);
+                    float by = Game.I.SurfaceHeight(behind, start.Y + 6f);
+                    if (Game.I.InWater(cand, gy) || Game.I.InWater(behind, by)) continue;
+                    if (Mathf.Abs(gy - by) > 1.2f) continue;             // and on ground flat enough to judge a heap on
+                    at = new Vector3(cand.X, gy, cand.Z);
+                    p.GlobalPosition = new Vector3(behind.X, by + 1.0f, behind.Z);
+                    dry = true;
+                }
+            }
+            if (!dry) _warnings.Add("found no flat DRY ground within 72u — judging the mound in water is not a fair read");
+            await WaitFrames(10);
+            float aim = new Vector2(at.X - p.GlobalPosition.X, at.Z - p.GlobalPosition.Z).Length();
+            var toTgt = (at - p.GlobalPosition); toTgt.Y = 0f;
+            float offAxis = Mathf.RadToDeg(Mathf.Acos(Mathf.Clamp(toTgt.Normalized().Dot(fwd), -1f, 1f)));
+            _warnings.Add($"FRAMING: witch at {p.GlobalPosition.X:0.0},{p.GlobalPosition.Z:0.0} · mound {aim:0.0}u ahead · {offAxis:0}° off her heading · dryFound={dry}");
+
+            // ---- (1) THE ARRIVAL. Paced off EmergeFrac, never off frame counts (see Enemy.EmergeFrac). ----
+            var e = Game.I.SpawnMinionAt("skelly", at, poof: false);
+            if (e == null || !GodotObject.IsInstanceValid(e)) { _errors.Add("no skeleton spawned"); return; }
+            e.BeginEmerge();
+            if (!e.Emerging) { _errors.Add("BeginEmerge did not put it into the emerging state"); return; }
+            Vector3 startPos = e.GlobalPosition;
+            float startHp = e.Hp;
+            _warnings.Add($"emerge began: hp={startHp:0} radius={e.Radius:0.00} invuln={e.Invuln}");
+
+            async Task Shot(float frac, string name)
+            {
+                if (!await WaitUntil(() => !GodotObject.IsInstanceValid(e) || e.EmergeFrac >= frac || !e.Emerging, 600))
+                    _warnings.Add($"never reached {frac:0.00} of the emerge before the wait ran out");
+                if (GodotObject.IsInstanceValid(e)) _warnings.Add($"{name}: frac={e.EmergeFrac:0.00} invuln={e.Invuln}");
+                await Capture(name);
+            }
+            await Shot(0.04f, "00_heap_rising");        // the heap starting to lift, body still under the turf
+            await Shot(0.30f, "01_heap_worked");        // the ground working — the only warning there is
+
+            // ---- (2) THE PROTECTED WINDOW ----
+            // Run EARLY, at ~a third of the way up. The first version of this ran at 0.80 and then waited 6 frames to
+            // read the result — but the harness runs well below 60fps while writing PNGs, so those 6 frames outlasted
+            // the remaining 0.27s of the animation. It measured a skeleton that had finished and started WALKING, and
+            // reported the walk as a failed knockback guard.
+            if (!e.Emerging) _errors.Add("it finished rising before the protected-window checks could run");
+            else
+            {
+                float hpBefore = e.Hp;
+                e.Hurt(9999f, DamageType.Physical, false, false, true);
+                if (e.Dead) _errors.Add("a rising skeleton was KILLED mid-emerge — the invulnerable window is not holding");
+                else if (e.Hp < hpBefore - 0.01f) _errors.Add($"a rising skeleton took damage mid-emerge ({hpBefore:0} -> {e.Hp:0})");
+                else _warnings.Add($"invuln HELD: {hpBefore:0} hp survived a 9999 hit while emerging");
+
+                // …and it must not be draggable out of its own hole
+                Vector3 preShove = e.GlobalPosition;
+                e.Knockback(p.GlobalPosition, 40f);
+                e.Fling(new Vector3(0f, 22f, 0f));
+                await WaitFrames(2);
+                float moved = new Vector2(e.GlobalPosition.X - preShove.X, e.GlobalPosition.Z - preShove.Z).Length();
+                // only a verdict if it was STILL protected when we read it — otherwise we are timing its walk cycle
+                if (!e.Emerging) _warnings.Add($"shove check inconclusive: the emerge ended during the read ({moved:0.00}u)");
+                else if (moved > 0.6f) _errors.Add($"a rising skeleton was shoved {moved:0.00}u out of its mound");
+                else _warnings.Add($"knockback + fling at frac={e.EmergeFrac:0.00} moved it {moved:0.00}u (expected ~0)");
+                await Capture("04_shoved_but_held");
+            }
+            await Shot(0.55f, "02_mid_rise");          // hauling out, heap subsiding
+            await Shot(0.80f, "03_shoulders_clear");
+            {
+            }
+
+            // ---- (3) THE BREAK, then the settle ----
+            bool done = await WaitUntil(() => !GodotObject.IsInstanceValid(e) || !e.Emerging, 240);
+            if (!done) _errors.Add("it never finished emerging within 4s");
+            await Capture("05_break_free");
+            await WaitFrames(30); await Capture("06_settled");
+            await WaitFrames(70); await Capture("07_mound_gone");
+
+            if (GodotObject.IsInstanceValid(e))
+            {
+                if (e.Invuln) _errors.Add("still invulnerable after the emerge finished — it can never be killed");
+                float drift = new Vector2(e.GlobalPosition.X - startPos.X, e.GlobalPosition.Z - startPos.Z).Length();
+                _warnings.Add($"drift across the whole emerge: {drift:0.00}u (AI should have been frozen throughout)");
+                // now it must actually be killable
+                float hp2 = e.Hp;
+                e.Hurt(5f, DamageType.Physical, false, false, true);
+                if (e.Hp >= hp2 - 0.01f) _errors.Add("it is STILL not taking damage after emerging");
+                else _warnings.Add($"damageable after emerge: {hp2:0} -> {e.Hp:0}");
+            }
+
+            // ---- (4) THE SORCERESS RAISE uses the same arrival ----
+            Game.I.ClearEnemies();
+            await WaitFrames(15);
+            var s = Game.I.SpawnEnemyForTest("sorceress", p.GlobalPosition + fwd * 11f);
+            await WaitFrames(30);
+            if (s == null || !GodotObject.IsInstanceValid(s)) { _errors.Add("no sorceress spawned"); return; }
+            s.DebugSummon();
+            await WaitFrames(3);
+            int rising = 0, total = 0;
+            foreach (var o in Game.I.Enemies)
+                if (o != null && GodotObject.IsInstanceValid(o) && o.TypeName == "skelly") { total++; if (o.Emerging) rising++; }
+            _warnings.Add($"sorceress raise: {total} skeletons, {rising} of them emerging");
+            if (total > 0 && rising < total) _errors.Add($"{total - rising} of her skeletons appeared WITHOUT the burrow-emerge");
+            await Capture("08_sorceress_raise");
+            await WaitFrames(45); await Capture("09_sorceress_risen");
+        }
+
+        // THE SORCERESS: her own GLB resolves 5 clips, she STANDS in a real idle rather than marching on the spot, her
+        // raise is a telegraphed wind-up that puts exactly 3 skeletons on the ground in front of her, the brood is
+        // budget-capped at 10, and the skeletons chop with the procedural single-arm swing (random left/right).
+        private async Task SorceressScenario()
+        {
+            var p = Game.I?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            Game.I.NoSpawn = true; Game.I.ClearEnemies();
+            await WaitFrames(20);
+            Vector3 fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+            Vector3 pin = p.GlobalPosition + fwd * 9f;
+            var e = Game.I.SpawnEnemyForTest("sorceress", pin);
+            await WaitFrames(40);
+            if (e == null || !GodotObject.IsInstanceValid(e)) { _errors.Add("no sorceress spawned"); return; }
+            if (!e.IsAuthoredGoblin) { _errors.Add("sorceress fell back to the procedural body — sorceress.glb did not load"); return; }
+
+            // ---- (0) the merge: every clip the behaviour asks for must exist, or she silently plays her walk instead ----
+            _warnings.Add($"SORCERESS clips resolved={e.DebugClipCount}");
+            foreach (var c in new[] { "idle", "walk", "run", "summon", "cast4" })
+                if (!e.DebugHasClip(c)) _errors.Add($"sorceress rig has no '{c}' clip — the merge did not register it");
+
+            // ---- (1) IDLE: standing still must select the idle clip, not a walk cycle played in place ----
+            // She opens fire on arrival, and a cast clip owns the whole body — so wait for a genuine gap between casts
+            // or this reads her mid-'cast4' and proves nothing about the idle.
+            async Task<bool> Gap(int cap)
+            {
+                int w = 0;
+                while (GodotObject.IsInstanceValid(e) && e.DebugCasting && w++ < cap) { p.Heal(9999f); await PinHold(e, pin, 1); }
+                return GodotObject.IsInstanceValid(e) && !e.DebugCasting;
+            }
+            if (!await Gap(600)) _errors.Add("she never stopped casting long enough to observe her locomotion");
+            e.DebugWalk(0f);
+            await PinHold(e, pin, 12);
+            float gapIdle = e.DebugFootGap;
+            string idleClip = e.DebugBossClipState;
+            _warnings.Add($"idle clip='{idleClip}' footGap={gapIdle:0.00}R");
+            if (!idleClip.StartsWith("idle@")) _errors.Add($"standing still played '{idleClip}' instead of the idle clip");
+            if (Mathf.Abs(gapIdle) > 0.35f) _errors.Add($"idle pose leaves her feet {gapIdle:0.00} radii off the ground");
+            await Capture("00_idle");
+            await Gap(600);
+            e.DebugWalk(1f); await PinHold(e, pin, 12);
+            string walkClip = e.DebugBossClipState;
+            _warnings.Add($"walk clip='{walkClip}'");
+            if (!walkClip.StartsWith("walk@")) _errors.Add($"moving played '{walkClip}' instead of the walk clip");
+            await Capture("01_walk");
+            e.DebugWalk(-1f);   // back to movement-derived
+
+            // ---- (2) THE RAISE: wind-up → release → exactly 3 skeletons, in front of her ----
+            // Wait for the SUMMON specifically (pend=4), not just any cast — she interleaves bolts, and capturing one of
+            // those would leave the raise's own wind-up pose unproven.
+            int before = e.DebugMinionCount;
+            int guard = 0;
+            while (GodotObject.IsInstanceValid(e) && !e.DebugCastState.Contains("pend=4") && guard++ < 900)
+            { before = e.DebugMinionCount; p.Heal(9999f); await PinHold(e, pin, 1); }
+            await PinHold(e, pin, 4);
+            string cast = e.DebugBossClipState;
+            _warnings.Add($"summon wind-up after {guard}f: clip='{cast}' state={e.DebugCastState}");
+            if (guard >= 900) _errors.Add("she never started a summon within 900 frames");
+            else if (!cast.StartsWith("summon@")) _errors.Add($"the raise wound up on '{cast}' instead of the 'summon' clip");
+            float gapCast = e.DebugFootGap;
+            if (Mathf.Abs(gapCast) > 0.35f) _errors.Add($"cast pose leaves her feet {gapCast:0.00} radii off the ground");
+            await Capture("02_cast_windup");
+
+            // hold until the raise actually lands (she may bolt first — keep going until the brood grows)
+            guard = 0;
+            while (GodotObject.IsInstanceValid(e) && e.DebugMinionCount <= before && guard++ < 900)
+            { p.Heal(9999f); await PinHold(e, pin, 1); }
+            // Measure the DELTA, not the absolute: she casts on her own cadence throughout, so by the time the idle and
+            // walk observations above are done she has usually already raised a batch. Asserting "== 3" total made the
+            // test fail on a perfectly correct 0 -> 3 -> 6.
+            int afterOne = GodotObject.IsInstanceValid(e) ? e.DebugMinionCount : -1;
+            int gained = afterOne - before;
+            _warnings.Add($"raise landed after {guard}f: {before} -> {afterOne} minions (delta {gained}, expect 3)");
+            if (gained != 3) _errors.Add($"the raise put {gained} skeletons up, expected exactly 3");
+            await PinHold(e, pin, 20); await Capture("03_raised_three");
+
+            // ---- (3) STACKING: she keeps adding, and the brood is BUDGET-CAPPED (uncapped fan-out froze MP once) ----
+            for (int i = 0; i < 8 && GodotObject.IsInstanceValid(e); i++) { e.DebugSummon(); await PinHold(e, pin, 6); }
+            int capped = GodotObject.IsInstanceValid(e) ? e.DebugMinionCount : -1;
+            _warnings.Add($"after 8 forced raises: minions={capped} (cap is 10)");
+            if (capped > 10) _errors.Add($"the brood blew past its cap: {capped} skeletons alive (max 10)");
+            if (capped < 9) _errors.Add($"she stopped raising early: only {capped} skeletons for 8 forced raises");
+            await Capture("04_brood_capped");
+
+            // ---- (4) THE SKELETONS: authored body + the procedural single-arm chop, left and right ----
+            Enemy k = null;
+            foreach (var o in Game.I.Enemies)
+                if (o != null && GodotObject.IsInstanceValid(o) && o.TypeName == "skelly") { k = o; break; }
+            if (k == null) { _errors.Add("no skeleton to inspect"); return; }
+            if (!k.IsAuthoredGoblin) _errors.Add("skeleton fell back to the procedural body — skeleton.glb did not load");
+            _warnings.Add($"SKELETON clips resolved={k.DebugClipCount} footGap={k.DebugFootGap:0.00}R");
+            Vector3 kpin = p.GlobalPosition + fwd * 5f;
+            k.DebugWalk(0f); await PinHold(k, kpin, 20); await Capture("05_skeleton_idle");
+            k.DebugWalk(1f); await PinHold(k, kpin, 30); await Capture("06_skeleton_walk");
+            k.DebugWalk(0f); k.DebugSlash(true);
+            await PinHold(k, kpin, 4);  await Capture("07_skeleton_chop_left");
+            await PinHold(k, kpin, 14);
+            k.DebugSlash(false);
+            await PinHold(k, kpin, 4);  await Capture("08_skeleton_chop_right");
+
+            // ---- (5) SHE KITES: released, she must open the range, never close to melee ----
+            Game.I.ClearEnemies();
+            var e2 = Game.I.SpawnEnemyForTest("sorceress", p.GlobalPosition + fwd * 6f);
+            await WaitFrames(20);
+            float closest = 999f;
+            for (int i = 0; i < 420 && GodotObject.IsInstanceValid(e2); i++)
+            {
+                p.Heal(9999f);
+                var d = e2.GlobalPosition - p.GlobalPosition; d.Y = 0f;
+                closest = Mathf.Min(closest, d.Length());
+                await WaitFrames(1);
+            }
+            _warnings.Add($"kite check: closest she ever got = {closest:0.0}u (spawned at 6u, prefers 24u)");
+            if (closest < 4f) _errors.Add($"she closed to {closest:0.0}u — a summoner that walks into melee defeats the whole design");
+            await Capture("09_kited_away");
+        }
+
+        // THE MARKSMAN: his own GLB resolves, he holds extreme range, the draw is a LASER-SIGHTED telegraph on a random
+        // warden, the arrow leaves on the LAST frame of the clip, it hurts, and it PIERCES (keeps flying through the
+        // warden it hits instead of stopping).
+        // FAESKIP — the Fae finisher. Checks the things a compile cannot: that the solved path really is N bounces
+        // at the spacing we tuned, that the faelight passes THROUGH foes instead of stopping on them, that the fields
+        // slow foes and feed the witch mana, that the yank drags specials but NOT minibosses, that the nova fires —
+        // and that a wall STEERS the path rather than mirroring it back at the caster.
+        private async Task FaeSkipScenario()
+        {
+            var p = Game.I?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            Game.I.NoSpawn = true; Game.I.ClearEnemies();
+            p.EquipFinisher(FinType.FaeSkip, 1, 1f, Rarity.Legendary);
+            await WaitFrames(20);
+            Vector3 fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+            Vector3 home = p.GlobalPosition;
+
+            // ---- (A) the PURE path solve, before anything renders. Deterministic, so a spacing regression is caught
+            //          here as a number rather than left for me to misjudge from a screenshot. ----
+            var pts = new List<Vector3>(); var bnc = new List<bool>();
+            FaeSkip.SolvePath(home, fwd, FaeSkip.HopLen, FaeSkip.BaseHops, pts, bnc);
+            int solved = 0; for (int i = 0; i < bnc.Count; i++) if (bnc[i]) solved++;
+            if (solved != FaeSkip.BaseHops) _errors.Add($"path solved {solved} bounces, expected {FaeSkip.BaseHops}");
+            var bouncePts = new List<Vector3>();
+            for (int i = 0; i < pts.Count; i++) if (bnc[i]) bouncePts.Add(pts[i]);
+            for (int i = 1; i < bouncePts.Count; i++)
+            {
+                float gap = new Vector2(bouncePts[i].X - bouncePts[i - 1].X, bouncePts[i].Z - bouncePts[i - 1].Z).Length();
+                _warnings.Add($"bounce {i - 1}->{i} spacing {gap:0.0}u (hop={FaeSkip.HopLen})");
+                // On open ground with nothing to deflect off, each hop must be its full length — this is what keeps the
+                // fields from bunching into one smear, which is the thing we deliberately retuned 9u -> 13u to avoid.
+                if (gap < FaeSkip.HopLen * 0.6f) _errors.Add($"bounce {i} landed only {gap:0.0}u from the last — fields will overlap");
+            }
+
+            // ---- (B) DEFLECTION: drop a synthetic wall in the lane and re-solve. A wall must BEND the path, never
+            //          mirror it back at the caster. Injecting the Blocker is deterministic; hunting for a real ruin
+            //          would make this test depend on where the world generator happened to put one. ----
+            var wall = new Blocker { Pos = home + fwd * (FaeSkip.HopLen * 1.5f), Radius = 5f, Top = 7f };
+            Game.I.Blockers.Add(wall);
+            var wpts = new List<Vector3>(); var wbnc = new List<bool>();
+            FaeSkip.SolvePath(home, fwd, FaeSkip.HopLen, FaeSkip.BaseHops, wpts, wbnc);
+            int deflects = 0; for (int i = 1; i < wbnc.Count; i++) if (!wbnc[i]) deflects++;
+            Vector3 wLast = wpts[wpts.Count - 1];
+            float endDist = new Vector2(wLast.X - home.X, wLast.Z - home.Z).Length();
+            Vector3 toEnd = (wLast - home); toEnd.Y = 0f;
+            float endDot = toEnd.LengthSquared() > 0.01f ? toEnd.Normalized().Dot(fwd) : 0f;
+            _warnings.Add($"WALL solve: {deflects} deflections, end {endDist:0.0}u out, forward-dot {endDot:0.00}");
+            if (deflects == 0) _warnings.Add("the wall produced no deflection — it may sit outside the traced lane");
+            if (endDot < -0.2f) _errors.Add($"the path came BACK past the caster (forward-dot {endDot:0.00}) — the turn clamp is not holding");
+            // no bounce may end up inside the wall we just placed
+            for (int i = 0; i < wpts.Count; i++)
+                if (wbnc[i] && new Vector2(wpts[i].X - wall.Pos.X, wpts[i].Z - wall.Pos.Z).Length() < wall.Radius - 0.5f)
+                    _errors.Add($"bounce {i} landed INSIDE the wall");
+            Game.I.Blockers.Remove(wall);
+
+            // ---- (C) live cast into a pack: pass-through, fields, slow ----
+            // "brute" = 60hp melee fodder along the lane; "taker" = a SPECIAL (260hp, survives) which must BE dragged;
+            // "miniboss" = the exemption. Deliberately not a made-up type name — Configure would silently fall through
+            // to its default and the whole test would be measuring the wrong creature.
+            var foes = new List<Enemy>();
+            for (int i = 0; i < 5; i++)
+            {
+                float d = FaeSkip.HopLen * (0.5f + i * 0.5f);
+                var f = Game.I.SpawnEnemyForTest("brute", home + fwd * d + new Vector3((i % 2 == 0 ? 1f : -1f) * 1.2f, 0f, 0f));
+                // Hold them still. Brutes chase the witch, so a drifting pack made "how many did the faelight hit"
+                // swing 4/5 -> 2/5 between identical runs and the number stopped meaning anything.
+                if (f != null) { f.DebugWalk(-1f); foes.Add(f); }
+            }
+            var spec = Game.I.SpawnEnemyForTest("taker", home + fwd * (FaeSkip.HopLen * 0.55f));
+            var mini = Game.I.SpawnEnemyForTest("miniboss", home + fwd * (FaeSkip.HopLen * 1.0f) + new Vector3(4.5f, 0f, 0f));
+            await WaitFrames(30);
+            if (foes.Count == 0) { _errors.Add("no test foes spawned"); return; }
+            var hpBefore = new Dictionary<Enemy, float>();
+            foreach (var f in foes) if (GodotObject.IsInstanceValid(f)) hpBefore[f] = f.Hp;
+            Vector3 miniBefore = mini != null && GodotObject.IsInstanceValid(mini) ? mini.GlobalPosition : Vector3.Zero;
+            Vector3 specBefore = spec != null && GodotObject.IsInstanceValid(spec) ? spec.GlobalPosition : Vector3.Zero;
+            p.Mana = 0f;   // so any mana at the end is unambiguously the FIELD's doing
+            await Capture("00_before_cast");
+
+            FaeSkip.DbgReset();
+            if (!p.DebugFireFinisher(FinType.FaeSkip)) { _errors.Add("DebugFireFinisher(FaeSkip) found no equipped slot"); return; }
+            await WaitFrames(8);  await Capture("01_faelight_in_flight");
+            await WaitFrames(14); await Capture("02_first_bounce_field");
+            await WaitFrames(16); await Capture("03_mid_flight");
+
+            // wait out the flight + drag, then the nova
+            bool novaFired = await WaitUntil(() => FaeSkip.DbgNovas > 0, 400);
+            await Capture("04_nova");
+            if (!novaFired) _errors.Add("the nova never fired");
+            _warnings.Add($"CAST: bounces={FaeSkip.DbgBounces} tagged={FaeSkip.DbgTagged} novas={FaeSkip.DbgNovas} deflects={FaeSkip.DbgDeflects}");
+            if (FaeSkip.DbgBounces != FaeSkip.BaseHops) _errors.Add($"dropped {FaeSkip.DbgBounces} fields, expected {FaeSkip.BaseHops}");
+            if (FaeSkip.DbgTagged == 0) _errors.Add("the faelight tagged NOBODY — it is not passing through foes");
+
+            // pass-through damage actually landed
+            int hurt = 0;
+            foreach (var kv in hpBefore)
+                if (GodotObject.IsInstanceValid(kv.Key) && (kv.Key.Dead || kv.Key.Hp < kv.Value - 0.01f)) hurt++;
+            _warnings.Add($"{hurt}/{hpBefore.Count} foes in the lane took damage");
+            if (hurt == 0) _errors.Add("no foe in the lane took any damage");
+
+            // a SPECIAL must be reeled in — the owner was explicit that specials are draggable
+            if (spec != null && GodotObject.IsInstanceValid(spec) && !spec.Dead)
+            {
+                float specToNova = new Vector2(spec.GlobalPosition.X - FaeSkip.DbgNovaAt.X, spec.GlobalPosition.Z - FaeSkip.DbgNovaAt.Z).Length();
+                float specMoved = new Vector2(spec.GlobalPosition.X - specBefore.X, spec.GlobalPosition.Z - specBefore.Z).Length();
+                _warnings.Add($"special (taker) moved {specMoved:0.0}u, ended {specToNova:0.0}u from the nova");
+                if (specMoved < 1.5f) _errors.Add($"the special was not dragged (moved {specMoved:0.0}u) — specials must be reeled in");
+            }
+            else _warnings.Add("the taker died or did not spawn — the special-drag check did not run");
+
+            // the miniboss must NOT have been dragged to the nova (specials may be; authored fights never)
+            if (mini != null && GodotObject.IsInstanceValid(mini))
+            {
+                float moved = new Vector2(mini.GlobalPosition.X - miniBefore.X, mini.GlobalPosition.Z - miniBefore.Z).Length();
+                _warnings.Add($"miniboss moved {moved:0.0}u during the yank");
+                if (moved > 6f) _errors.Add($"the miniboss was dragged {moved:0.0}u — bosses/minibosses must be exempt from the yank");
+            }
+            else _warnings.Add("no miniboss spawned — the exemption check did not run");
+
+            // ---- (D) the FIELDS: a foe standing in one must be slowed, and the witch must gain mana ----
+            var fields = new List<GroundField>();
+            foreach (var n in Game.I.GetChildren())
+                if (n is GroundField gf && GodotObject.IsInstanceValid(gf) && gf.DType == DamageType.Fae) fields.Add(gf);
+            _warnings.Add($"{fields.Count} fae fields alive after the cast");
+            if (fields.Count == 0) _errors.Add("no fae field survived the cast");
+            else
+            {
+                var fld = fields[0];
+                _warnings.Add($"field: r={fld.Radius:0.0} dur={fld.Dur:0.0} slow={fld.SlowMul:0.00} allyMana={fld.AllyMana:0.00}");
+                if (fld.AllyMana <= 0f) _errors.Add("the field grants no ally mana");
+                if (fld.SlowMul <= 0f || fld.SlowMul > 0.5f) _errors.Add($"field slow is {fld.SlowMul:0.00} — expected a severe (<=0.35) slow");
+
+                // park a foe in it and confirm the slow lands
+                var slowTgt = Game.I.SpawnEnemyForTest("grunt", fld.GlobalPosition);
+                await WaitFrames(30);
+                if (slowTgt != null && GodotObject.IsInstanceValid(slowTgt))
+                    _warnings.Add($"foe in field: SlowT={slowTgt.SlowT:0.00} SlowMul={slowTgt.SlowMul:0.00}");
+
+                // stand the witch in it with empty mana and confirm it fills
+                p.Mana = 0f;
+                p.GlobalPosition = new Vector3(fld.GlobalPosition.X, p.GlobalPosition.Y, fld.GlobalPosition.Z);
+                float m0 = p.Mana;
+                ulong mt0 = Time.GetTicksMsec();
+                // Heal each frame: she is standing in a pack of brutes, and dying mid-measurement would read as
+                // "the field grants no mana". Heal never touches mana, so it can't contaminate what we're measuring.
+                for (int i = 0; i < 90; i++) { p.Heal(9999f); await WaitFrames(1); }
+                float manaSecs = (Time.GetTicksMsec() - mt0) / 1000f;
+                float gained = p.Mana - m0;
+                _warnings.Add($"mana test ran {manaSecs:0.00}s → expected ~{fld.AllyMana * manaSecs:0.000}");
+                _warnings.Add($"witch gained {gained:0.000} mana (rate {fld.AllyMana:0.00}/s, max {p.S.ManaMax:0.0})");
+                if (gained <= 0.001f) _errors.Add("standing in a fae field granted NO mana");
+                await Capture("05_standing_in_field");
+            }
+
+            p.GlobalPosition = home;
+            await WaitFrames(20);
+
+            // ---- (E) THE VISUAL PASS. Everything above is assertions; none of it is judgeable in a capture, because a
+            //          39u lane pointed away from the camera is crushed into the horizon and the miniboss (a BOLT
+            //          THROWER) fills a third of the frame. So: clear the field, drop the FP arms, and fire the SAME
+            //          finisher along a lane that runs ACROSS the view. Only the origin/heading differ.
+            Game.I.ClearEnemies();
+            p.DevSetFpArmsVisible(false);
+            // Free the assertion pass's fields FIRST. They live 6s and sit one hop apart straight ahead, so they were
+            // still on screen during the visual pass and I mistook them for the new lane's — extra pink discs
+            // in frame made the spacing impossible to judge.
+            foreach (var n in Game.I.GetChildren())
+                if (n is GroundField old && GodotObject.IsInstanceValid(old)) old.QueueFree();
+            await WaitFrames(30);
+            Vector3 right = p.GlobalTransform.Basis.X; right.Y = 0f; right = right.Normalized();
+            float lane = FaeSkip.HopLen * FaeSkip.BaseHops;                 // the full lane…
+            Vector3 laneStart = home + fwd * 30f - right * (lane * 0.5f);     // …centred, 30u out, crossing the view
+            laneStart.Y = Game.I.SurfaceHeight(laneStart, 1e9f);
+
+            // fodder ON the lane so the pass-through and the yank are both visible
+            for (int i = 0; i < 5; i++)
+            {
+                var f = Game.I.SpawnEnemyForTest("brute", laneStart + right * (lane * (0.15f + i * 0.18f)));
+                if (f != null) f.DebugWalk(-1f);   // hold still so they stay ON the lane for the capture
+            }
+            await WaitFrames(30);
+            await Capture("07_lane_before");
+
+            FaeSkip.DbgReset();
+            if (!p.DevFaeSkipAt(laneStart, right)) _errors.Add("DevFaeSkipAt found no equipped FaeSkip");
+            await WaitFrames(6);  await Capture("08_lane_flight_a");
+            await WaitFrames(10); await Capture("09_lane_flight_b");
+            await WaitFrames(10); await Capture("10_lane_flight_c");
+            await WaitUntil(() => FaeSkip.DbgBounces >= FaeSkip.BaseHops, 200);
+            await Capture("11_lane_all_fields");
+            await WaitUntil(() => FaeSkip.DbgNovas > 0, 300);
+            // Three beats, because the burst shader ANIMATES: at +3 frames prog is ~0.07 and only the core flash
+            // exists, so a single early capture shows a featureless blob and hides the spokes entirely.
+            await WaitFrames(3);  await Capture("12_lane_nova_a");
+            await WaitFrames(12); await Capture("12_lane_nova_b");
+            await WaitFrames(12); await Capture("12_lane_nova_c");
+            await WaitFrames(45);
+            await Capture("13_lane_settled");
+        }
+
+        private async Task MarksmanScenario()
+        {
+            var p = Game.I?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            Game.I.NoSpawn = true; Game.I.ClearEnemies();
+            await WaitFrames(20);
+            Vector3 fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+
+            // ---- (0) up close first, purely so the body/clips are judgeable in a capture ----
+            Vector3 near = p.GlobalPosition + fwd * 9f;
+            var e = Game.I.SpawnEnemyForTest("marksman", near);
+            await WaitFrames(40);
+            if (e == null || !GodotObject.IsInstanceValid(e)) { _errors.Add("no marksman spawned"); return; }
+            if (!e.IsAuthoredGoblin) { _errors.Add("marksman fell back to the procedural body — marksman.glb did not load"); return; }
+            _warnings.Add($"MARKSMAN clips resolved={e.DebugClipCount} cadence={e.DebugSnipeCadence:0.0}s bow={e.DebugHasBow}");
+            if (!e.DebugHasBow) _errors.Add("the bow did not attach — marksman_bow.glb missing, or no LeftHand bone on the rig");
+            foreach (var c in new[] { "walk", "aim", "run" })
+                if (!e.DebugHasClip(c)) _errors.Add($"marksman rig has no '{c}' clip — the merge did not register it");
+
+            e.DebugWalk(1f); await PinHold(e, near, 20); await Capture("00_walk_with_bow");
+            e.DebugWalk(-1f);
+
+            // ---- (1) the draw: laser sight on, 'aim' clip driving the body, feet planted ----
+            e.DebugSnipeNow();
+            int guard = 0;
+            while (GodotObject.IsInstanceValid(e) && !e.Aiming && guard++ < 400) { p.Heal(9999f); await PinHold(e, near, 1); }
+            await PinHold(e, near, 4);
+            string clip = e.DebugBossClipState;
+            _warnings.Add($"draw started after {guard}f: clip='{clip}' aimFrac={e.AimFrac:0.00} state={e.DebugCastState}");
+            if (guard >= 400) _errors.Add("he never started a draw within 400 frames");
+            else if (!clip.StartsWith("aim@")) _errors.Add($"the draw wound up on '{clip}' instead of the 'aim' clip");
+            if (Mathf.Abs(e.DebugFootGap) > 0.35f) _errors.Add($"the draw pose leaves his feet {e.DebugFootGap:0.00} radii off the ground");
+            await Capture("01_laser_sight");
+
+            // ---- (1b) TRACKING: while he is drawing but not yet committed, the sight must FOLLOW the witch ----
+            Vector3 home = p.GlobalPosition;
+            float worstTrack = 0f; int tracked = 0;
+            for (int i = 0; i < 60 && GodotObject.IsInstanceValid(e) && e.Aiming && !e.DebugSnipeLocked; i++)
+            {
+                // slide her sideways under the beam
+                p.GlobalPosition = home + new Vector3(Mathf.Sin(i * 0.12f) * 5f, 0f, 0f);
+                await PinHold(e, near, 1);
+                if (e.DebugSnipeLocked) break;
+                var off = e.DebugAimAt - p.GlobalPosition; off.Y = 0f;
+                worstTrack = Mathf.Max(worstTrack, off.Length());
+                tracked++;
+            }
+            _warnings.Add($"tracking: {tracked} frames sampled, worst sight-to-witch gap {worstTrack:0.00}u");
+            if (tracked > 5 && worstTrack > 1.5f)
+                _errors.Add($"the sight lagged {worstTrack:0.0}u behind her while tracking — it should stay on her until he commits");
+            await Capture("02_tracking");
+
+            // ---- (1c) THE COMMIT: aim FREEZES, and the window before the loose is ~0.75s ----
+            int lockGuard = 0;
+            while (GodotObject.IsInstanceValid(e) && e.Aiming && !e.DebugSnipeLocked && lockGuard++ < 600)
+            { p.Heal(9999f); await PinHold(e, near, 1); }
+            if (!GodotObject.IsInstanceValid(e) || !e.DebugSnipeLocked) _errors.Add("he never reached the committed (locked) state");
+            else
+            {
+                Vector3 frozen = e.DebugAimAt;
+                await Capture("03_locked");
+                // WALL-CLOCK, not a frame count — the harness doesn't pin a frame rate, so counting frames and dividing
+                // by an assumed 60 would fail this on any machine that isn't running at exactly that.
+                ulong t0 = Time.GetTicksMsec();
+                // shove her well clear — a locked aim must NOT follow, or there'd be nothing to dodge
+                for (int i = 0; i < 400 && GodotObject.IsInstanceValid(e) && e.DebugSnipeLocked; i++)
+                {
+                    p.GlobalPosition = home + new Vector3(9f, 0f, 0f);
+                    await PinHold(e, near, 1);
+                }
+                float lockSecs = (Time.GetTicksMsec() - t0) / 1000f;
+                float drift = (e != null && GodotObject.IsInstanceValid(e)) ? (e.DebugAimAt - frozen).Length() : 0f;
+                _warnings.Add($"commit window {lockSecs:0.00}s (target 0.75s) · aim drift after lock {drift:0.00}u");
+                if (drift > 0.2f) _errors.Add($"the aim moved {drift:0.00}u AFTER locking — the dodge window means nothing if it keeps tracking");
+                if (lockSecs < 0.5f || lockSecs > 1.1f)
+                    _errors.Add($"the commit window was {lockSecs:0.00}s, expected ~0.75s");
+            }
+            p.GlobalPosition = home;
+
+            // ---- (2) the loose lands on the LAST frame, and the arrow is a piercing one ----
+            float hpBefore = p.Hp;
+            guard = 0;
+            float fracAtLoose = -1f;
+            while (GodotObject.IsInstanceValid(e) && guard++ < 500)
+            {
+                float f = e.AimFrac;
+                bool wasAiming = e.Aiming;
+                await PinHold(e, near, 1);
+                if (wasAiming && !e.Aiming) { fracAtLoose = f; break; }   // the frame the draw ended
+            }
+            _warnings.Add($"loosed at aimFrac={fracAtLoose:0.00} (1.00 = last frame of the clip)");
+            if (fracAtLoose < 0f) _errors.Add("the draw never resolved into a shot");
+            else if (fracAtLoose < 0.85f) _errors.Add($"the arrow left at {fracAtLoose:0.00} through the clip — it must loose on the LAST frame");
+            await Capture("04_loosed");
+
+            // the arrow is in flight: confirm one exists, then that it PASSES THROUGH rather than stopping on the player
+            int live = 0; bool pierces = false;
+            foreach (var b in EnemyBolt.All) if (b != null && GodotObject.IsInstanceValid(b)) { live++; if (b.Pierce) pierces = true; }
+            _warnings.Add($"arrows in flight={live} pierce={pierces}");
+            if (live == 0) _errors.Add("no arrow was spawned by the loose");
+            if (!pierces) _errors.Add("the arrow is not flagged Pierce — it would stop on the first warden");
+
+            for (int i = 0; i < 90 && p.Hp >= hpBefore; i++) { await WaitFrames(1); }
+            float dmg = hpBefore - p.Hp;
+            _warnings.Add($"arrow damage to the witch: {dmg:0.0} (of {p.S.MaxHp:0} max)");
+            if (dmg <= 0f) _errors.Add("the arrow never damaged the witch");
+            // it must survive the hit — that IS the pierce, and a non-piercing bolt would already be freed
+            int after = 0; foreach (var b in EnemyBolt.All) if (b != null && GodotObject.IsInstanceValid(b) && b.Pierce) after++;
+            _warnings.Add($"piercing arrows still alive one hit later: {after}");
+            await Capture("05_after_hit");
+
+            // ---- (3) at real range: he holds ~60u and does NOT walk in ----
+            Game.I.ClearEnemies();
+            var far = Game.I.SpawnEnemyForTest("marksman", p.GlobalPosition + fwd * 62f);
+            await WaitFrames(30);
+            float closest = 999f, farthest = 0f;
+            for (int i = 0; i < 480 && GodotObject.IsInstanceValid(far); i++)
+            {
+                p.Heal(9999f);
+                var d = far.GlobalPosition - p.GlobalPosition; d.Y = 0f;
+                float l = d.Length();
+                closest = Mathf.Min(closest, l); farthest = Mathf.Max(farthest, l);
+                await WaitFrames(1);
+            }
+            _warnings.Add($"standoff over 480f: {closest:0.0}u .. {farthest:0.0}u (he prefers 60u)");
+            if (closest < 35f) _errors.Add($"he closed to {closest:0.0}u — a sniper that walks into the fight isn't one");
+            await Capture("06_at_range");
+        }
+
+        // THE GRIMOIRE (Tab). Builds a realistically LOADED witch — an ult at a mid tier with its legendary mod, several
+        // combos and modifiers at mixed upgrade ranks, a couple of minors — then opens the sheet. A page that only ever
+        // gets looked at empty is exactly how the old one kept "THE MOON WITCH" hardcoded on all nine witches.
+        // KEYWORD CARDS — StatusReg drives card text. Two halves:
+        //   (a) a REGISTRY audit that needs no pixels: names unique, probes present, every Define() evaluates, and
+        //       Wild Magic's generated outcome list really covers the live roll table and sums to 100%.
+        //   (b) the RENDER: a synthetic card built to break the matcher (multi-word, punctuation, a lowercase decoy
+        //       that must NOT light up), next to two REAL authored descriptions, then the hover panel.
+
+        // STATUS TELLS — the two surfaces StatusReg drives that had never been on screen: the foe PIP ROW under the
+        // nameplate and the ally CHIP STRIP. Both were written against the registry and neither was ever looked at.
+        // The pips are the risk: ~7px glyphs, 23 of which resolve through an OS font fallback.
+
+        // NOVELTY BIAS — two claims, both measured rather than asserted:
+        //   1. RARITY ODDS ARE UNTOUCHED. The bias only steers WHICH card of an already-chosen rarity you get, so a
+        //      legendary must stay exactly as rare with the bias on. This is the claim that matters: if it fails,
+        //      rerolling would become a way to farm legendaries.
+        //   2. COVERAGE IMPROVES. Rolling the same pool repeatedly should surface more DISTINCT cards with the bias
+        //      on than off — that is the thing the player actually asked for.
+
+        // VFX LOG HYGIENE. Pack scenes carry OmniLight3Ds; past a small budget VfxLib STRIPS them, which leaves the
+        // scene's AnimationPlayers holding tracks pointed at nodes that no longer exist. Godot then warns on EVERY
+        // Play() — the Haunt's tornado alone re-fires every few seconds — and real errors drown in it.
+        // Firing every slot many times guarantees the budget is exceeded and the strip path runs. The assertion is
+        // the LOG: grep godot.log for "couldn't resolve track" after this.
+
+        // BOSS CYCLE RESET. Two things must both be true after a boss falls: the field is CLEARED and the body-count
+        // ramp restarts from nothing, while the difficulty tier (damage / HP / elites) keeps climbing. Resetting the
+        // spawn budget alone was never enough — the foes already alive stayed, so the horde only stopped growing.
+        private async Task BossReset()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            await WaitFrames(20);
+
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+            for (int i = 0; i < 24; i++)
+            {
+                var at = p.GlobalPosition + fwd.Rotated(Vector3.Up, i * 0.26f) * (8f + (i % 5) * 2f);
+                var e = g.SpawnEnemyForTest(i % 7 == 0 ? "brute" : "shade", at);
+                if (e != null) e.WakeSilent();
+            }
+            await WaitFrames(40);
+
+            int before = g.Enemies.Count;
+            float tierBefore = g.Difficulty;
+            _warnings.Add($"before: {before} foes · tier {tierBefore:0.00} · spawnTarget {g.DebugSpawnTarget:0.0}");
+            if (before < 15) { _errors.Add($"only {before} foes staged — the sweep test proves nothing"); return; }
+
+            g.DebugBossCleared();
+            await WaitFrames(20);
+
+            int after = 0;
+            foreach (var e in g.Enemies) if (e != null && GodotObject.IsInstanceValid(e) && !e.Dead) after++;
+            float tierAfter = g.Difficulty;
+            _warnings.Add($"after : {after} foes · tier {tierAfter:0.00} · spawnTarget {g.DebugSpawnTarget:0.0} · credits {g.DebugCredits:0.0} · rebuildFrac {g.PostBossRebuildFrac:0.00}");
+
+            if (after > 2) _errors.Add($"{after} foes survived the boss clear — the horde did not start fresh");
+            if (g.DebugSpawnTarget > 0.5f) _errors.Add($"spawnTarget did not reset ({g.DebugSpawnTarget:0.0}) — the count would resume mid-swarm");
+            if (g.DebugCredits > 0.5f) _errors.Add($"banked credits ({g.DebugCredits:0.0}) would dump a backlog the moment the lull lifts");
+            if (g.PostBossRebuildFrac > 0.05f) _errors.Add("the post-boss rebuild ramp did not arm — the cap would refill instantly");
+            // difficulty must NOT fall: the reward for winning is a harder world with fewer bodies, not an easier one
+            if (tierAfter < tierBefore - 0.01f) _errors.Add($"difficulty DROPPED {tierBefore:0.00} -> {tierAfter:0.00} — clearing the boss must not make the world easier");
+            _warnings.Add($"lull {g.LullT:0.0}s · bossKills {g.BossKills}");
+
+            await WaitFrames(10);
+            await Capture("00_after_boss_clear");
+        }
+
+        private async Task VfxTracks()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            await WaitFrames(20);
+
+            var ids = VfxPlay.AllIds();
+            _warnings.Add($"authored slots: {ids.Count}");
+            if (ids.Count == 0) { _errors.Add("no authored VFX slots loaded — this scenario proves nothing"); return; }
+
+            var basePos = p.GlobalPosition;
+            int fired = 0;
+            for (int pass = 0; pass < 3; pass++)   // 3 passes: the first fills the light budget, later ones take the strip path
+            {
+                for (int i = 0; i < ids.Count; i++)
+                {
+                    var at = basePos + new Vector3((i % 9) * 1.5f - 6f, 0.4f, (i / 9) * 1.5f - 6f);
+                    VfxPlay.Add(ids[i], at, DamageTypes.Col(DamageType.Fae), 1.5f, 1.2f);
+                    fired++;
+                    if ((i % 12) == 11) await WaitFrames(1);
+                }
+                await WaitFrames(30);
+            }
+            _warnings.Add($"fired {fired} compositions across 3 passes (light budget is 8, so passes 2-3 strip)");
+            await WaitFrames(90);
+            await Capture("00_vfx_sweep");
+        }
+
+        private async Task RollBias()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            await WaitFrames(20);
+
+            // 3000 rounds x 3 cards = 9000 samples, so a rarity share has a standard error near 0.45pp and the 2.5pp
+            // threshold below is a ~5-sigma test rather than a coin flip. Each arm RE-SEEDS to the same value: sharing
+            // one stream across arms meant they sampled different segments of it, which is noise masquerading as bias.
+            const int Rounds = 3000;
+            var rng = new RandomNumberGenerator();
+
+            // COVERAGE IS ABOUT SPEED, NOT THE CEILING. Over 3000 rounds every arm eventually exhausts the pool, so
+            // "distinct seen by the end" saturates and can't tell the arms apart. What the player actually feels is
+            // how many rounds it takes to be SHOWN most of the pool, so that is what this measures.
+            (int[] rar, int early, int rounds75, int total) Trial(bool bias, int streak)
+            {
+                rng.Seed = 987654321UL;
+                UpgradePool.ResetNovelty();
+                UpgradePool.NoveltyBias = bias;
+                UpgradePool.RerollStreak = streak;
+                var counts = new int[5];
+                var seen = new System.Collections.Generic.HashSet<string>();
+                int earlyN = 0, r75 = -1;
+                for (int i = 0; i < Rounds; i++)
+                {
+                    var list = UpgradePool.RollThree(p, rng);
+                    foreach (var c in list)
+                    {
+                        if (c == null) continue;
+                        int ri = (int)c.Rarity; if (ri >= 0 && ri < 5) counts[ri]++;
+                        if (!string.IsNullOrEmpty(c.Title)) seen.Add(c.Title);
+                    }
+                    UpgradePool.NoteShown(list);
+                    if (i == 39) earlyN = seen.Count;          // ~a realistic run's worth of level-ups
+                    if (r75 < 0 && seen.Count >= 82) r75 = i;   // 75% of the ~109-card reachable pool
+                }
+                return (counts, earlyN, r75 < 0 ? Rounds : r75, seen.Count);
+            }
+
+            var off = Trial(false, 0);
+            var on0 = Trial(true, 0);
+            var on6 = Trial(true, 6);   // as if the player had rerolled six times in a row
+            UpgradePool.NoveltyBias = true; UpgradePool.ResetNovelty();
+
+            string Fmt(int[] c) { int tot = 0; foreach (var v in c) tot += v; var sb = new System.Text.StringBuilder();
+                for (int i = 0; i < 5; i++) sb.Append($"{Rarities.Name((Rarity)i)} {(tot > 0 ? c[i] * 100f / tot : 0f):0.0}%  "); return sb.ToString().TrimEnd(); }
+
+            _warnings.Add($"rarity OFF     : {Fmt(off.rar)}");
+            _warnings.Add($"rarity ON s0   : {Fmt(on0.rar)}");
+            _warnings.Add($"rarity ON s6   : {Fmt(on6.rar)}");
+            _warnings.Add($"distinct after 40 rolls  — off={off.early} on(s0)={on0.early} on(s6)={on6.early}");
+            _warnings.Add($"rolls to reach 75% pool  — off={off.rounds75} on(s0)={on0.rounds75} on(s6)={on6.rounds75}");
+            _warnings.Add($"pool exhausted at        — off={off.total} on(s0)={on0.total} on(s6)={on6.total} (should match)");
+
+            // CLAIM 1: every rarity's share must move less than 2.5 percentage points. Anything larger means the bias
+            // has leaked into rarity selection, which would be a balance break, not a nicety.
+            int totOff = 0, totOn = 0, totOn6 = 0;
+            foreach (var v in off.rar) totOff += v;
+            foreach (var v in on0.rar) totOn += v;
+            foreach (var v in on6.rar) totOn6 += v;
+            for (int i = 0; i < 5; i++)
+            {
+                float a = totOff > 0 ? off.rar[i] * 100f / totOff : 0f;
+                float b = totOn > 0 ? on0.rar[i] * 100f / totOn : 0f;
+                float c6 = totOn6 > 0 ? on6.rar[i] * 100f / totOn6 : 0f;
+                if (Mathf.Abs(a - b) > 2.5f) _errors.Add($"{Rarities.Name((Rarity)i)}: bias shifted its share {a:0.0}% -> {b:0.0}% — the bias LEAKED into rarity odds");
+                if (Mathf.Abs(a - c6) > 2.5f) _errors.Add($"{Rarities.Name((Rarity)i)}: at reroll-streak 6 its share moved {a:0.0}% -> {c6:0.0}% — fishing must not farm rarity");
+            }
+
+            // CLAIM 2: it has to actually do something, and more of it under a reroll streak.
+            if (on0.early < off.early) _errors.Add($"bias made early coverage WORSE ({on0.early} < {off.early} distinct in 40 rolls)");
+            if (on6.early <= off.early) _errors.Add($"a 6-reroll streak showed no more distinct cards in 40 rolls than uniform ({on6.early} vs {off.early}) — too weak to matter");
+            if (on6.rounds75 >= off.rounds75) _errors.Add($"a 6-reroll streak took as long to cover 75% of the pool as uniform ({on6.rounds75} vs {off.rounds75})");
+
+            // The real output of this scenario is the numbers above, but Finish() requires an artifact (passed =
+            // no errors AND at least one capture), so show one live biased hand rather than a blank frame.
+            UpgradePool.ResetNovelty();
+            g.Choices = UpgradePool.RollThree(p, rng);
+            g.ChoiceGen++;
+            g.State = GameState.LevelUp;
+            await WaitFrames(240);
+            await Capture("00_biased_hand");
+            g.State = GameState.Playing;
+            await WaitFrames(4);
+        }
+
+        private async Task StatusTells()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            // FIRST PERSON, arms hidden. tp3 put the witch's cape across the middle of the frame and pushed the
+            // nameplates to a few pixels — the pips are ~7px glyphs, so the shot has to be close and unobstructed.
+            p.DevSetFpArmsVisible(false);
+            await WaitFrames(30);
+
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+            var stage = p.GlobalPosition + fwd * 7.0f;
+
+            // three foes, each carrying a DIFFERENT load, so one frame shows a light, a heavy and an overflowing row
+            var foes = new System.Collections.Generic.List<Enemy>();
+            for (int i = 0; i < 3; i++)
+            {
+                var at = stage + fwd.Rotated(Vector3.Up, (i - 1) * 0.62f) * 3.2f;
+                var e = g.SpawnEnemyForTest("shade", at);
+                if (e != null) { e.WakeSilent(); foes.Add(e); }
+            }
+            await WaitFrames(30);
+            if (foes.Count < 3) { _errors.Add($"only {foes.Count}/3 foes spawned"); return; }
+
+            void Load(Enemy e, int tier)
+            {
+                e.Slow(30f, 0.5f);
+                if (tier >= 1) { e.Root(30f); e.Bleed(1f, 30f); e.Mark(30f, 1.3f, 0); }
+                if (tier >= 2) { e.Stun(30f); e.Poison(2f, 30f); e.Flee(e.GlobalPosition - fwd, 30f); e.MarkConduit(30f); e.AddDoom(e.MaxHp * 0.2f); }
+            }
+            for (int i = 0; i < 3; i++) Load(foes[i], i);
+            await WaitFrames(10);
+
+            // what the registry believes is showing — the count the pip row will actually draw
+            var buf = new System.Collections.Generic.List<(StatusDef def, StatusRead read)>();
+            for (int i = 0; i < 3; i++)
+            {
+                StatusReg.FoeIn(foes[i], StatusSlot.Pip, buf);
+                var names = new System.Collections.Generic.List<string>();
+                foreach (var b in buf) names.Add(b.def.Name);
+                _warnings.Add($"foe {i}: {buf.Count} pips — {string.Join(", ", names)}");
+                if (buf.Count == 0) _errors.Add($"foe {i}: statuses applied but the registry reports NO pips — the read probes are wrong");
+            }
+            StatusReg.FoeIn(foes[2], StatusSlot.Pip, buf);
+            if (buf.Count <= 6) _warnings.Add($"foe 2 has {buf.Count} pips — the +N overflow (>6) is NOT exercised by this run");
+
+            await WaitFrames(180);   // let the "new task" banner finish sweeping — it crosses the middle of the frame
+            await Capture("00_foe_pips");
+
+            // ---- MP WIRE ROUND-TRIP. A client never sees a foe's real timers — it only gets StatusMask, so a status
+            // with no bit is invisible in co-op no matter how correct the local code is. This packs the loaded foe's
+            // mask and unpacks it onto ANOTHER foe, then compares what the registry reports for each. It is the test
+            // that actually proves the reclaimed tether bits (28-30 = Stunned / Poisoned / Routed) reach a client.
+            int mask = foes[2].StatusMask();
+            // The target must be a REAL proxy. Several reads branch on Remote (ArcaneMarked/Conduit and Puppeted
+            // consult client-mirror fields rather than the host-side ones), so unpacking onto a host-side enemy
+            // reported Conduit as lost when in a real client it arrives fine — a false alarm from the test, not a bug.
+            foes[0].Remote = true;
+            foes[0].SetRemoteStatus(mask);
+            await WaitFrames(2);
+            var wire = new System.Collections.Generic.List<(StatusDef def, StatusRead read)>();
+            StatusReg.FoeIn(foes[2], StatusSlot.Pip, buf);
+            StatusReg.FoeIn(foes[0], StatusSlot.Pip, wire);
+            // Doom rides its own packed int (PackDoom), not the mask, so it is not part of this comparison.
+            var src = new System.Collections.Generic.HashSet<string>();
+            foreach (var b in buf) if (b.def.Id != StatusId.Doomed) src.Add(b.def.Name);
+            var got = new System.Collections.Generic.HashSet<string>();
+            foreach (var b in wire) if (b.def.Id != StatusId.Doomed) got.Add(b.def.Name);
+            _warnings.Add($"wire round-trip: mask=0x{mask:X8} sent[{string.Join(",", src)}] got[{string.Join(",", got)}]");
+            foreach (var nm in src) if (!got.Contains(nm)) _errors.Add($"'{nm}' does not survive StatusMask — it is INVISIBLE to every client in co-op");
+            foreach (var nm in got) if (!src.Contains(nm)) _errors.Add($"'{nm}' appeared on the client mirror but was never applied — a bit collision in StatusMask");
+
+            // ---- ally chip strip ----
+            // Venom FIRST and alone-ish: Blessed purges it (Player.cs:599), so granting both at once and expecting
+            // to see both is wrong — that interaction is asserted below rather than fought.
+            p.GrantHaste(1.3f, 30f);
+            p.GrantResistBonus(0.2f, 30f);
+            p.WindZoneT = 30f;
+            p.VenomT = 30f; p.VenomDps = 3f;
+            await WaitFrames(10);
+            StatusReg.AllyIn(p, StatusSlot.Chip, buf);
+            var cn = new System.Collections.Generic.List<string>();
+            foreach (var b in buf) cn.Add(b.def.Name);
+            _warnings.Add($"ally chips: {buf.Count} — {string.Join(", ", cn)}");
+            if (buf.Count < 4) _errors.Add($"granted 4 ally buffs but the strip reports {buf.Count} — a read probe is wrong");
+            bool venomShown = false; foreach (var b in buf) if (b.def.Id == StatusId.Venomed) venomShown = true;
+            if (!venomShown) _errors.Add("Venom was applied but the chip strip doesn't show it");
+            await Capture("01_ally_chips");
+
+            // BLESSED IS A FULL CLEANSE. Pile on every negative the player can carry, then bless, and assert they are
+            // ALL gone — not just Venom, which is all the old special case handled.
+            p.Stun(30f);
+            p.SlowMe(30f, 0.4f);
+            p._snareT = 30f;
+            p.RootingSnakeId = 1234;
+            await WaitFrames(6);
+            _warnings.Add($"before Bless: stun={p.StunT:0.0} snare={p._snareT:0.0} venom={p.VenomT:0.0} snakeRoot={p.RootingSnakeId}");
+            if (p.StunT <= 0f || p.VenomT <= 0f) _errors.Add("could not load the player with debuffs — the cleanse test proves nothing");
+
+            p.BlessedT = 30f;
+            await WaitFrames(20);
+            StatusReg.AllyIn(p, StatusSlot.Chip, buf);
+            bool venomAfter = false, blessAfter = false;
+            foreach (var b in buf) { if (b.def.Id == StatusId.Venomed) venomAfter = true; if (b.def.Id == StatusId.Blessed) blessAfter = true; }
+            _warnings.Add($"after Bless: stun={p.StunT:0.0} snare={p._snareT:0.0} venom={p.VenomT:0.0} snakeRoot={p.RootingSnakeId} · chips={buf.Count}");
+            if (!blessAfter) _errors.Add("Blessed applied but not shown on the chip strip");
+            if (venomAfter || p.VenomT > 0f) _errors.Add("Blessed did not purge Venom");
+            if (p.StunT > 0f) _errors.Add("Blessed did not purge Stun");
+            if (p._snareT > 0f) _errors.Add("Blessed did not purge the snare");
+            if (p.RootingSnakeId != 0) _errors.Add("Blessed did not release the snake root");
+            await Capture("02_bless_cleanse");
+
+            g.ClearEnemies();
+            await WaitFrames(6);
+        }
+
+        private async Task KeywordCards()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            await WaitFrames(20);
+
+            // ---- (a) registry audit ----
+            var seen = new System.Collections.Generic.HashSet<string>();
+            int noSlot = 0, unsynced = 0;
+            foreach (var s in StatusReg.All)
+            {
+                if (string.IsNullOrEmpty(s.Name)) { _errors.Add($"{s.Id}: no Name — card text matches on the name, so it can never light up"); continue; }
+                if (string.IsNullOrEmpty(s.Glyph)) _errors.Add($"{s.Name}: no Glyph — it would draw as an empty pip");
+                if (!seen.Add(s.Name)) _errors.Add($"duplicate keyword name '{s.Name}' — ByName is ambiguous");
+                if (s.ReadFoe == null && s.ReadAlly == null && s.Cat != StatusCat.Event)
+                    _errors.Add($"{s.Name}: no read probe — nothing can ever show it");
+                if (s.Primary == StatusSlot.None && s.Cat != StatusCat.Event) noSlot++;
+                if (!s.Synced) unsynced++;
+                string def = null;
+                try { def = s.Define?.Invoke(); } catch (System.Exception ex) { _errors.Add($"{s.Name}: Define() threw — {ex.Message}"); }
+                if (string.IsNullOrEmpty(def)) _errors.Add($"{s.Name}: empty definition — the hover panel would be blank");
+                if (StatusReg.ByName(s.Name) != s) _errors.Add($"{s.Name}: ByName round-trip failed");
+            }
+            _warnings.Add($"registry: {StatusReg.All.Length} keywords · {noSlot} with no presentation slot · {unsynced} not synced to clients (invisible in MP)");
+
+            // GLYPH COVERAGE — a WARNING, not an error, and the distinction cost a run to learn. Font.HasChar reports
+            // only the font's OWN coverage, so it says false for every symbol here even though they visibly render:
+            // Godot resolves them through its fallback chain at draw time. So this can't prove a glyph is broken.
+            // What it CAN tell you is which glyphs depend on an OS fallback — a real portability risk, since another
+            // machine's fallback may differ or be absent. Zero measured width is the one case that is genuinely dead.
+            var fnt = Game.I?.Hud?.DebugBodyFont;
+            if (fnt == null) _warnings.Add("no body font — glyph coverage unchecked");
+            else
+            {
+                int viaFallback = 0;
+                foreach (var s2 in StatusReg.All)
+                {
+                    if (string.IsNullOrEmpty(s2.Glyph)) continue;
+                    int cp = char.ConvertToUtf32(s2.Glyph, 0);
+                    if (!fnt.HasChar(cp)) viaFallback++;
+                    if (fnt.GetStringSize(s2.Glyph, HorizontalAlignment.Left, -1, 24).X <= 0.5f)
+                        _errors.Add($"{s2.Name}: glyph '{s2.Glyph}' (U+{cp:X4}) measures zero width — it would draw nothing at all");
+                }
+                _warnings.Add($"glyphs: {viaFallback}/{StatusReg.All.Length} are not in the game font and render via OS fallback (they DO draw — verified in capture — but may differ on another machine)");
+            }
+
+            // the generated Wild Magic text must actually describe the live roll table
+            var wm = StatusReg.Get(StatusId.WildMagic); string wmText = wm?.Define?.Invoke() ?? "";
+            int listed = 0; foreach (var n in Player.WildNames) if (wmText.Contains(n)) listed++;
+            _warnings.Add($"wild magic: {Player.WildWeights.Length} rolls, {listed} named in the generated text");
+            if (listed != Player.WildNames.Length)
+                _errors.Add($"the Wild Magic definition names only {listed}/{Player.WildNames.Length} outcomes — the panel would be lying about what it does");
+            if (Player.WildNames.Length != Player.WildWeights.Length)
+                _errors.Add("Wild Magic weights/names are out of step — the generated odds are wrong");
+
+            // ---- (b) render ----
+            // A deliberately hostile string: a multi-word keyword, one with trailing punctuation, and a LOWERCASE
+            // decoy that must stay plain — capitalisation is the author's opt-in and this is what proves it.
+            var probe = new UpgradeCard {
+                Rarity = Rarity.Legendary, Title = "Keyword Probe",
+                Desc = "Strikes leave foes Frozen and Rooted. Stacks build toward Living Bomb, and allies are Hasted. "
+                     + "A frozen decoy in lowercase must stay plain, and Wild Magic ends the sentence.",
+            };
+            probe.FinKind = FinType.IceSpike;   // gives the probe card a Frost element seal
+            var wisp = new UpgradeCard { Rarity = Rarity.Epic, Title = FinMeta.Name(FinType.WispRoad), Desc = FinMeta.Desc(FinType.WispRoad), FinKind = FinType.WispRoad };
+            var skip = new UpgradeCard { Rarity = Rarity.Rare, Title = FinMeta.Name(FinType.FaeSkip), Desc = FinMeta.Desc(FinType.FaeSkip), FinKind = FinType.FaeSkip };
+
+            g.Choices = new System.Collections.Generic.List<UpgradeCard> { probe, wisp, skip };
+            g.ChoiceGen++;
+            g.State = GameState.LevelUp;
+            await WaitFrames(150);   // let the slot-roll animation settle so the faces are actually drawn
+            await Capture("00_cards_no_hover");
+
+            var hud = g.Hud;
+            if (hud == null) { _errors.Add("no Hud"); g.State = GameState.Playing; return; }
+
+            // hover card 0 so hit-testing goes live, then aim at the first keyword it reports.
+            // DebugMouse, not Input.WarpMouse — a scenario window isn't reliably focused, so a warp silently no-ops
+            // and hit-testing quietly uses wherever the real cursor is (that is exactly how the first run failed).
+            var c0 = hud.CardRect(0);
+            hud.DebugMouse = c0.Position + c0.Size * 0.5f;
+            await WaitFrames(6);
+            var kr = hud.DebugKwRect;
+            _warnings.Add($"first keyword rect on card 0: {kr}");
+            if (kr.Size.X <= 0f)
+            {
+                _errors.Add("no keyword runs detected on a card whose text contains Frozen/Rooted/Living Bomb — the matcher isn't firing");
+            }
+            else
+            {
+                hud.DebugMouse = kr.Position + kr.Size * 0.5f;
+                await WaitFrames(6);
+                _warnings.Add($"hovered keyword: '{hud.DebugKwHovered}'");
+                if (string.IsNullOrEmpty(hud.DebugKwHovered))
+                    _errors.Add("cursor is inside a keyword's rect but nothing registered as hovered — the hit box is misaligned with the drawn text");
+                await Capture("01_keyword_hover");
+            }
+
+            // a real authored description, hovered — proves the shipping strings work, not just the probe
+            var c1 = hud.CardRect(1);
+            hud.DebugMouse = c1.Position + c1.Size * 0.5f;
+            await WaitFrames(6);
+            var kr1 = hud.DebugKwRect;
+            if (kr1.Size.X > 0f)
+            {
+                hud.DebugMouse = kr1.Position + kr1.Size * 0.5f;
+                await WaitFrames(6);
+                _warnings.Add($"wisp road keyword hovered: '{hud.DebugKwHovered}'");
+                await Capture("02_real_desc_hover");
+            }
+            else _errors.Add("Wisp Road's authored description produced no keywords — it names Hasted, Warded and Wild Magic");
+
+            // ---- (c) THE ELEMENT SEALS. Every sigil is hand-drawn vector work, so the only way to know one reads —
+            // and that no two look alike at card size — is to put them on screen. Swept three at a time.
+            var sheet = new[] {
+                new[] { FinType.LunarNova, FinType.ArcaneBlast, FinType.SeedMine },
+                new[] { FinType.IceSpike,  FinType.Rout,        FinType.Halo     },
+                new[] { FinType.Fireball,  FinType.BloodNova,   FinType.WindSlice },
+            };
+            for (int s3 = 0; s3 < sheet.Length; s3++)
+            {
+                var page = new System.Collections.Generic.List<UpgradeCard>();
+                foreach (var ft in sheet[s3])
+                    page.Add(new UpgradeCard {
+                        Rarity = Rarity.Epic, FinKind = ft,
+                        Title = FinMeta.Name(ft),
+                        Desc = $"{DamageTypes.Name(FinMeta.DType(ft))} element seal — {FinMeta.Desc(ft)}",
+                    });
+                g.Choices = page; g.ChoiceGen++;
+                hud.DebugMouse = new Vector2(-1f, -1f);
+                await WaitFrames(240);   // the slot-roll restarts on every ChoiceGen bump and locks L->R; 150 left card 3 mid-spin
+                if (hud.RollBusy) _warnings.Add($"seal page {s3}: still rolling at capture time");
+                await Capture($"0{3 + s3}_seals_{s3}");
+            }
+
+            hud.DebugMouse = new Vector2(-1f, -1f);   // hand the cursor back to the player
+            g.State = GameState.Playing;
+            await WaitFrames(4);
+        }
+
+        // THE UNWEAVING STONE (Respec.cs). The refund is the whole feature, so this scenario is built around making the
+        // arithmetic falsifiable: it builds a kit with HAND-COMPUTED investment totals through the real accrual API
+        // (EquipFinisher + UpgradeFin + MasterFin), then proves the stone hands back exactly that many levels — once,
+        // and that the carved grooves, the on-screen rack and the warden's real CAPACITY are all the same number.
+        // ================= respec_flow ===============================================================================
+        // A LOOK, not a test. respec_stone proves the refund arithmetic, the slot bookkeeping, the arm/confirm gate and the
+        // clock — all things that must never regress, and all things that make its captures useless for judging the
+        // PERFORMANCE, because they are taken where the assertions need them rather than where the action is.
+        // This does one thing: raise the stone, unweave ONE ability, and photograph the journey densely enough to see
+        // whether the thread actually follows her up the rock.
+        // `live` is the SAME performance with the harness's thumbs off it: real time, no PNG writes, no slow motion.
+        // Writing a capture costs about a quarter-second of real time and dt here is real, so a captured run is a
+        // flip-book — fine for picking a beat apart, useless for judging whether the thing has any punch. A human
+        // watching needs the clock left alone.
+        private async Task RespecFlowScenario(bool live = false)
+        {
+            var g = Game.I; var p = g.Player;
+            async Task Shot(string name) { if (!live) await Capture(name); }
+            p.DevSetFpArmsVisible(false);                       // the FP gloves sit exactly where the stone does
+
+            p.EquipFinisher(FinType.Fireball, 6, 1f, Rarity.Epic);
+            for (int i = 0; i < 4; i++) p.UpgradeFin(FinType.Fireball, 0);
+            p.EquipFinisher(FinType.FireWall, 6, 1f, Rarity.Common);
+            p.EquipFinisher(FinType.EmberFervor, 6, 1f, Rarity.Rare);
+            p.EquipModifier(ModType.Meteor, 5.5f, Rarity.Legendary);
+            p.EquipModifier(ModType.Eruption, 5.5f, Rarity.Common);
+            await WaitFrames(2);
+
+            var at = p.GlobalPosition + p.GlobalTransform.Basis.Z * -6f;
+            g.SpawnRespecStone(at);
+            await WaitFrames(30);                               // let her settle onto her seat
+            var stone = g.RespecStone;
+            var fwd = stone.GlobalPosition - p.GlobalPosition; fwd.Y = 0f; fwd = fwd.Normalized();
+
+            // ONE camera for the whole run, so the strip reads as an animation instead of a set of unrelated angles.
+            void Watch()
+            {
+                p.GlobalPosition = stone.GlobalPosition - fwd * (RespecShrine.HalfW + 3.2f)
+                                 + Vector3.Up * (RespecShrine.StoneH * 0.34f);
+                p.LookAtForTest(stone.GlobalPosition + Vector3.Up * (RespecShrine.StoneH * 0.62f));
+            }
+            Watch(); await WaitFrames(4);
+            await Shot("00_spawned");
+
+            g.OpenRespec(); await WaitFrames(6);
+            await Shot("01_menu");
+            g.DoRespec(0); await WaitFrames(4);                 // ARM: she sets off for that mark
+            await Shot("02_armed");
+
+            // Poll until she stops rather than counting frames — her speed is derived, so any fixed wait is correct at
+            // exactly one size.
+            for (int i = 0; i < 10 && !stone.DebugWeaverArrived; i++) { Watch(); await WaitFrames(10); }
+            await Shot("03_at_the_mark");
+
+            g.DoRespec(0);                                      // COMMIT: grab, carry, present, burst
+            _warnings.Add($"committed - {stone.DebugWeaver}");
+
+            // Log the STATE at every step of the carry. "the level-up shows before she snaps it" is a claim about
+            // ordering, and ordering is the one thing a strip of screenshots cannot settle on its own.
+            // EVERY WAIT BELOW COUNTS FRAMES, AND A FRAME IS NOT A UNIT OF TIME. With captures on, writing a PNG makes
+            // a frame ~260ms and this loop spans most of the carry; with captures off a frame is ~7ms and the same
+            // ten steps covered 0.6s of a 4s climb, so the live run fell out of every subsequent poll and reported
+            // three failures that were purely the harness's own clock. Live waits on the EVENT, always.
+            if (live) await WaitUntil(() => stone.DebugPresenting || stone.DebugCeremonyBurst, 4000);
+            else
+                for (int i = 0; i < 10; i++)
+                {
+                    Watch(); await WaitFrames(9);
+                    await Shot($"04_{i:00}_carry");
+                    _warnings.Add($"carry {i:00}: {g.State} · {stone.DebugCeremony}");
+                }
+            // SHE MUST ACTUALLY GET HOME. This scenario reported "passed" through several builds in which she never
+            // climbed back to her seat at all — it LOGGED her position and asserted nothing, so the one requirement
+            // the whole performance rests on could not fail. It can now.
+            if (!stone.DebugWeaverAtSeat)
+                _errors.Add($"the weaver never climbed back to her seat before the presentation: {stone.DebugCeremony}");
+
+            // HER LEGS MUST BE UP WHILE SHE WORKS IT. Sampled across the presentation rather than once, because a
+            // single probe can land in the trough between the bite's snaps and read zero on a correct build.
+            float rearPeak = 0f; bool sawPresent = false;
+            // 240 SINGLE FRAMES, not 40 doubles. At 40 this loop ran out of iterations roughly a second BEFORE the
+            // pop and fell through anyway, so the "burst strip" below opened on the presentation and the first four
+            // of its captures were of her still holding the thread. The exit must be the event, never the counter.
+            for (int k = 0; k < (live ? 4000 : 240); k++)
+            {
+                if (stone.DebugPresenting) { sawPresent = true; rearPeak = Mathf.Max(rearPeak, stone.DebugWeaverRear); }
+                // STOP AT THE POP, not at the end of the ceremony. The burst is the shortest and most expensive beat
+                // in the whole performance and it was going completely unphotographed — this loop used to run
+                // straight through it and the next capture was taken after the debris had already gone.
+                if (stone.DebugCeremonyBurst || !stone.Unweaving) break;
+                await WaitFrames(1);
+            }
+            if (!sawPresent) _errors.Add("the presentation beat never ran — she never raised and worked the thread");
+            else if (rearPeak < 0.25f) _errors.Add($"her front legs never came up while she broke it (peak rear {rearPeak:0.00})");
+            _warnings.Add($"presentation: seen {sawPresent} · peak front-leg raise {rearPeak:0.00}");
+
+            // THE BURST STRIP, IN SLOW MOTION. Writing a PNG costs about a quarter-second of real time, and dt here is
+            // real — so at TimeScale 1 a 0.85s burst is photographed THREE times and the pop at 0.10 is simply not in
+            // any of them. Slowing the clock is the only way a capture-based harness can resolve a beat shorter than
+            // its own shutter. 0.12 for the wind-up, the pop and the shock front; 0.5 for the tail, where the embers
+            // are the only thing still moving and nothing needs frame-level resolution.
+            int liveMax = 0; float spreadMax = 0f;
+            const int BurstShots = 22, FastShots = 14;
+            for (int k = 0; k < BurstShots; k++)
+            {
+                if (!live) Engine.TimeScale = k < FastShots ? 0.12f : 0.5f;
+                Watch();
+                await Shot($"05_{k:00}_burst");
+                liveMax = Mathf.Max(liveMax, stone.DebugBurstAlive);
+                spreadMax = Mathf.Max(spreadMax, stone.DebugBurstSpread);
+                if (!live) _warnings.Add($"burst {k:00}: alive {stone.DebugBurstAlive} · spread {stone.DebugBurstSpread:0.00} glyphs · phaseT {stone.DebugCeremonyPhase:0.000}");
+                // Live, this is just a watcher: one frame at a time so the camera keeps tracking and the burst plays
+                // at the speed it will actually ship at.
+                await WaitFrames(live ? 14 : 1);
+            }
+            // RESTORED UNCONDITIONALLY. A leaked TimeScale would slow every beat after this point and the run would
+            // still report passed — it would just quietly stop being a test of the shipping speed of anything.
+            Engine.TimeScale = 1f;
+            // THE BURST HAS TO EXIST AND IT HAS TO TRAVEL. Counting alone would pass a build whose debris spawned
+            // with a zero basis or a dead velocity and sat invisibly on top of the mark — which is the failure mode
+            // this whole rework exists to replace, so it is the one the harness must be able to catch.
+            if (liveMax <= 0) _errors.Add("nothing was thrown by the burst — no shards, no thread fragments, no embers");
+            else if (spreadMax < 1.5f) _errors.Add($"the burst debris never travelled (furthest piece {spreadMax:0.00} glyph radii from the mark)");
+            _warnings.Add($"burst debris: peak alive {liveMax} · furthest {spreadMax:0.00} glyph radii");
+
+            await WaitUntil(() => !stone.Performing, 600);   // she must be DONE, not just the mark
+            Watch(); await WaitFrames(4);
+            await Shot("05_after_burst");
+            _warnings.Add($"after the burst - state {g.State} - pending {g.DebugPendingLevels} - stone live {!stone.Used}");
+            // AND THE MARK SHE PULLED IS GONE. Read off the node, so a burst that "completed" without actually
+            // switching the sigil off cannot pass.
+            if (!stone.DebugSlotHidden(0))
+                _errors.Add("the sigil she unwove is still lit — the burst finished but never removed the mark");
+
+            await WaitFrames(40);
+            Watch(); await Shot("06_level_up");
+            _warnings.Add($"level-up reached: state {g.State}");
+            // Live only: hold on the aftermath instead of slamming the window shut the frame the level-up opens.
+            if (live) { for (int k = 0; k < 45; k++) { Watch(); await WaitFrames(4); } }
+        }
+
+
+        // ================= respec_max ================================================================================
+        // A FULL KIT, UNWOVEN BACK TO BACK, LIVE. Two things this is the only look at:
+        //   1. the stone at its widest — 5 combo slots + 3 modifier slots is the cap (Coven Bond / Coven's Reach), so
+        //      EIGHT grooves, which is the most the row will ever have to lay out and space;
+        //   2. all eight in DIFFERENT damage types, so every sigil, thread colour and burst is a different element and
+        //      any two that read the same on screen are a real problem rather than a coincidence of the test kit.
+        // It is also the first thing that has ever performed more than ONE unweave on a single stone, which is what
+        // turned up the chooser-row/groove mapping bug (see RespecShrine.GrooveFor).
+        //
+        // No captures: this is for watching. The clock is the point — the stone lives 60 seconds and the whole kit has
+        // to go through it, so anything that slows a frame down (a PNG write) would change the thing being measured.
+        private async Task RespecMaxScenario()
+        {
+            var g = Game.I; var p = g.Player;
+            p.DevSetFpArmsVisible(false);                       // the FP gloves sit exactly where the stone does
+            g.NoSpawn = true; g.ClearEnemies();                 // nothing to look at but the stone
+            p.Fin.Clear(); p.Mods.Clear();
+            p.S.FinSlots = 5; p.S.ModSlots = 3;                 // the in-run caps, so the rock carves its widest row
+
+            // EIGHT DISTINCT DAMAGE TYPES. Fae only exists as a finisher (no modifier maps to it), so it has to come
+            // out of the combo half; everything else is picked to keep all eight apart. Equipping alone banks one
+            // level, which is what makes each one refundable — a zero-refund ability never reaches a ceremony at all.
+            p.EquipFinisher(FinType.Fireball, 6, 1f, Rarity.Epic);        // Ember
+            p.EquipFinisher(FinType.IceSpike, 6, 1f, Rarity.Rare);        // Frost
+            p.EquipFinisher(FinType.Halo, 6, 1f, Rarity.Common);          // Holy
+            p.EquipFinisher(FinType.BloodNova, 6, 1f, Rarity.Rare);       // Blood
+            p.EquipFinisher(FinType.FaeSkip, 6, 1f, Rarity.Epic);         // Fae
+            p.EquipModifier(ModType.Moonbeam, 5f, Rarity.Rare);           // Lunar
+            p.EquipModifier(ModType.ArcaneVortex, 5f, Rarity.Legendary);  // Arcane
+            p.EquipModifier(ModType.Bramble, 5f, Rarity.Common);          // Nature
+            await WaitFrames(4);
+            _warnings.Add($"kit: {p.Fin.Count} combos + {p.Mods.Count} modifiers in {p.S.FinSlots}+{p.S.ModSlots} slots");
+
+            var at = p.GlobalPosition + p.GlobalTransform.Basis.Z * -6f;
+            g.SpawnRespecStone(at);
+            await WaitFrames(30);
+            var stone = g.RespecStone;
+            var fwd = stone.GlobalPosition - p.GlobalPosition; fwd.Y = 0f; fwd = fwd.Normalized();
+            // Further back than respec_flow: eight sigils is a much wider row than five and the outer pair fall off
+            // the side of that framing entirely.
+            void Watch()
+            {
+                p.GlobalPosition = stone.GlobalPosition - fwd * (RespecShrine.HalfW + 4.6f)
+                                 + Vector3.Up * (RespecShrine.StoneH * 0.34f);
+                p.LookAtForTest(stone.GlobalPosition + Vector3.Up * (RespecShrine.StoneH * 0.58f));
+            }
+            Watch();
+            _warnings.Add($"grooves carved: {stone.DebugGrooveCount} · sigils lit: {stone.DebugLitCount}");
+            if (stone.DebugLitCount != 8)
+                _errors.Add($"the stone lit {stone.DebugLitCount} sigils for a kit of 8 — the row does not match the kit");
+            // THREE SHOTS OF THE LIT ROW, and nothing else. Taken BEFORE any ceremony starts, so the PNG writes cannot
+            // distort the thing this scenario exists to show; the point is to be able to answer "does the lunar mark
+            // read as a crescent or as a white disc" from the artifact instead of from a colour theory. A simulation
+            // of the shader said it should read fine, which means the simulation is missing something the engine does.
+            await Capture("00_row_wide");
+            var eye = p.GlobalPosition;
+            p.GlobalPosition = stone.GlobalPosition - fwd * (RespecShrine.HalfW + 1.9f) + Vector3.Up * (RespecShrine.StoneH * 0.30f);
+            p.LookAtForTest(stone.GlobalPosition + Vector3.Up * (RespecShrine.StoneH * 0.42f));
+            await WaitFrames(3);
+            await Capture("00_row_close");      // close enough that the filigree cannot be blamed on resolution
+            p.GlobalPosition = eye; Watch(); await WaitFrames(3);
+            await Capture("00_row_back");
+            for (int k = 0; k < 30; k++) { Watch(); await WaitFrames(3); }   // a beat to see all eight before anything happens
+
+            // BACK TO BACK. Row 0 every time: the chooser lists only what is still equipped, so the list compacts
+            // under us and row 0 is always the next survivor. The GROOVE it maps to is not 0 after the first pass —
+            // that is the whole point of GrooveFor.
+            int done = 0;
+            for (int n = 0; n < 8; n++)
+            {
+                if (stone.Used) { _warnings.Add($"the stone expired with {8 - n} abilities still woven"); break; }
+                g.OpenRespec(); await WaitFrames(5);
+                // THE CHOOSER AT FULL WIDTH, once. Nothing had ever photographed this screen at the slot caps — it was
+                // built and reviewed against five rows, and every layout fault in it only appears when the rack has to
+                // shrink to fit. One capture on the first pass; the rest of the run stays clean.
+                if (n == 0) { await Capture("01_chooser_8"); }
+                g.DoRespec(0);                                  // ARM: the thread lights and she sets off for that mark
+                if (n == 0) { await WaitFrames(4); await Capture("02_armed_8"); }
+                // SHE HAS TO GET THERE FIRST. Committing five frames after arming — which is what this did — means she
+                // is still sitting on her seat when the ceremony starts, so there is no walk down, no grab and no
+                // carry back: GoHome arrives instantly and the thread is straight from the first frame. Seven of the
+                // eight unweaves in the previous run were that, which is why the carry "never went taut" on screen —
+                // there was no carry. Wait for the arrival, exactly as respec_flow does.
+                // WAIT FOR HER TO SET OFF FIRST. She still reports Arrived from the PREVIOUS ceremony's GoHome for the
+                // first frames after the walk order, so polling `while (!Arrived)` falls straight through and the
+                // commit lands while she is barely off her seat — measured as taut never dropping below 0.59, i.e.
+                // she had covered about 40% of the descent. Two phases: leaves, then arrives.
+                for (int w = 0; w < 40 && stone.DebugWeaverArrived; w++) await WaitFrames(2);
+                for (int w = 0; w < 90 && !stone.DebugWeaverArrived; w++) await WaitFrames(4);
+                await WaitFrames(4);
+                g.DoRespec(0);                                  // COMMIT
+                if (!stone.Unweaving && !stone.WeaverBusy)
+                { _errors.Add($"unweave {n}: the commit did not start a ceremony (fins {p.Fin.Count} mods {p.Mods.Count})"); break; }
+                // THE THREAD MUST TIGHTEN AS SHE CLIMBS. Sampled all the way through the carry, because "it goes taut"
+                // is a claim about the END of the climb and a single reading cannot distinguish a line that tightened
+                // from one that was always slack.
+                float tautMin = 2f, tautMax = 0f;
+                while (stone.Performing)
+                {
+                    float t = stone.DebugThreadTaut;
+                    if (t >= 0f) { tautMin = Mathf.Min(tautMin, t); tautMax = Mathf.Max(tautMax, t); }
+                    await WaitFrames(2);
+                }
+                done++;
+                _warnings.Add($"unweave {n}: {stone.Life:0.0}s left · {p.Fin.Count} combos + {p.Mods.Count} mods remain · lit {stone.DebugLitCount} · thread taut {tautMin:0.00}→{tautMax:0.00}");
+                // BOTH ENDS OF THE ARC. A peak alone passes a thread that was straight the whole way; the beat is the
+                // TRAVEL from slack to tight, so a run where it never sagged is just as wrong as one where it never
+                // pulled — and the previous build passed on exactly that.
+                if (tautMax < 0.80f)
+                    _errors.Add($"unweave {n}: the carried thread never went taut (peak {tautMax:0.00} of 1.0) — it reached the top still sagging");
+                else if (tautMin > 0.45f)
+                    _errors.Add($"unweave {n}: the thread was never slack (min {tautMin:0.00}) — there was no carry to tighten, so the beat did not happen");
+                await WaitFrames(10);
+                g.DebugClearLevelUp();                          // straight back to the stone; the picks are respec_stone's job
+                await WaitFrames(5);
+            }
+
+            // THE WHOLE KIT, OR AN HONEST ACCOUNT OF WHY NOT. Running out of clock is a legitimate result and must be
+            // reported as one — it is a tuning answer about the 60s window, not a harness failure.
+            _warnings.Add($"unwove {done}/8 · {stone.Life:0.0}s left on the stone · {p.Fin.Count} combos + {p.Mods.Count} mods still equipped");
+            if (done < 8 && !stone.Used)
+                _errors.Add($"only {done} of 8 unwove and the stone was still live — something stopped the loop that was not the clock");
+            for (int k = 0; k < 40; k++) { Watch(); await WaitFrames(4); }
+        }
+
+        private async Task RespecStoneScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            await WaitFrames(20);
+
+            p.Fin.Clear(); p.Mods.Clear();
+            // A NON-DEFAULT capacity on purpose. Base is 2/1, and the old 3/2 was exactly the size of the kit below — so
+            // every index coincided with an owned ability and nothing here could catch a rack (or a rock) that draws one
+            // frame per ABILITY. 4 combo + 3 modifier slots against 3 fins + 2 mods leaves one EMPTY slot in each row,
+            // and a stone hard-coded to 3 or 5 grooves now fails instead of sailing through.
+            p.S.FinSlots = 4; p.S.ModSlots = 3;
+
+            // ---- (a) build a kit whose refund totals are known by hand -------------------------------------------
+            // Everything goes in through the SHIPPING api, so if the accrual path or the cap changes, this breaks here
+            // rather than silently disagreeing with what the player actually paid.
+            p.EquipFinisher(FinType.Fireball, 6, 1f, Rarity.Epic);
+            for (int i = 0; i < 4; i++) p.UpgradeFin(FinType.Fireball, 0);     // stat0 -> 4 (at the cap)
+            for (int i = 0; i < 2; i++) p.UpgradeFin(FinType.Fireball, 1);     // stat1 -> 2
+            p.UpgradeFin(FinType.Fireball, 3);                                 // evo0  -> 1
+            p.MasterFin(FinType.Fireball, 1); p.MasterFin(FinType.Fireball, 1); p.MasterFin(FinType.Fireball, 1);
+            const int ExpectFireball = 1 + (4 + 2 + 0) + (1 + 0) + 3;          // = 11
+
+            p.EquipFinisher(FinType.FireWall, 6, 1f, Rarity.Common);           // untouched — the floor case
+            const int ExpectFireWall = 1;
+
+            p.EquipFinisher(FinType.EmberFervor, 6, 1f, Rarity.Rare);
+            for (int i = 0; i < 3; i++) p.UpgradeFin(FinType.EmberFervor, i);  // one into each stat path
+            for (int i = 0; i < 2; i++) { p.UpgradeFin(FinType.EmberFervor, 3); p.UpgradeFin(FinType.EmberFervor, 4); }
+            const int ExpectFervor = 1 + 3 + 4;                                // = 8
+
+            p.EquipModifier(ModType.Meteor, 5f, Rarity.Legendary);
+            for (int path = 0; path < 5; path++) for (int i = 0; i < 6; i++) p.UpgradeMod(ModType.Meteor, path);  // over-push: must CLAMP at 4
+            p.MasterMod(ModType.Meteor, 1); p.MasterMod(ModType.Meteor, 1);
+            const int ExpectMeteor = 1 + 12 + 8 + 2;                           // = 23 (proves the cap held)
+
+            p.EquipModifier(ModType.Eruption, 3f, Rarity.Uncommon);
+            p.UpgradeMod(ModType.Eruption, 1);
+            const int ExpectEruption = 1 + 1;                                  // = 2
+
+            int[] want = { ExpectFireball, ExpectFireWall, ExpectFervor, ExpectMeteor, ExpectEruption };
+            var got = new int[5];
+            for (int i = 0; i < p.Fin.Count && i < 3; i++) got[i] = Player.Invested(p.Fin[i]);
+            for (int i = 0; i < p.Mods.Count && i < 2; i++) got[3 + i] = Player.Invested(p.Mods[i]);
+            _warnings.Add($"invested: fireball {got[0]} · firewall {got[1]} · fervor {got[2]} · meteor {got[3]} · eruption {got[4]}");
+            string[] nm = { "Fireball", "Fire Wall", "Ember Fervor", "Meteor", "Eruption" };
+            for (int i = 0; i < 5; i++)
+                if (got[i] != want[i]) _errors.Add($"{nm[i]}: refund would be {got[i]} levels, but {want[i]} were actually spent on it");
+            if (p.Fin.Count != 3 || p.Mods.Count != 2) { _errors.Add($"kit did not build ({p.Fin.Count} fins / {p.Mods.Count} mods)"); return; }
+
+            // ---- (b) the stone in the world ---------------------------------------------------------------------
+            p.DevSetFpArmsVisible(false);   // the gloves sit dead centre over the subject in FP and hid the stone entirely
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+            var stoneAt = p.GlobalPosition + fwd * 5f;
+            g.SpawnRespecStone(stoneAt);
+            await WaitFrames(80);   // it HEAVES out of the ground over 1.10s — capture it standing, not mid-rise
+            var stone = g.RespecStone;
+            if (stone == null || !GodotObject.IsInstanceValid(stone)) { _errors.Add("no stone spawned"); return; }
+
+            // FRAME THE SUBJECT. The shot named "stone_in_world" used to be taken from wherever the player happened to
+            // be standing and looking, and the last run produced a frame of pond, reeds and lily pads with NO STONE IN
+            // IT AT ALL — an artifact that cannot answer the only question it exists to ask. Both establishing shots
+            // now aim at the crown from a stated distance, so "can this be spotted?" is actually evidenced.
+            // 17u first: this is the distance read (does a 1.3u rock in autumn scatter announce itself?).
+            var afar = stone.GlobalPosition - fwd * 17f;
+            afar.Y = g.SurfaceHeight(afar, afar.Y) + 1.2f;
+            p.GlobalPosition = afar;
+            p.LookAtForTest(stone.GlobalPosition + Vector3.Up * (RespecShrine.StoneH * 0.6f));
+            await WaitFrames(30);
+            await Capture("00a_stone_at_distance");
+            // …then the approach, at ~9u, which is where the silhouette, the hat and the rising motes have to sell it.
+            var near = stone.GlobalPosition - fwd * 9f;
+            near.Y = g.SurfaceHeight(near, near.Y) + 1.2f;
+            p.GlobalPosition = near;
+            p.LookAtForTest(stone.GlobalPosition + Vector3.Up * (RespecShrine.StoneH * 0.55f));
+            await WaitFrames(30);
+            await Capture("00_stone_in_world");
+
+            // THE GROOVES. Carved at _Ready from the capacity Game hands over BEFORE AddChild, so this is the assertion
+            // that stops the rock, the rack and the kit ever disagreeing: 4 combo + 3 modifier slots = SEVEN grooves.
+            _warnings.Add($"grooves={stone.DebugGrooveCount} · RespecSlots={g.RespecSlots} (fin {g.RespecFinRows} + mod {g.RespecModRows}) · capacity {p.S.FinSlots}/{p.S.ModSlots}");
+            // The ROCK and the CHOOSER deliberately count different things now, so they get separate assertions.
+            // The rock carves one groove per SLOT (4+3=7) because an empty slot needs somewhere to be empty; the
+            // chooser lists only EQUIPPED abilities (3+2=5) because an empty slot is not something you can unweave.
+            // Asserting they are equal - which is what this did - now fails on a correct build.
+            int cap = p.S.FinSlots + p.S.ModSlots, equipped = p.Fin.Count + p.Mods.Count;
+            if (stone.DebugGrooveCount != cap) _errors.Add($"the stone carved {stone.DebugGrooveCount} grooves for a {p.S.FinSlots}+{p.S.ModSlots} capacity");
+            if (g.RespecSlots != equipped) _errors.Add($"{g.RespecSlots} chooser rows for {equipped} equipped abilities");
+
+            // The carved face up close: three lit combo grooves + one dark empty one, two lit modifier studs + one dark.
+            // That contrast IS the lesson the stone teaches without text, so it gets its own framed shot.
+            // Aimed at the BAND, not at the rock's middle. The carved run sits a little under the boulder's waist now
+            // (it had to drop clear of the hat's shadow and of where the weaver stands), so a shot framed on 0.7*StoneH
+            // photographs the blank shoulder above it.
+            p.GlobalPosition = stone.GlobalPosition - fwd * (RespecShrine.HalfW + 2.2f);   // clear of the rock, not inside it
+            p.LookAtForTest(stone.GlobalPosition + Vector3.Up * (RespecShrine.StoneH * 0.44f));
+            await WaitFrames(30);
+            await Capture("00b_grooves_front");
+
+            // THE WEAVER, WITH THE MENU CLOSED. The rejected build reported `spider=Reach` in result.json while she
+            // was placed INSIDE the boulder, and the only frames that could have shown her had the respec rack drawn
+            // across the rock. So: force the beat with no UI up, assert she is VISIBLE and standing proud of the
+            // shell (radius > 1 on the ideal ellipsoid), and photograph it.
+            stone.DebugForce(SpiderState.Reach);
+            // CLOSE, and aimed at the perch — not at the rock's middle. She stands on the front panel a little under
+            // the crown; framing the whole boulder from 2.2u made her ~15px and every reviewer said so.
+            p.GlobalPosition = stone.GlobalPosition - fwd * (RespecShrine.HalfW + 1.5f);   // clear of the rock, not inside it
+            p.LookAtForTest(stone.GlobalPosition + Vector3.Up * (RespecShrine.StoneH * 0.72f));
+            await WaitFrames(20);
+            float sr = stone.DebugSpiderRadius();
+            _warnings.Add($"weaver forced to Reach: visible={stone.DebugSpiderVisible} shellRadius={sr:0.00} (>1 = outside the body)");
+            if (RespecShrine.ShowSpider && !stone.DebugSpiderVisible) _errors.Add("the weaver is not visible in the Reach beat - the character the whole feature is built around never appears");
+            if (sr >= 0f && sr < 1.02f) _errors.Add($"the weaver sits at shell radius {sr:0.00} - she is inside the boulder, which is why no capture ever showed her");
+            await Capture("00c_weaver_on_stone");
+            stone.DebugForce(SpiderState.Hidden);
+            stone.DropHat();   // DebugForce only ever LIFTS — leave the stone idle again or every later shot is a lifted hat
+            await WaitFrames(10);
+
+            // ---- THE DESCENT, WHICH NOTHING IN THIS RUN COULD SEE ------------------------------------------------
+            // Four rejections in a row happened with a capture set in which the walk was never once framed: every
+            // shot of her moving was taken from ~1.5-2.4u aimed BELOW the stone's middle (so the rack would ride
+            // high), which puts the crown and most of the face above the top of the frame — one of them showed leg
+            // tips only. The walk is the feature, so it gets its own beat with NO MENU UP, the whole stone in frame,
+            // and four captures across the crawl: crown, turn, mid-face, at the mark.
+            var side = new Vector3(-fwd.Z, 0f, fwd.X);                  // the stone's own left, for the belly shot
+            var head = stone.GlobalPosition - fwd * 8f;
+            head.Y = g.SurfaceHeight(head, head.Y) + RespecShrine.StoneH * 0.45f;
+            p.GlobalPosition = head;
+            p.LookAtForTest(stone.GlobalPosition + Vector3.Up * (RespecShrine.StoneH * 0.55f));
+            await WaitFrames(40);   // the stone eases its carved face round to whoever is reading it — let it land first
+            _warnings.Add($"weaver at rest: pos={stone.DebugWeaverPos} up={stone.DebugWeaverNormal} · {stone.DebugWeaver}");
+            if (stone.DebugWeaverOn && Mathf.Abs(stone.DebugWeaverFootResidual) > 0.02f)
+                _errors.Add($"seated: her claws are {Mathf.Abs(stone.DebugWeaverFootResidual):0.000}u {(stone.DebugWeaverFootResidual < 0f ? "BURIED IN" : "OFF")} the rock — the residual is SIGNED, and these two need opposite fixes");
+            if (stone.DebugWeaverOn && stone.DebugWeaverExtension > 0.95f)
+                _errors.Add($"the weaver stands at {stone.DebugWeaverExtension:0.00} of her own leg reach — every leg is a straight spoke, which means her foot targets are past what the rig can reach");
+            await Capture("00e_weaver_crown");
+
+            stone.DebugWeaverWalk(0);   // send her to slot 0's mark, menu closed, whole stone in frame
+            _warnings.Add($"weaver walk to slot 0: {stone.DebugWeaver}");
+            await WaitFrames(22);  await Capture("00f_weaver_turn");      // ~0.37s: she should be round and starting down
+            await WaitFrames(24);  await Capture("00g_weaver_face");      // ~0.77s: mid-face, belly to the stone
+            // SIDE-ON, and captured immediately: this is the only angle that can show a gap between her belly and the
+            // rock, and the stone re-aims its face at whoever is near it at 3.5rad/s — so four frames after the
+            // teleport it has barely moved (~0.07rad) and the descent is still square to the camera.
+            var flank = stone.GlobalPosition + side * 8f;
+            flank.Y = g.SurfaceHeight(flank, flank.Y) + RespecShrine.StoneH * 0.45f;
+            p.GlobalPosition = flank;
+            p.LookAtForTest(stone.GlobalPosition + Vector3.Up * (RespecShrine.StoneH * 0.55f));
+            await WaitFrames(4);
+            await Capture("00h_weaver_side");
+            p.GlobalPosition = head;
+            p.LookAtForTest(stone.GlobalPosition + Vector3.Up * (RespecShrine.StoneH * 0.55f));
+            if (!await WaitUntil(() => stone.DebugWeaverArrived, 180))
+                _errors.Add($"the weaver never reached the mark: {stone.DebugWeaver}");
+            await WaitFrames(4);
+            await Capture("00i_weaver_at_mark");
+            _warnings.Add($"weaver at the mark: pos={stone.DebugWeaverPos} · {stone.DebugWeaver}");
+            if (stone.DebugWeaverOn && Mathf.Abs(stone.DebugWeaverFootResidual) > 0.02f)
+                _errors.Add($"at the mark: her claws are {Mathf.Abs(stone.DebugWeaverFootResidual):0.000}u {(stone.DebugWeaverFootResidual < 0f ? "BURIED IN" : "OFF")} the rock");
+            if (stone.DebugWeaverOn && stone.DebugWeaverExtension > 0.95f)
+                _errors.Add($"at the mark the weaver is at {stone.DebugWeaverExtension:0.00} of leg reach — the stance is clamped straight");
+            stone.DebugWeaverHome();
+            await WaitFrames(90);   // back to her seat, so the real ceremony below still has a walk to perform
+
+            // THE MINIMAP PIN, from far enough away that it is not sitting under the player arrow. This is the ONLY thing
+            // that leads an ally to the stone in co-op, and 60s is not long enough to go hunting — so it gets its own shot.
+            var far = stone.GlobalPosition - fwd * 52f;
+            far.Y = g.SurfaceHeight(far, far.Y) + 1.2f;
+            p.GlobalPosition = far;
+            await WaitFrames(60);
+            _warnings.Add($"minimap check at {p.GlobalPosition.DistanceTo(stone.GlobalPosition):0}u · stone life {stone.Life:0}s");
+            await Capture("00d_minimap_pin");
+            p.GlobalPosition = stone.GlobalPosition - fwd * (RespecShrine.HalfW + 2.4f);   // clear of the rock, not inside it
+            await WaitFrames(30);
+
+            // Close to inside the 3.5u interact reach. The prompt is the ONLY thing in the world that tells the player
+            // this exists, so it is worth asserting rather than assuming.
+            p.GlobalPosition = stone.GlobalPosition - fwd * (RespecShrine.HalfW + 2.4f);   // clear of the rock, not inside it
+            await WaitFrames(30);
+            _warnings.Add($"hold-E prompt at the stone: '{g.HoldEPrompt}'");
+            if (!g.HoldEPrompt.Contains("Unweaving"))
+                _errors.Add($"standing at the stone offers '{g.HoldEPrompt}' — the respec is unreachable from the world");
+
+            // ---- (c) THE CLOCK MUST HOLD WHILE YOU DECIDE -------------------------------------------------------
+            // In co-op the fight rolls on around a menuing witch, so a naive timer would tick the offer out from under
+            // her mid-decision. Open the menu, sit in it, and prove Life did not move.
+            // Aim LOW so the boulder rides high in the frame: the rack now starts at 37.5% of screen height and the
+            // window above it is where the carved face and the weaver have to be judged from.
+            p.LookAtForTest(stone.GlobalPosition - Vector3.Up * 0.35f);
+            g.OpenRespec();
+            await WaitFrames(5);
+            if (g.State != GameState.Respec) { _errors.Add($"OpenRespec left the game in {g.State}"); return; }
+            float lifeIn = stone.Life;
+            await WaitFrames(90);
+            float lifeOut = stone.Life;
+            _warnings.Add($"clock across 90 frames in the menu: {lifeIn:0.00}s -> {lifeOut:0.00}s");
+            if (lifeIn - lifeOut > 0.05f) _errors.Add($"the stone lost {lifeIn - lifeOut:0.00}s while the player was deciding — the offer expires mid-menu");
+
+            // THE SPIDER. 0.30s hat lift + 0.55 peek + 0.75 descend, so by now she is on the face. If she never comes out
+            // the stone unweaves by itself and the entire character of the feature is decoration.
+            _warnings.Add($"spider after emerge: state={stone.DebugSpiderState} hatLifted={stone.HatLifted} visible={stone.DebugSpiderVisible} shellRadius={stone.DebugSpiderRadius():0.00}");
+            // Gated on the hat actually existing. It is switched off while the crown is reserved for the spider,
+            // and an assertion about a part that is deliberately absent is a false failure, not a caught regression.
+            if (RespecShrine.ShowHat && !stone.HatLifted) _errors.Add("the hat never lifted — nothing lives under it");
+            if (stone.DebugSpiderState == "Hidden") _errors.Add("the spider never emerged — nothing performs the unweaving");
+            if (RespecShrine.ShowSpider && !stone.DebugSpiderVisible) _errors.Add("the spider is in a beat but not visible — nothing performs the unweaving on screen");
+            await Capture("01_respec_menu");
+
+            // ---- (d) the EMPTY slot, then the arm -> confirm gate ------------------------------------------------
+            // Slot 5 is PAST the end of the chooser (3 fins + 2 mods = 5 rows, indices 0-4). It used to be slot 3,
+            // which was the free combo slot back when the chooser drew a frame per capacity slot - but the chooser
+            // lists equipped abilities only now, so slot 3 is a real modifier and arming it is correct.
+            g.DoRespec(5);
+            await WaitFrames(4);
+            if (g.RespecArmed >= 0) _errors.Add($"an out-of-range slot armed (RespecArmed={g.RespecArmed}) — the confirm would dissolve nothing");
+            if (p.Fin.Count != 3 || p.Mods.Count != 2) _errors.Add("pressing an empty slot changed the kit");
+            await Capture("01b_empty_slot");
+
+            g.DoRespec(0);   // FIRST press on slot 0: arms only
+            await WaitFrames(8);
+            if (g.RespecArmed != 0) _errors.Add("the first press did not arm the slot");
+            if (p.Fin.Count != 3) _errors.Add("the FIRST press dissolved the spell — a stray click would delete a build");
+            _warnings.Add($"armed slot 0 · spider={stone.DebugSpiderState}");
+            await Capture("02_armed_confirm");
+
+            // pressing a DIFFERENT slot must move the arm, never commit the one you were looking at
+            g.DoRespec(2);
+            await WaitFrames(4);
+            if (g.RespecArmed != 2) _errors.Add("arming moved to a second slot but RespecArmed did not follow");
+            if (p.Fin.Count != 3) _errors.Add("re-aiming at another slot committed a dissolve");
+            g.DoRespec(0);
+            await WaitFrames(4);
+
+            // ---- (e) the commit, the ceremony, and EXACTLY ONE payment -------------------------------------------
+            int pendBefore = g.DebugPendingLevels;
+            bool hadBind = p.Fin[0].Bind != Key.None;
+            g.DoRespec(0);   // SECOND press on slot 0: commits
+            await WaitFrames(10);
+            int paid = g.DebugPendingLevels - pendBefore;   // banked at the CUT, not at the hand-off
+            _warnings.Add($"dissolve Fireball: pending levels {pendBefore} -> {g.DebugPendingLevels} (+{paid}) · fins now {p.Fin.Count} · state {g.State} · ceremony {g.RespecCeremony:0.00}s");
+            if (paid != ExpectFireball) _errors.Add($"refunded {paid} levels for an ability that cost {ExpectFireball} — the player is being short-changed or paid twice");
+            if (p.Fin.Exists(f => f.Type == FinType.Fireball)) _errors.Add("Fireball survived the dissolve");
+            if (p.Fin.Count != 2) _errors.Add($"{p.Fin.Count} finishers left after dissolving one of three");
+            // INVERTED, deliberately. The stone is a sixty-second WINDOW now, not one shot: it must still be live
+            // after a commit so the warden can unweave again, and it may only go dead when the clock runs out. The
+            // old assertion demanded the opposite and would fail every correct build.
+            if (stone.Used) _errors.Add("the stone went dead after ONE unweave — it is a 60s window and must stay usable until the clock expires");
+            if (g.RespecCeremony <= 0f) _errors.Add("the commit skipped the unweaving ceremony — the menu never got out of the spider's way");
+            if (g.State != GameState.Respec) _errors.Add($"the ceremony left the game in {g.State} — the level-up stole the beat it was supposed to pay for");
+
+            // EXACTLY ONCE. Replayed presses during the ceremony must not reach a second Dissolve — neither the slot that
+            // was just emptied nor a different one.
+            g.DoRespec(0); g.DoRespec(2); g.DoRespec(-1);
+            await WaitFrames(4);
+            if (g.DebugPendingLevels - pendBefore != ExpectFireball) _errors.Add("a press DURING the ceremony paid a second refund");
+            if (p.Fin.Count != 2) _errors.Add("a press during the ceremony dissolved a second ability");
+
+            // Three beats, not one. The rejected build released the first strands at 0.20s and everything else at
+            // 0.42s, so the INTACT woven thread — the thing being pulled — was never on screen in any frame. It is
+            // now held to 0.62 / 0.96, and each of the three beats gets its own capture so none of them can go
+            // unproven again.
+            _warnings.Add($"weaver through the ceremony: {stone.DebugWeaver}");
+            // FRAME THE SIGIL ROW, not the plinth. These three shots are the only evidence of the shake-and-burst,
+            // and they were aimed low enough that the marks sat off the top edge — the effect could not be judged
+            // from the very captures that exist to judge it. Stand back and look at the row's own height.
+            p.GlobalPosition = stone.GlobalPosition - fwd * (RespecShrine.HalfW + 3.4f) + Vector3.Up * (RespecShrine.StoneH * 0.30f);
+            p.LookAtForTest(stone.GlobalPosition + Vector3.Up * (RespecShrine.StoneH * 0.58f));
+            await WaitFrames(8);  await Capture("02b_ceremony");      // ~0.37s: the thread is WHOLE and under tension
+            await WaitFrames(26); await Capture("02c_unravel");       // ~0.80s: parted at the mark, strands springing apart
+            await WaitFrames(30); await Capture("02d_motes_home");    // ~1.30s: mark untied and dark, levels flying home
+            // Poll the clock rather than counting frames — a hard-coded wait is what broke this assertion when the
+            // ceremony was added, and it would break again the moment RespecCeremonyTime is retuned.
+            if (!await WaitUntil(() => g.RespecCeremony <= 0f, 300))
+                _errors.Add("the ceremony never ended — the refund's level-up would never open and the levels would sit unspendable");
+            await WaitFrames(4);
+            if (g.State != GameState.LevelUp) _errors.Add($"the refund did not open the level-up — landed in {g.State}, so the picks would be invisible");
+            if (!g.RespecEchoOn) _errors.Add("the level-up never says what was unwoven or which slot opened — the picks arrive as an unexplained windfall");
+            if (g.RespecRefund != ExpectFireball) _errors.Add($"the hand-off ribbon claims {g.RespecRefund} levels, not the {ExpectFireball} actually paid");
+            if (g.DebugPendingLevels - pendBefore != ExpectFireball) _errors.Add("the ceremony's tail paid the refund a SECOND time");
+            // The level-up reels spin on every ChoiceGen bump and lock left-to-right; capturing at 10 frames caught three
+            // BLANK cards and proved nothing about what the refund actually offers.
+            await WaitFrames(250);
+            if (g.Hud != null && g.Hud.RollBusy) _warnings.Add("refund roll still spinning at capture time");
+            int titled = 0;
+            if (g.Choices != null) foreach (var ch in g.Choices) if (ch != null && !string.IsNullOrEmpty(ch.Title)) titled++;
+            _warnings.Add($"refund hand: {titled}/{g.Choices?.Count ?? 0} cards have a title");
+            if (titled < 3) _errors.Add($"only {titled} of the refund's cards resolved — the refunded picks would show blank faces");
+            await Capture("03_refund_levelup");
+
+            // the freed slot has to be REACHABLE again, or the refund buys nothing
+            if (p.FinisherFull) _errors.Add("the slot did not free — new spell cards stay tapered out and the refund is dead levels");
+            p.EquipFinisher(FinType.Volley, 6, 1f, Rarity.Common);
+            var fresh = p.Fin.Find(f => f.Type == FinType.Volley);
+            if (fresh == null) _errors.Add("could not equip into the freed slot");
+            else if (hadBind && fresh.Bind == Key.None) _errors.Add("the freed bind key was not recycled — the new spell has no key to fire it");
+            else _warnings.Add($"freed slot re-armed: Volley bound to {fresh.Bind}");
+
+            g.State = GameState.Playing;
+            await WaitFrames(4);
+
+            // ---- (f) single use, then the clock ------------------------------------------------------------------
+            await WaitFrames(40);
+            // The stone is a WINDOW, not one shot — it is SUPPOSED to keep offering after a commit. What must not
+            // happen is it offering after the CLOCK runs out, which the expiry block below already checks.
+
+            g.SpawnRespecStone(p.GlobalPosition + fwd * 2.4f);
+            await WaitFrames(20);
+            var s2 = g.RespecStone;
+            if (s2 == null || !GodotObject.IsInstanceValid(s2)) { _errors.Add("second stone did not spawn"); return; }
+            if (s2.Life < RespecShrine.Lifetime - 1f) _errors.Add($"a fresh stone started at {s2.Life:0.0}s instead of {RespecShrine.Lifetime:0}s");
+            s2.Life = 0.4f;                       // fast-forward the last moments rather than idling 60s of real time
+            await WaitFrames(20);
+            await Capture("04_stone_expiring");
+            await WaitFrames(80);
+            _warnings.Add($"after expiry: Used={s2.Used} · valid={GodotObject.IsInstanceValid(s2)}");
+            if (!s2.Used) _errors.Add("the stone outlived its clock — the one-minute window never closes");
+            await WaitFrames(30);
+            if (g.HoldEPrompt.Contains("Unweaving")) _errors.Add("an EXPIRED stone still offers a respec");
+        }
+
+        // THE UNWEAVING STONE — the LOOK. Where `respec_stone` above proves the refund arithmetic, this one is a visual
+        // bench for the rock itself. There is no authored mesh any more (the plum-purple boulder with the hat welded into
+        // it is gone), so there is nothing left to dump an AABB for — the boulder, the hat rig, the grooves and the spider
+        // are all built in code, and what needs checking is whether they READ. It raises the same shrine at THREE
+        // capacities so the carved face can be judged across its whole 3..8 range, then walks one stone through
+        // idle → spider → armed thread → unravel → dead groove.
+        private async Task UnweavingStoneShowcase()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.DevSetFpArmsVisible(false);   // clean plate — no FP gloves over the subject
+            await WaitFrames(20);
+
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+            var at = p.GlobalPosition + fwd * 4.0f;
+            var lookAt = at + Vector3.Up * (RespecShrine.StoneH * 0.72f);
+            // The stone is waist-high, so every shot is framed from an EYE at 1.55u looking slightly DOWN at it. Judged
+            // from a tp3 camera it will look knee-high next to the 4.8u puppet, and that is not a reason to re-inflate it.
+            Vector3 EyeSpot(float d) { var c = at - fwd * d; c.Y = g.SurfaceHeight(c, 1e9f) + 1.55f; return c; }
+
+            // ---- (a) the groove layout across its whole range ----------------------------------------------------
+            // 2+1 is the base warden, 3+2 the meta-tree one, 5+3 both Coven legendaries. A face that reads elegantly at
+            // three and turns into a cramped smear at eight fails HERE, before anyone ever meets it in a run.
+            p.Fin.Clear(); p.Mods.Clear();   // the rows are Max(capacity, count) — a starting kit bigger than 2/1 would carve extra grooves and fail (a) for the wrong reason
+            (int fin, int mod)[] caps = { (2, 1), (3, 2), (5, 3) };
+            foreach (var (fin, mod) in caps)
+            {
+                p.S.FinSlots = fin; p.S.ModSlots = mod;
+                g.SpawnRespecStone(at);
+                await WaitFrames(80);   // the 1.10s heave out of the ground, plus slack
+                var s = g.RespecStone;
+                if (s == null || !GodotObject.IsInstanceValid(s)) { _errors.Add($"no stone spawned for a {fin}+{mod} warden"); return; }
+                if (s.DebugGrooveCount != fin + mod) _errors.Add($"a {fin}+{mod} warden got {s.DebugGrooveCount} grooves — the carve is hard-coded");
+                p.GlobalPosition = EyeSpot(2.1f); p.LookAtForTest(lookAt);
+                await WaitFrames(20);
+                await Capture($"00_grooves_{fin + mod}");
+            }
+
+            // ---- (b) a real kit, so the grooves light in their own damage-type colours ----------------------------
+            // Three schools on purpose (ember / frost / lunar): the grooves are a window into the KIT, and three grooves
+            // in three different colours next to two dark empty ones is the whole readout in one frame.
+            p.S.FinSlots = 5; p.S.ModSlots = 3;   // eight grooves — the worst case is also the best test
+            p.EquipFinisher(FinType.Fireball, 6, 1f, Rarity.Epic);
+            p.EquipFinisher(FinType.IceSpike, 6, 1f, Rarity.Rare);
+            p.EquipFinisher(FinType.LunarNova, 6, 1f, Rarity.Common);
+            p.EquipModifier(ModType.FrostNova, 4f, Rarity.Uncommon);
+            p.EquipModifier(ModType.Moonbeam, 4f, Rarity.Rare);
+            for (int i = 0; i < 3; i++) p.UpgradeFin(FinType.Fireball, i);   // something worth refunding, so the plate isn't a "1"
+
+            g.SpawnRespecStone(at);
+            await WaitFrames(80);
+            var stone = g.RespecStone;
+            if (stone == null || !GodotObject.IsInstanceValid(stone)) { _errors.Add("no stone spawned for the ceremony pass"); return; }
+            if (stone.DebugGrooveCount != 8) _errors.Add($"{stone.DebugGrooveCount} grooves for a 5+3 warden — the carve does not reach the ceiling");
+            p.GlobalPosition = EyeSpot(2.2f); p.LookAtForTest(lookAt);
+            await WaitFrames(30);
+            await Capture("01_idle_near");   // three lit grooves, five dark ones, motes rising, hat crooked
+
+            // The idle ambience is charm, not information: past 22u it must switch ITSELF off, because the stone stands
+            // for 60s in the middle of a live fight and the game is fill-rate bound at 4K.
+            p.GlobalPosition = EyeSpot(34f); p.LookAtForTest(at + Vector3.Up * 0.9f);
+            await WaitFrames(30);
+            await Capture("02_idle_far");
+            p.GlobalPosition = EyeSpot(2.2f); p.LookAtForTest(lookAt);
+            await WaitFrames(20);
+
+            g.OpenRespec();
+            await WaitFrames(115);   // 0.30 hat lift + 0.55 peek + 0.75 descend, plus slack
+            _warnings.Add($"spider after emerge: state={stone.DebugSpiderState} hatLifted={stone.HatLifted}");
+            // Gated on the hat actually existing. It is switched off while the crown is reserved for the spider,
+            // and an assertion about a part that is deliberately absent is a false failure, not a caught regression.
+            if (RespecShrine.ShowHat && !stone.HatLifted) _errors.Add("the hat never lifted — nothing lives under it");
+            await Capture("03_spider_out");
+
+            g.DoRespec(0);   // ARM slot 0: the thread leaves THAT groove in Fireball's own colour and runs through the spider
+            await WaitFrames(30);
+            _warnings.Add($"armed: RespecArmed={g.RespecArmed} spider={stone.DebugSpiderState}");
+            await Capture("04_thread_armed");
+
+            g.DoRespec(0);   // COMMIT
+            await WaitFrames(4);
+            if (!stone.Unravelling) _errors.Add("the commit did not start the ceremony on the stone — nothing unweaves in the world");
+            await WaitFrames(23); await Capture("05_unravel");      // ~0.45s: thread parted at the rune end, sigil coming apart
+            await WaitFrames(40); await Capture("06_motes_dead_groove");   // ~1.1s: motes inbound, groove 0 dark and UNTIED beside seven tied ones
+            // 1200 frames, not 300. This is a HANG GUARD, not a schedule: the ceremony is event-driven end to end and
+            // its length is derived from the weaver's leg length and Froude cadence, so no frame count is ever "the
+            // right" one — walk down, 0.45s grab, the full climb home, 1.0s present, 0.85s burst runs to about 380
+            // frames on its own. At 300 this asserted that a healthy performance had failed, and it had been sitting
+            // one small change away from doing so all along. Budget for the worst case and let the EVENT end the wait.
+            if (!await WaitUntil(() => g.RespecCeremony <= 0f, 1200)) _errors.Add("the ceremony never ended");
+            await WaitFrames(4);
+            _warnings.Add($"after the ceremony: state={g.State} echo={g.RespecEchoOn} refund={g.RespecRefund} stoneValid={GodotObject.IsInstanceValid(stone)}");
+            g.State = GameState.Playing;
+            await WaitFrames(4);
+        }
+
+        private async Task GrimoireScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            await WaitFrames(20);
+
+            p.Level = 14;
+            p.EquipUlt(Player.UltKind.MeteorDescent);
+            p.UltTier = 2; p.UltCharge = 0.65f; p.ModMeteorDesc = true;   // Ember's ult + its legendary mod
+
+            p.EquipFinisher(FinType.Fireball, 3, 1f, Rarity.Epic);
+            p.EquipFinisher(FinType.EmberFervor, 4, 1f, Rarity.Rare);
+            p.EquipModifier(ModType.Meteor, 1f, Rarity.Legendary);
+            p.EquipModifier(ModType.Sunder, 1f, Rarity.Uncommon);
+            p.AddMinor(MinorType.MoonMote); p.AddMinor(MinorType.MoonMote);
+            p.AddMinor(MinorType.ArcaneDart);
+
+            // mixed ranks, including one path deliberately MAXED so the "no more offers" end-state is visible
+            int[,] want = { { 4, 2, 0, 1, 0 }, { 1, 0, 3, 0, 0 } };
+            for (int path = 0; path < 5; path++)
+            {
+                for (int k = 0; k < want[0, path]; k++) p.UpgradeMod(ModType.Meteor, path);
+                for (int k = 0; k < want[1, path]; k++) p.UpgradeFin(FinType.Fireball, path);
+            }
+            await WaitFrames(10);
+
+            _warnings.Add($"witch={RunStats.WitchName(p.WitchIndex)} ult={Hud.UltName(p.Ult)} T{p.UltTier + 1} " +
+                          $"fins={p.Fin.Count} mods={p.Mods.Count} minors={p.Minors.Count}");
+            _warnings.Add($"Meteor ranks: {p.ModUpg(ModType.Meteor, 0)}/{p.ModUpg(ModType.Meteor, 1)}/{p.ModUpg(ModType.Meteor, 2)}" +
+                          $" evo {p.ModUpg(ModType.Meteor, 3)}/{p.ModUpg(ModType.Meteor, 4)}");
+            if (p.ModUpg(ModType.Meteor, 0) != 4) _errors.Add("the maxed path didn't take — the sheet can't be showing a real tree");
+            bool umod = Hud.UltModInfo(p, out string umodName);
+            _warnings.Add($"ult legendary mod: {umodName} = {umod}");
+            if (!umod) _errors.Add("the ult's legendary mod flag didn't read back — UltModInfo is mapped wrong for this ult");
+
+            g.State = GameState.Stats;
+            await WaitFrames(12);
+            await Capture("00_grimoire");
+            g.State = GameState.Playing;
+            await WaitFrames(4);
+
+            // ---- STRESS: every slot full, every path maxed, mastery stacked. This is the layout's worst case — each
+            // ability costs 6 lines, so a full board is roughly double the mid-run sheet above. Overflow off the bottom
+            // of the screen is the failure this is looking for.
+            p.S.FinSlots = 4; p.S.ModSlots = 3;
+            p.EquipFinisher(FinType.SeedMine, 1, 1f, Rarity.Legendary);
+            p.EquipFinisher(FinType.Updraft, 2, 1f, Rarity.Epic);
+            p.EquipModifier(ModType.Eruption, 1f, Rarity.Legendary);
+            foreach (var f in p.Fin)
+            {
+                if (!AbilityUpg.IsFin(f.Type)) continue;
+                for (int path = 0; path < 5; path++) for (int k = 0; k < Player.UpgCap; k++) p.UpgradeFin(f.Type, path);
+                p.MasterFin(f.Type, 3);
+            }
+            foreach (var m in p.Mods)
+            {
+                if (!AbilityUpg.IsMod(m.Type)) continue;
+                for (int path = 0; path < 5; path++) for (int k = 0; k < Player.UpgCap; k++) p.UpgradeMod(m.Type, path);
+                p.MasterMod(m.Type, 5);
+            }
+            foreach (MinorType mt in System.Enum.GetValues<MinorType>()) { p.AddMinor(mt); p.AddMinor(mt); }
+            await WaitFrames(6);
+
+            _warnings.Add($"STRESS fins={p.Fin.Count}/{p.S.FinSlots} mods={p.Mods.Count}/{p.S.ModSlots} minors={p.Minors.Count}");
+            int maxedF = 0, maxedM = 0;
+            foreach (var f in p.Fin) if (p.FinMaxed(f.Type)) maxedF++;
+            foreach (var m in p.Mods) if (p.ModMaxed(m.Type)) maxedM++;
+            _warnings.Add($"maxed: {maxedF} finishers, {maxedM} modifiers · mastery now offered for each");
+            if (maxedF == 0 || maxedM == 0) _errors.Add("nothing reached the max cap — the mastery offer can never appear");
+
+            // the payoff check: a maxed ability must still have offers, and they must be MASTERY ones
+            var pool = UpgradePool.DebugAbilityOffers(p);
+            int mastery = 0; foreach (var t in pool) if (t.Contains("Mastery")) mastery++;
+            _warnings.Add($"ability offers for a fully-maxed build: {pool.Count} (of which mastery: {mastery})");
+            if (mastery == 0) _errors.Add("a fully-maxed build offers NO mastery cards — the ability pool is dead again");
+
+            g.State = GameState.Stats;
+            await WaitFrames(12);
+            await Capture("01_grimoire_stress");
+            g.State = GameState.Playing;
+            await WaitFrames(4);
+
+            // ---- (MASTERY PROOF) does a mastery stack actually reach the SPELL, or does it just sit in the data? ----
+            // Volley's bolt count is literally `5 + SVal(1) + Evo[0]`, so counting the bolts it spawns is an exact,
+            // unarguable integer read of whether Mastery made it through the formula.
+            Game.I.ClearEnemies();
+            await WaitFrames(4);
+
+            p.S.FinSlots = 5;
+            p.EquipFinisher(FinType.Volley, 5, 1f, Rarity.Common);   // fresh: every path 0, mastery 0
+            await WaitFrames(4);
+
+            // Bolt keeps no static registry, so count them as live children of Game.
+            int Bolts() { int n = 0; foreach (var ch in Game.I.GetChildren()) if (ch is Bolt bb && GodotObject.IsInstanceValid(bb)) n++; return n; }
+            void ClearBolts() { foreach (var ch in Game.I.GetChildren()) if (ch is Bolt bb && GodotObject.IsInstanceValid(bb)) bb.QueueFree(); }
+
+            ClearBolts(); await WaitFrames(3);
+            if (!p.DebugFireFinisher(FinType.Volley)) { _errors.Add("Volley didn't equip — the mastery proof can't run"); return; }
+            await WaitFrames(2);
+            int before = Bolts();
+            ClearBolts(); await WaitFrames(3);
+
+            p.MasterFin(FinType.Volley, 3);   // exactly what a Legendary mastery card grants
+            if (p.FinMastery(FinType.Volley) != 3) _errors.Add($"mastery didn't store: {p.FinMastery(FinType.Volley)}");
+            p.DebugFireFinisher(FinType.Volley);
+            await WaitFrames(2);
+            int after = Bolts();
+            ClearBolts();
+
+            _warnings.Add($"MASTERY PROOF — Volley bolts: {before} at mastery 0 → {after} at mastery 3 (expect +3)");
+            if (after != before + 3)
+                _errors.Add($"mastery did NOT reach the spell: {before} → {after}, expected {before + 3}. SVal is not feeding the formula.");
         }
 
         private async Task PinHold(Enemy e, Vector3 pos, int frames)
@@ -1821,65 +3969,53 @@ namespace Grove.Dev.Ai
             Input.ActionRelease("cast");
             await Capture("02_focus_across_switch");
 
-            // ---- 3. charged release detonates a SLICE and re-fuses the remainder ----
+            // ---- 3. the charged release is the DOOM CLOUD: charge depth = coverage ----------------------------
+            // The crush this replaces detonated a slice of the bank; the cloud never spends anything, it PLACES a pall
+            // that loads whoever stands in it. So the meaningful assertion changed: a full hold must cover meaningfully
+            // more ground than a tap. Foes are spread along a line so coverage is measurable rather than assumed.
             g.ClearEnemies();
             await WaitFrames(20);
-            a = g.SpawnEnemyForTest("brute", c);   // a FRESH target: the first one has usually fused itself to death by now,
-            await WaitFrames(15);                  // and reading a freed Enemy's GlobalPosition throws ObjectDisposedException
-            if (a == null || !GodotObject.IsInstanceValid(a)) { _errors.Add("no charge-test target"); return; }
-            p.LookAtForTest(a.GlobalPosition);
-            Input.ActionPress("cast");
-            await WaitFrames(150);            // re-bank first — by now the earlier bank has long since fused off
-            Input.ActionRelease("cast");
-            await WaitFrames(10);
-            float before = a.DoomBank;
-            _warnings.Add($"pre-charge bank={before:0.0} (needs to be well above 0 for this test to mean anything)");
-            if (before < 5f) _errors.Add($"could not re-bank before the charge test (bank={before:0.0})");
-            Input.ActionPress("charge");
-            await WaitFrames(45);                                     // a real but partial hold → a slice, not the whole bank
-            Input.ActionRelease("charge");
-            await WaitFrames(30);
-            _warnings.Add($"tap-release: bank {before:0.0} → {a.DoomBank:0.0} (expect lower, and NOT zero — the rest stays banked)");
-            if (a.DoomBank >= before) _errors.Add("a charged release did not spend any of the bank");
-            if (before > 20f && a.DoomBank <= 0.01f) _errors.Add("a TAP spent the whole bank — partial release must leave the remainder");
-            await Capture("03_partial_detonation");
-
-            // ---- 3b. a FULL charge detonates AND seeds the neighbours (the crush is the spreader now) ----
-            g.ClearEnemies();
+            var line = new System.Collections.Generic.List<Enemy>();
+            Vector3 lineAt = c;
+            for (int i = 0; i < 7; i++)
+            {
+                var q = lineAt + right * ((i - 3) * 3.2f); q.Y = g.SurfaceHeight(q, 1e9f);
+                var e = g.SpawnEnemyForTest("brute", q);
+                if (e != null) { e.MaxHp = 90000f; e.Hp = 90000f; line.Add(e); }   // NOT woken: they must hold the line to measure coverage
+            }
             await WaitFrames(20);
-            var core = g.SpawnEnemyForTest("brute", c);
-            await WaitFrames(15);
-            if (core == null || !GodotObject.IsInstanceValid(core)) { _errors.Add("no spread-test core"); return; }
-            p.LookAtForTest(core.GlobalPosition);
-            Input.ActionPress("cast");
-            await WaitFrames(150);
-            Input.ActionRelease("cast");
-            await WaitFrames(10);
-            // Spawn the neighbours only NOW, around where the core actually ended up. Spawning them up front let the whole
-            // group walk at her during the channel and bunch, so the reticle (and therefore the crush) landed on whichever
-            // brute got closest — not the one carrying the bank. Re-aim at the core for the same reason.
-            for (int i = 0; i < 3; i++) g.SpawnEnemyForTest("brute", core.GlobalPosition + right * (i * 2.4f - 2.4f) + fwd * 2.6f);
-            await WaitFrames(8);
-            p.LookAtForTest(core.GlobalPosition);
-            await WaitFrames(6);
-            int seededBefore = 0; foreach (var e2 in g.Enemies) if (e2 != null && !e2.Dead && e2 != core && e2.Doomed) seededBefore++;
-            float coreBefore = core.DoomBank;
-            Input.ActionPress("charge");
-            await WaitFrames(40);
-            float chargeMid = p.ChargeAmt; bool chargingMid = p.Charging; bool doomedMid = core.Doomed;
-            await WaitFrames(40);                                     // a FULL charge
-            float chargePeak = p.ChargeAmt;
-            _warnings.Add($"charge probe: mid={chargeMid:0.00} charging={chargingMid} coreDoomed={doomedMid} peak={chargePeak:0.00}");
-            p.LookAtForTest(core.GlobalPosition);   // it WALKS at her while you hold the charge — a reticle aimed a second
-            await WaitFrames(2);                     // ago points past it at whatever is behind, which is what we were crushing
-            Input.ActionRelease("charge");
-            await WaitFrames(30);
-            int seededAfter = 0; foreach (var e2 in g.Enemies) if (e2 != null && !e2.Dead && e2 != core && e2.Doomed) seededAfter++;
-            _warnings.Add($"full-charge spread: core bank {coreBefore:0.0} -> {core.DoomBank:0.0} (must DROP = it detonated), neighbours doomed {seededBefore} -> {seededAfter}, charge={p.ChargeAmt:0.00}, mana={p.Mana:0.0}");
-            if (coreBefore > 1f && core.DoomBank >= coreBefore - 0.01f) _errors.Add("the charged release never detonated the core at all");
-            if (seededAfter <= seededBefore) _errors.Add("a full-charge detonation seeded nobody — the crush is supposed to BE the spreader now");
-            await Capture("03b_charge_spread");
+            void PinLine() { for (int i = 0; i < line.Count; i++) if (GodotObject.IsInstanceValid(line[i]) && !line[i].Dead) { var q = lineAt + right * ((i - 3) * 3.2f); line[i].GlobalPosition = new Vector3(q.X, line[i].GlobalPosition.Y, q.Z); } }
+            // 7 brutes stand beside her for hundreds of frames here. Without keeping her up and the state pinned, she
+            // goes down, the run restarts, and the tree is torn out from under NextFrame() mid-await — which is exactly
+            // how this leg crashed the harness.
+            void KeepUp() { if (g.State != GameState.Playing) g.State = GameState.Playing; p.Hp = p.S.MaxHp; }
+            async Task PinWait(int n) { for (int i = 0; i < n; i++) { KeepUp(); PinLine(); await NextFrame(); _frame++; } }
 
+            int Doomed() { int n = 0; foreach (var e in line) if (GodotObject.IsInstanceValid(e) && !e.Dead && e.Doomed) n++; return n; }
+            void ClearBanks() { foreach (var e in line) if (GodotObject.IsInstanceValid(e) && !e.Dead) e.ClearDoomForTest(); }
+
+            // --- a TAP ---
+            ClearBanks();
+            p.LookAtForTest(lineAt);
+            Input.ActionPress("charge"); await PinWait(16); p.LookAtForTest(lineAt); Input.ActionRelease("charge");
+            await PinWait(120);
+            int tapCover = Doomed();
+            float tapCharge = p.ChargeAmt;
+            await Capture("03_cloud_tap");
+
+            // --- a FULL hold ---
+            ClearBanks();
+            await PinWait(30);
+            p.LookAtForTest(lineAt);
+            Input.ActionPress("charge"); await PinWait(150); p.LookAtForTest(lineAt); Input.ActionRelease("charge");
+            await PinWait(120);
+            int fullCover = Doomed();
+            _warnings.Add($"DOOM CLOUD coverage of a 7-wide line: tap={tapCover} full={fullCover} (tap charge peaked {tapCharge:0.00})");
+            if (fullCover == 0) _errors.Add("a full-charge cloud doomed nobody at all");
+            if (fullCover <= tapCover) _errors.Add($"a full hold covered no more than a tap ({fullCover} vs {tapCover}) — charge depth does nothing");
+            await Capture("03b_cloud_full");
+
+            p.ClearCloudsForTest();   // a lingering cloud from leg 3 would keep dooming the next crowd
             // ---- 4. an untouched fuse goes off on its own (this is what makes Doom portable to other witches) ----
             // Isolate it: leftover foes from the spread test sit closer to her, so the beam locked onto one of THEM and
             // the intended target never got a bank. One enemy, nothing else alive, then leave it alone.
@@ -1900,6 +4036,7 @@ namespace Grove.Dev.Ai
             if (!popped) _errors.Add("the fuse never detonated on its own — non-Forsaken witches would get nothing");
             await Capture("04_fuse_selfdetonates");
 
+            p.ClearCloudsForTest();
             // ---- 5. Danse Macabre: a pack turns on itself, ranged included ----
             g.ClearEnemies();
             await WaitFrames(20);
@@ -1926,9 +4063,84 @@ namespace Grove.Dev.Ai
             if (g.Enemies.Count < 4) _errors.Add($"the dance wiped its own crowd — only {g.Enemies.Count} left, so nobody can dance");
             if (doomed == 0) _errors.Add("Danse Macabre doomed nobody");
             if (turned == 0) _errors.Add("Danse Macabre turned nobody — the puppet routing never engaged");
+            // it must sit clearly UNDER the ult, which takes every foe in its ring uncapped
+            int danseCap = Player.DanseBaseDancers + 0;   // no Ballroom stacks on a fresh Common
+            if (turned > danseCap) _errors.Add($"Danse turned {turned} with a base cap of {danseCap} — it is encroaching on the ult");
+            // the READ, not just the routing: a turned foe used to look identical to a loyal one, so the owner read
+            // "enemies attacking each other" as a bug. Every puppeted foe must be carrying marionette strands.
+            int rigged = 0; foreach (var e in g.Enemies) if (e != null && !e.Dead && e.Puppeted && e.ShowsPuppetRig) rigged++;
+            _warnings.Add($"PUPPET READ: {rigged}/{turned} turned foes are showing strands");
+            if (turned > 0 && rigged < turned) _errors.Add($"{turned - rigged} turned foes have NO puppet strands — they're indistinguishable from loyal ones");
             await Capture("05_danse_macabre");
             await WaitFrames(90);
             await Capture("06_danse_infighting");   // mid-brawl: look for foes swinging at each other + a violet bolt
+
+            p.ClearCloudsForTest();
+            // ---- 5a. the DOOM CLOUD: her charged release must BUILD, not spend -----------------------------------
+            // The crush it replaces detonated a bank the fuse would have cashed in for free, and needed pinpoint aim on
+            // a walking target. The cloud is ground-placed and loads a CROWD over time; these assert both halves —
+            // banks go UP across several foes at once, and the foes inside start squabbling.
+            g.ClearEnemies();
+            await WaitFrames(20);
+            var cl = new System.Collections.Generic.List<Enemy>();
+            Vector3 drop = c;
+            for (int i = 0; i < 6; i++)
+            {
+                float ca = i * Mathf.Tau / 6f;
+                var q = drop + new Vector3(Mathf.Cos(ca), 0, Mathf.Sin(ca)) * 3.0f; q.Y = g.SurfaceHeight(q, 1e9f);
+                var e = g.SpawnEnemyForTest("brute", q);
+                if (e != null) { e.MaxHp = 60000f; e.Hp = 60000f; e.WakeSilent(); cl.Add(e); }   // survive long enough to measure the ramp
+            }
+            await WaitFrames(30);
+            // hold a full charge, aimed at the pack, then release
+            p.LookAtForTest(drop);
+            Input.ActionPress("charge");
+            await WaitFrames(150);          // well past a full charge at base ChargeSpeed
+            p.LookAtForTest(drop);
+            Input.ActionRelease("charge");
+            await WaitFrames(10);
+            float bank0 = 0f; foreach (var e in cl) if (GodotObject.IsInstanceValid(e)) bank0 += e.DoomBank;
+            await WaitFrames(150);          // let the cloud tick for ~1.3s of its life
+            float cloudBank1 = 0f; int stillTurned = 0;
+            foreach (var e in cl) { if (!GodotObject.IsInstanceValid(e) || e.Dead) continue; cloudBank1 += e.DoomBank; if (e.Puppeted) stillTurned++; }
+            _warnings.Add($"DOOM CLOUD: bank across the pack {bank0:0.0} → {cloudBank1:0.0} · LIVING foes turned {stillTurned} (must be 0 — turning the living is the ULT's alone)");
+            if (cloudBank1 <= bank0 + 0.5f) _errors.Add("the cloud did not load any banks — the charged release still isn't building Doom");
+            if (stillTurned > 0) _errors.Add($"the cloud flat-possessed {stillTurned} LIVING foes — only the ones it KILLS may rise");
+            await Capture("05a_doom_cloud");
+
+            p.ClearCloudsForTest();
+            // ---- 5c. HEX CIRCLE: possession for the whole duration, then ONE mass detonation --------------------
+            // It must not read as "the cloud but bigger": everyone inside stays taken for the full window, and the ult
+            // ENDS by setting off every bank at once — the agency the cloud deliberately gave up.
+            g.ClearEnemies();
+            await WaitFrames(20);
+            var hx = new System.Collections.Generic.List<Enemy>();
+            for (int i = 0; i < 8; i++)
+            {
+                float ha = i * Mathf.Tau / 8f;
+                var q = p.GlobalPosition + new Vector3(Mathf.Cos(ha), 0, Mathf.Sin(ha)) * 6.5f; q.Y = g.SurfaceHeight(q, 1e9f);
+                var e = g.SpawnEnemyForTest("brute", q);
+                if (e != null) { e.MaxHp = 90000f; e.Hp = 90000f; e.WakeSilent(); hx.Add(e); }
+            }
+            await WaitFrames(30);
+            p.Ult = Player.UltKind.HexCircle; p.UltCharge = 1f;
+            Input.ActionPress("ult"); await WaitFrames(4); Input.ActionRelease("ult");
+            await WaitFrames(120);
+            int hexHeld = 0; foreach (var e in hx) if (GodotObject.IsInstanceValid(e) && !e.Dead && e.Puppeted) hexHeld++;
+            float hexBank = 0f; foreach (var e in hx) if (GodotObject.IsInstanceValid(e) && !e.Dead) hexBank += e.DoomBank;
+            _warnings.Add($"HEX CIRCLE mid-ult: possessed {hexHeld}/{hx.Count} · banked {hexBank:0.0} · {p.UltActiveT:0.0}s left");
+            if (hexHeld < hx.Count) _errors.Add($"{hx.Count - hexHeld} foes inside the ring were NOT possessed — it must take the whole crowd, not leash them");
+            await Capture("05c_hex_possession");
+            // run it out and catch the finale
+            bool ended = await WaitUntil(() => !p.UltActive, 60 * 30);
+            await WaitFrames(6);
+            float afterBank = 0f; foreach (var e in hx) if (GodotObject.IsInstanceValid(e) && !e.Dead) afterBank += e.DoomBank;
+            // NOTE: the total bank can RISE across the finale and that is correct — each detonation splashes Doom onto
+            // neighbours, and a packed ring re-seeds itself. So assert on how many banks were SET OFF, not on the sum.
+            _warnings.Add($"HEX FINALE: ult ended={ended} · popped={Player.HexFinalePopped} · bank {hexBank:0.0} → {afterBank:0.0} (a rise is the splash re-seeding, not a failure)");
+            if (!ended) _errors.Add("the Hex Circle never expired, so the finale never fired");
+            else if (Player.HexFinalePopped == 0 && hexBank > 1f) _errors.Add("the finale detonated nothing despite a loaded ring");
+            await Capture("05d_hex_finale");
 
             // ---- 6. Rout: the pack scatters ----
             // Rout is a "get off me" button, so test it the way it's used: a tight ring actually ON her, not a crowd
@@ -1954,15 +4166,21 @@ namespace Grove.Dev.Ai
             // ---- 7. the execute + the walking corpse ----
             g.ClearEnemies();
             await WaitFrames(20);
+            // ALONE on purpose. The crowd that used to be staged here (for the corpse to walk into) sat close enough to
+            // steal CurseAimTarget mid-channel, so the victim's own bank kept fusing off between hits and the execute
+            // never fired. The walking corpse is proven with hard numbers in leg 5b; this leg only owes the execute.
             var victim = g.SpawnEnemyForTest("shade", c);
-            for (int i = 0; i < 3; i++) g.SpawnEnemyForTest("shade", c + right * 4f + fwd * (i * 2f));   // a crowd for the corpse to walk into
             await WaitFrames(20);
             if (victim == null) { _errors.Add("no execute victim"); return; }
             p.LookAtForTest(victim.GlobalPosition);
             Input.ActionPress("cast");
-            bool executed = await WaitUntil(() => victim.Dead || !GodotObject.IsInstanceValid(victim), 900);
+            // generous frame cap on purpose: banking is dt-based but WaitUntil counts FRAMES, so a cheaper frame (the
+            // shader pall replacing 16 alpha spheres measurably raised fps) shortens the same 900 frames in wall-clock
+            // and starves the channel. Report the bank vs HP either way so a miss is diagnosable instead of mysterious.
+            bool executed = await WaitUntil(() => victim.Dead || !GodotObject.IsInstanceValid(victim), 2600);
             Input.ActionRelease("cast");
-            _warnings.Add($"execute: died={executed}");
+            bool vAlive = GodotObject.IsInstanceValid(victim) && !victim.Dead;
+            _warnings.Add($"execute: died={executed}" + (vAlive ? $" (bank={victim.DoomBank:0.0} vs hp={victim.Hp:0.0})" : ""));
             if (!executed) _errors.Add("the bank never covered the victim's HP — no execute fired");
             await Capture("08_execute_and_corpse");
 
@@ -2083,6 +4301,136 @@ namespace Grove.Dev.Ai
             }
         }
 
+        // THE ARCANE NUKE — the shared detonation bloom (unicorn self-detonation + the arcane bomb), photographed across
+        // its whole 2.8s life at three hues. One frame cannot tell you whether an effect HAS body: the flash is gone by
+        // 0.35s, the cloud is still inflating at 0.5s and the shockwave is only at full reach around 0.8s. Five beats.
+        //
+        // The point of the frost/ember legs is the RE-TINT: the ramp is derived from one hue now, so a 100% re-tint to a
+        // foreign colour has to keep the same core→body→smoke structure the arcane one has, not flatten into a smear.
+        // Wipe = false everywhere — this is a photo shoot, it must not touch the world.
+        private async Task ArcaneNukeScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.DevSetFpArmsVisible(false);   // clean plate — no FP viewmodel over the cloud
+            // The seed-733 Haunt sits right where this shoots. Its purple fog tints and washes the whole backdrop, which
+            // is the one thing you must NOT have in frame when the question is "does the blast read dense or see-through".
+            if (g.TheHaunt != null && GodotObject.IsInstanceValid(g.TheHaunt)) g.TheHaunt.QueueFree();
+            await WaitFrames(30);
+
+            Vector3 fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+            Vector3 right = p.GlobalTransform.Basis.X; right.Y = 0f; right = right.Normalized();
+            var arc = new ArcaneNuke().Tint;   // the deep arcane the real call sites use, not the flat damage-type swatch
+            // the two scenes the authored `fx_arcane_nuke` composition is built from (data/vfx_choices.json)
+            const string Boom = "res://assets/vfx/scenes/explosion/VFX_Explosion_C.tscn";
+            const string Smoke = "res://assets/vfx/scenes/smoke/VFX_Smoke_G_ring.tscn";
+
+            // RAISED 3/4 VIEW. At eye height the blast sits dead in front of the low sun, and every judgement about
+            // whether it reads dense or washed out was really a judgement about the sky behind it. From up here the
+            // backdrop is terrain, so the effect is being compared against something that isn't glowing.
+            Vector3 at = p.GlobalPosition + fwd * 34f + right * 7f; at.Y = g.SurfaceHeight(at, 1e9f);
+            Vector3 eye = p.GlobalPosition - fwd * 10f; eye.Y = g.SurfaceHeight(p.GlobalPosition, 1e9f) + 20f;
+            p.GlobalPosition = eye; p.LookAtForTest(at + Vector3.Up * 6f);
+            await WaitFrames(12);
+
+            // a pack explosion is over in about a second — the beats have to be tight or every frame is smoke
+            (int frames, string name)[] beats = { (6, "ignite"), (8, "bloom"), (12, "peak"), (22, "settle"), (38, "fade") };
+            // THE LEGS MUST NOT OVERLAP. The layers are spawned with life = 3s but the five beats only span ~1.4s, so a
+            // 35-frame gap left the previous explosion still on screen when the next one lit — by the third leg there
+            // were three superimposed, and the additive wash read as "the tinted one erased the effect". Every
+            // comparison here is worthless unless each blast is dead and freed before the next is struck.
+            const int Gap = 200;   // ~3.3s at 60fps > the 3s life
+
+            // 0% = the artist's own colours. 85% sits just BELOW the hard cliff in VfxLib.TintKeepHdr (amt >= 0.999
+            // forces every stop to full saturation); 100% sits on it. If 85 keeps the body and 100 flattens, the
+            // cliff is the culprit and not the re-tint in general.
+            // the full authored stack (explosion + smoke), as fx_arcane_nuke actually plays it
+            async Task Shoot(string tag, float rt)
+            {
+                VfxScenes.Spawn(g, Boom, at + Vector3.Up * 1.2f, 4f, arc, rt, 3f, singleShot: true);
+                VfxScenes.Spawn(g, Smoke, at + Vector3.Up * 1.2f, 4f, arc, rt, 3f, singleShot: true, alpha: 0.6f);
+                for (int i = 0; i < beats.Length; i++)
+                {
+                    await WaitFrames(beats[i].frames);
+                    await Capture($"{tag}_{i}_{beats[i].name}");
+                }
+                await WaitFrames(Gap);
+            }
+
+            // ---- STRUCTURE DUMP. Which nodes/materials/ramps does the re-tint walk actually touch? Three code-reading
+            // hypotheses have already been wrong; this prints the ground truth to godot.log ([nukedump]).
+            void Dump(Node n, int depth)
+            {
+                string pad = new string(' ', depth * 2);
+                string extra = "";
+                if (n is GpuParticles3D gp)
+                {
+                    extra = $" amount={gp.Amount} passes={gp.DrawPasses}";
+                    if (gp.ProcessMaterial is ParticleProcessMaterial ppm)
+                        extra += $" | PPM color={ppm.Color} ramp={(ppm.ColorRamp == null ? "NULL" : ppm.ColorRamp.GetType().Name)}";
+                    else extra += $" | proc={gp.ProcessMaterial?.GetType().Name ?? "NULL"}";
+                    var dm = gp.DrawPass1;
+                    if (dm != null)
+                    {
+                        extra += $" | mesh={dm.GetType().Name} surfaces={dm.GetSurfaceCount()}";
+                        Material dmat = dm is PrimitiveMesh pmz ? pmz.Material : dm.SurfaceGetMaterial(0);
+                        extra += $" drawMat={dmat?.GetType().Name ?? "NULL"}";
+                        if (dmat is ShaderMaterial dsm && dsm.Shader != null)
+                            foreach (var u in dsm.Shader.GetShaderUniformList())
+                            {
+                                var ud = u.AsGodotDictionary(); if (!ud.ContainsKey("name")) continue;
+                                string un = ud["name"].AsString();
+                                GD.Print($"[nukedump]{pad}    uniform '{un}' set={dsm.GetShaderParameter(un).VariantType}");
+                            }
+                    }
+                }
+                else if (n is MeshInstance3D mi)
+                    extra = $" mesh={mi.Mesh?.GetType().Name ?? "NULL"} override={mi.MaterialOverride?.GetType().Name ?? "NULL"}";
+                GD.Print($"[nukedump]{pad}{n.Name} <{n.GetType().Name}>{extra}");
+                foreach (var ch in n.GetChildren()) Dump(ch, depth + 1);
+            }
+            var ps = GD.Load<PackedScene>(Boom);
+            if (ps == null) _errors.Add("could not load " + Boom);
+            else { var probe = ps.Instantiate(); GD.Print("[nukedump] ---- VFX_Explosion_C ----"); Dump(probe, 0); probe.QueueFree(); }
+
+            // ---- the explosion ALONE (no smoke layer confusing the read), untinted vs 100% arcane
+            async Task Solo(string tag, float rt)
+            {
+                VfxScenes.Spawn(g, Boom, at + Vector3.Up * 1.2f, 4f, arc, rt, 3f, singleShot: true);
+                for (int i = 0; i < beats.Length; i++)
+                {
+                    await WaitFrames(beats[i].frames);
+                    await Capture($"{tag}_{i}_{beats[i].name}");
+                }
+                await WaitFrames(Gap);
+            }
+            // 0.99 vs 1.00 is the CLIFF A/B, with no code change: TintKeepHdr forces saturation to 1 only at >= 0.999.
+            // Below it, a near-white hot core stays near-white; on additive layers that brightness IS opacity, so this
+            // is the lever that decides whether the blast reads solid or see-through.
+            await Solo("00_solo_untinted", 0f);
+            await Solo("01_solo_arcane99", 0.99f);
+            await Solo("02_solo_arcane100", 1f);
+            await Shoot("03_stack_arcane99", 0.99f);
+
+            // …and the real thing: the ArcaneNuke node as the unicorn fires it, then the smaller copy the arcane bomb
+            // uses. Both go through the authored composition now, so these must match the legs above.
+            async Task Real(string tag, float size)
+            {
+                var n = new ArcaneNuke { Tint = arc, Wipe = false, Size = size };
+                g.AddChild(n); n.GlobalPosition = at; n.Init(3.4f);
+                for (int i = 0; i < beats.Length; i++)
+                {
+                    await WaitFrames(beats[i].frames);
+                    await Capture($"{tag}_{i}_{beats[i].name}");
+                }
+                await WaitFrames(Gap);
+            }
+            await Real("04_node_unicorn", 32f);
+            await Real("05_node_bomb", 18f);
+
+            p.DevSetFpArmsVisible(true);
+        }
+
         private static void Tap(Key k)
         {
             Input.ParseInputEvent(new InputEventKey { PhysicalKeycode = k, Pressed = true });
@@ -2091,6 +4439,68 @@ namespace Grove.Dev.Ai
 
         // Collider editor: enter, eyeball the model lineup, spawn a collider via the palette, move it, save to res://data, then
         // verify the template round-trips through ColliderTemplates.Emit into real engine colliders.
+        // Photograph every authored pack effect, one category at a time, so the whole library can be judged at once
+        // and matched to abilities. Touches NOTHING the player authored: vfx_choices.json is backed up and restored.
+        private async Task VfxGalleryScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            var lab = g.VfxLab; if (lab == null) { _errors.Add("no VfxLab"); return; }
+            const string vpath = "res://data/vfx_choices.json";
+            string backup = null;
+            if (Godot.FileAccess.FileExists(vpath))
+            { using var bf = Godot.FileAccess.Open(vpath, Godot.FileAccess.ModeFlags.Read); backup = bf?.GetAsText(); }
+
+            g.NoSpawn = true; g.ClearEnemies();
+            await WaitFrames(30);
+            lab.Enter();
+            await WaitFrames(20);
+            Tap(Key.G);                                   // into the gallery
+            await WaitFrames(40);
+
+            int cats = VfxGallery.Cats.Count;
+            _warnings.Add($"gallery: {cats} categories, {VfxScenes.All.Count} scenes");
+            // three shots half a second apart: these are ANIMATIONS, and a single frame cannot tell you whether an
+            // effect blooms, lingers or has already gone by the time you look at it.
+            for (int i = 0; i < cats; i++)
+            {
+                var cat = VfxGallery.Cats[i];
+                int pages = Mathf.Max(1, (cat.Items.Count + 3) / 4);
+                for (int pg = 0; pg < pages; pg++)
+                {
+                    Tap(Key.R);
+                    await WaitFrames(14);                  // EARLY: short hit-flashes are over within ~0.2s
+                    await Capture($"{i:00}_{Slug(cat.Name)}_p{pg}_early");
+                    await WaitFrames(50);                  // and again mid-burn for the ones that bloom slowly
+                    await Capture($"{i:00}_{Slug(cat.Name)}_p{pg}_mid");
+                    if (pg < pages - 1) { Tap(Key.Pagedown); await WaitFrames(14); }
+                }
+                _warnings.Add($"cat {i}: {cat.Name} — {cat.Items.Count} effects, {pages} pages");
+                Tap(Key.Bracketright);
+                await WaitFrames(14);
+            }
+
+            Tap(Key.Escape);                              // leave the gallery
+            await WaitFrames(10);
+            lab.Exit();
+            await WaitFrames(10);
+
+            // restore the authored compositions exactly as they were
+            if (backup != null)
+            {
+                using var wf = Godot.FileAccess.Open(vpath, Godot.FileAccess.ModeFlags.Write);
+                wf?.StoreString(backup);
+                _warnings.Add("vfx_choices.json restored");
+            }
+        }
+
+        private static string Slug(string s)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var ch in s.ToLower())
+                sb.Append(char.IsLetterOrDigit(ch) ? ch : '_');
+            return sb.ToString().Trim('_');
+        }
+
         private async Task ColliderEditorScenario()
         {
             var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
@@ -2280,6 +4690,231 @@ namespace Grove.Dev.Ai
         }
 
         // Average/min fps over `frames` plain frames (no capture in between → representative render cost on this machine).
+        // GROVE ENTS — the raised Verdant ceiling (12 -> ~20) and the three costs that had to be cheapened to allow it.
+        //
+        // The order matters. A frame counter cannot tell you WHY a build is fast, and on a machine that is fill-rate
+        // bound at 4K it can hide a real regression behind vsync. So the DETERMINISTIC evidence runs first:
+        //   (A) the curve actually reaches ~20, read off Player.MaxEnts at a spread of raw grants.
+        //   (B) MESH + MATERIAL DEDUP as counts. Every ent used to allocate ~20 of its own 64x32 primitives and nine of
+        //       its own materials; a full grove should now report a couple of dozen DISTINCT meshes and nine distinct
+        //       materials TOTAL. That is the cheapening, proven as an integer rather than inferred from a frame time.
+        //   (C) the light pool. The ent light bypassed Game's dynamic-light budget entirely, so twenty ents meant twenty
+        //       permanent lights outside the system. DynLightsUsed must stay inside DynLightCap.
+        // Only then the fps ladder (empty -> grove -> +haunt -> +horde), and only then the captures.
+        private async Task GroveEnts()
+        {
+            var g = Game.I; var p = g?.Player;
+            if (p == null) { _errors.Add("no Player"); return; }
+            if (!p.VerdantWitch) _warnings.Add("not the Verdant witch — ents are hers; registry says witch 3");
+            g.NoSpawn = true; g.ClearEnemies();
+            await WaitFrames(20);
+
+            // FRAMING. The first run failed all of this at once and the look captures were worthless: she stood in a
+            // pond, the FP gloves filled the middle of frame, and the Haunt spawned 10u away so the camera sat INSIDE
+            // its funnel. Fix all four before judging a material.
+            p.DevSetFpArmsVisible(false);                 // the gloves sit right over the subject
+            p.ToggleThirdPersonPlay(7f, 3.4f, 0.6f);      // ents gather at her FEET — first person cannot see them at all
+            await WaitFrames(20);
+
+            // Flat DRY ground, tested on a CROSS not a point: a single InWater sample passes happily on a spit between
+            // two arms of a river, which is exactly where the last run put her.
+            Vector3 fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+            Vector3 start = p.GlobalPosition; bool dry = false;
+            for (int ring = 1; ring <= 14 && !dry; ring++)
+                for (int i = 0; i < 16 && !dry; i++)
+                {
+                    float a = i / 16f * Mathf.Tau;
+                    var cand = start + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * (ring * 7f);
+                    float gy = Game.I.SurfaceHeight(cand, start.Y + 6f);
+                    if (Game.I.InWater(cand, gy)) continue;
+                    bool ok = true; float lo = gy, hi = gy;
+                    for (int k = 0; k < 8 && ok; k++)     // a 10u dry, level apron all the way around her
+                    {
+                        float ka = k / 8f * Mathf.Tau;
+                        var probe = cand + new Vector3(Mathf.Cos(ka), 0f, Mathf.Sin(ka)) * 10f;
+                        float py = Game.I.SurfaceHeight(probe, start.Y + 6f);
+                        if (Game.I.InWater(probe, py)) { ok = false; break; }
+                        lo = Mathf.Min(lo, py); hi = Mathf.Max(hi, py);
+                    }
+                    if (!ok || hi - lo > 2.5f) continue;
+                    p.GlobalPosition = new Vector3(cand.X, gy + 1f, cand.Z); dry = true;
+                }
+            if (!dry) _errors.Add("found no dry, level 10u apron within 98u — the look pass cannot be judged");
+            await WaitFrames(20);
+            Vector3 home = p.GlobalPosition;
+
+            // ---- (A) THE CURVE. Read MaxEnts straight off the property at a spread of raw grants. ----
+            int rawWas = p.GroveBonusEnts;
+            var ladder = new int[] { 0, 4, 8, 12, 20, 40, 80 };
+            var read = new System.Text.StringBuilder();
+            foreach (int raw in ladder) { p.GroveBonusEnts = raw; read.Append($"{raw}->{p.MaxEnts}  "); }
+            _warnings.Add($"ENT CURVE (raw grant -> MaxEnts): {read}");
+            p.GroveBonusEnts = 80;                       // deep past the knee: this is the asymptote
+            int cap = p.MaxEnts;
+            if (cap < 18) _errors.Add($"MaxEnts tops out at {cap} — the curve is not reaching the intended ~20");
+            if (cap > 20) _errors.Add($"MaxEnts reached {cap} — past the 20 the limit is supposed to approach");
+            if (p.MaxEnts <= 12) _errors.Add("MaxEnts never moved past the OLD hard cap of 12 — the curve is not wired");
+
+            // LONG WARMUP before the first sample. The previous run read empty=41 < grove=52 < haunt=62, i.e. frames
+            // going UP as load went up — the baseline was measuring shader compilation and terrain streaming, not an
+            // empty world. perf_haunt waits 150 frames for exactly this reason.
+            await WaitFrames(150);
+            string fpsEmpty = await SampleFps(90);
+            _warnings.Add($"PERF empty (no ents): {fpsEmpty}");
+            await Capture("00_before_grove");
+
+            // ---- fill the grove ----
+            int guard = 0;
+            while (p.CountEnts() < cap && guard++ < 200) { p.DebugSummonEnt(); await NextFrame(); }
+            await WaitFrames(45);
+            int live = p.CountEnts();
+            _warnings.Add($"GROVE: {live}/{cap} ents standing");
+            if (live < cap) _errors.Add($"only {live} of {cap} ents spawned — the cap is not actually reachable in play");
+
+            // ---- (B) DEDUP, as counts. This is the whole cheapening, and it is an integer, not a frame time. ----
+            var meshes = new System.Collections.Generic.HashSet<ulong>();
+            var mats = new System.Collections.Generic.HashSet<ulong>();
+            int meshInstances = 0, lights = 0;
+            void Walk(Node n)
+            {
+                if (n is MeshInstance3D mi)
+                {
+                    meshInstances++;
+                    if (mi.Mesh != null) meshes.Add(mi.Mesh.GetInstanceId());
+                    if (mi.MaterialOverride != null) mats.Add(mi.MaterialOverride.GetInstanceId());
+                }
+                if (n is OmniLight3D) lights++;
+                foreach (var c in n.GetChildren()) Walk(c);
+            }
+            foreach (var t in p.Ents) if (t != null && GodotObject.IsInstanceValid(t)) Walk(t);
+            _warnings.Add($"DEDUP over {live} ents: {meshInstances} mesh instances · {meshes.Count} DISTINCT meshes · {mats.Count} DISTINCT materials · {lights} lights");
+            // Per-ent allocation would put both counts in the hundreds. The exact numbers are art-dependent, so assert
+            // the SHAPE (shared, not per-instance) rather than a magic constant.
+            if (live > 2 && meshes.Count > meshInstances / 2)
+                _errors.Add($"{meshes.Count} distinct meshes for {meshInstances} instances — the Vis cache is NOT deduping ent primitives");
+            // ONE material per ent is expected and correct: the HP-bar FILL is deliberately per-instance because
+            // UpdateHpBar writes AlbedoColor on it every frame to tint green->red, so sharing it would repaint every
+            // bar in the grove. Everything else must be shared, so the budget is "a small fixed set, plus one each".
+            if (live > 2 && mats.Count > live + 16)
+                _errors.Add($"{mats.Count} distinct materials for {live} ents — more than the shared set plus one HP fill each; something is still allocating per-instance");
+
+            // ---- (C) THE LIGHT BUDGET ----
+            _warnings.Add($"LIGHTS: pool {Game.DynLightsUsed}/{Game.DynLightCap} used · {lights} ent lights live");
+            if (Game.DynLightsUsed > Game.DynLightCap)
+                _errors.Add($"dynamic-light pool overdrawn ({Game.DynLightsUsed}/{Game.DynLightCap}) — ents are not respecting the budget");
+            if (lights > Game.DynLightCap)
+                _errors.Add($"{lights} ent lights for a cap of {Game.DynLightCap} — the pool check is not gating them");
+
+            // Let the newly-spawned ents COMPILE before sampling. The first run read grove=51 but grove+haunt=59 —
+            // frames going up as load went up — because this sample landed on shader/material compilation for twenty
+            // bodies that had just appeared. The steady-state number is the one that means anything.
+            await WaitFrames(120);
+            string fpsGrove = await SampleFps(90);
+            _warnings.Add($"PERF grove ({live} ents): {fpsGrove}");
+            await Capture("01_grove_wide");
+
+            // THE MATERIAL SHOT. Ents follow the witch and pile at her feet, so a wide grove capture can never show
+            // one clearly. Park three of them in a line at a judgeable distance in front of the camera instead —
+            // this is the frame that actually answers "does painterly bark read as bark, and are the outlines gone".
+            var posed = new System.Collections.Generic.List<Thornling>();
+            foreach (var t in p.Ents) { if (t != null && GodotObject.IsInstanceValid(t)) posed.Add(t); if (posed.Count == 3) break; }
+            for (int i = 0; i < posed.Count; i++)
+            {
+                var at = home + fwd * 7f + new Vector3(fwd.Z, 0f, -fwd.X) * ((i - 1) * 2.6f);
+                posed[i].GlobalPosition = new Vector3(at.X, Game.I.SurfaceHeight(at, home.Y + 6f), at.Z);
+            }
+            await WaitFrames(8);
+            await Capture("02_grove_close");
+
+            // ---- (B2) THE AUTHORED BODY. Two failure modes, both silent, both numeric: the GLB quietly failing to
+            //           load (Thornling falls back to its hand-built body and nothing errors), and the Meshy two-clip
+            //           trap picking the empty 0.07s stub over the real 3s skip (the body just stands frozen).
+            int authored = 0; float walkLen = 0f;
+            foreach (var t in p.Ents) if (t != null && GodotObject.IsInstanceValid(t) && t.AuthoredBody) { authored++; walkLen = Mathf.Max(walkLen, t.DebugWalkLen); }
+            _warnings.Add($"AUTHORED BODY: {authored}/{live} ents on the GLB · walk clip {walkLen:0.00}s");
+            if (authored == 0) _errors.Add("no ent loaded the authored GLB — every one fell back to the procedural body");
+            else if (authored < live) _errors.Add($"only {authored} of {live} ents loaded the GLB — the rest fell back");
+            if (authored > 0 && walkLen < 1f)
+                _errors.Add($"walk clip is {walkLen:0.00}s — that is the empty Meshy stub, not the 3.03s skip; the body will stand frozen");
+
+            // the chop, mid-swing. Fired twice so the ALTERNATION is visible across two frames rather than asserted.
+            foreach (var t in posed) if (t != null && GodotObject.IsInstanceValid(t)) t.DebugStrike();
+            await WaitFrames(6);
+            await Capture("02b_chop_a");
+            foreach (var t in posed) if (t != null && GodotObject.IsInstanceValid(t)) t.DebugStrike();
+            await WaitFrames(6);
+            await Capture("02c_chop_b");
+
+            // ---- (C2) FORMATION + SWARM. The thing a screenshot argues about and a number settles: are twenty ents
+            //           actually standing apart, both idling at her side and piled onto ONE foe? Closest-pair distance
+            //           is the whole answer — it was ~0 when every ent steered at the same point.
+            float MinGap()
+            {
+                float m = 1e9f; var l = p.Ents;
+                for (int i = 0; i < l.Count; i++)
+                    for (int j = i + 1; j < l.Count; j++)
+                    {
+                        if (l[i] == null || l[j] == null || !GodotObject.IsInstanceValid(l[i]) || !GodotObject.IsInstanceValid(l[j])) continue;
+                        float dx = l[i].GlobalPosition.X - l[j].GlobalPosition.X, dz = l[i].GlobalPosition.Z - l[j].GlobalPosition.Z;
+                        m = Mathf.Min(m, Mathf.Sqrt(dx * dx + dz * dz));
+                    }
+                return m > 1e8f ? 0f : m;
+            }
+            await WaitFrames(120);                       // let the herd settle into its slots
+            float idleGap = MinGap();
+            _warnings.Add($"FORMATION idle: closest pair {idleGap:0.00}u (separation floor {Thornling.SepDist:0.00})");
+            if (idleGap < 0.6f) _errors.Add($"idling ents are {idleGap:0.00}u apart — they are still standing inside each other");
+            await Capture("02d_formation_idle");
+
+            var lone = g.SpawnEnemyForTest("brute", home + fwd * 16f);
+            if (lone != null) lone.DebugWalk(-1f);       // hold it still so the ring is judged, not a chase
+            await WaitFrames(180);                       // swarm it
+            float swarmGap = MinGap();
+            _warnings.Add($"FORMATION swarm (20 ents on ONE foe): closest pair {swarmGap:0.00}u");
+            if (swarmGap < 0.6f) _errors.Add($"swarming ents are {swarmGap:0.00}u apart — the formation collapses onto the target");
+            await Capture("02e_formation_swarm");
+            g.ClearEnemies(); await WaitFrames(60);
+
+            // ---- (D) IN THE HAUNT — what was actually asked for. Its purple fog tints everything, which is exactly
+            //          where SHARED materials would show up if sharing broke something.
+            // 34u, not 10: the Haunt's funnel is ~42u across and a 10u offset put the camera INSIDE it, so the last
+            // run's "in the haunt" capture was a screenful of cyclone with the grove invisible behind it.
+            g.SpawnHaunt(home + fwd * 34f);
+            await WaitFrames(90);
+            _warnings.Add($"HAUNT: active={g.HauntActive} r={g.HauntRadius:0}");
+            string fpsHaunt = await SampleFps(90);
+            _warnings.Add($"PERF grove + haunt: {fpsHaunt}");
+            await Capture("03_grove_in_haunt");
+
+            // ---- (E) the real worst case: grove + haunt + a horde ----
+            g.NoSpawn = false;
+            for (int i = 0; i < 40; i++)
+            {
+                float a = i / 40f * Mathf.Tau;
+                g.SpawnEnemyForTest("brute", home + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * (12f + (i % 5) * 3f));
+            }
+            await WaitFrames(60);
+            string fpsAll = await SampleFps(120);
+            _warnings.Add($"PERF grove + haunt + 40 foes: {fpsAll}");
+            _warnings.Add($"LIGHTS under load: pool {Game.DynLightsUsed}/{Game.DynLightCap}");
+            await Capture("04_grove_haunt_combat");
+            await WaitFrames(40);
+            await Capture("05_grove_haunt_combat_b");
+
+            // ---- (F) THE CONTROL. Drop the grove and re-measure the same scene. A single "empty" reading taken at
+            //          boot proves nothing; two readings of the same world with and without ents, taken minutes apart
+            //          on a warm renderer, are the only honest measure of what a grove actually costs.
+            g.ClearEnemies(); g.NoSpawn = true;
+            foreach (var t in p.Ents.ToArray()) if (t != null && GodotObject.IsInstanceValid(t)) t.QueueFree();
+            await WaitFrames(90);
+            _warnings.Add($"CONTROL: {p.CountEnts()} ents left · lights {Game.DynLightsUsed}/{Game.DynLightCap}");
+            string fpsCtrl = await SampleFps(90);
+            _warnings.Add($"PERF haunt, grove REMOVED (control vs 'grove + haunt'): {fpsCtrl}");
+            if (Game.DynLightsUsed > 4)
+                _errors.Add($"{Game.DynLightsUsed} light slots still held after the grove was freed — _ExitTree is not returning them");
+            p.GroveBonusEnts = rawWas;
+        }
+
         private async Task<string> SampleFps(int frames)
         {
             float lo = 1e9f, sum = 0f; int n = 0;
@@ -2585,7 +5220,7 @@ namespace Grove.Dev.Ai
             for (int i = 0; i < foes.Count; i++)
             {
                 var e = foes[i]; if (!GodotObject.IsInstanceValid(e)) { hurt++; continue; }
-                if (e.ShockT > 0f) stunned++;
+                if (e.StunT > 0f) stunned++;
                 if (e.Dead || e.Hp < hpBefore[i] - 0.01f) hurt++;
             }
             _warnings.Add($"FOES in circle: {foes.Count} | hurt={hurt} | stunned={stunned}");
@@ -2634,6 +5269,262 @@ namespace Grove.Dev.Ai
             _warnings.Add($"DIRECTOR over {secs:0}s: strikes={fired} ({secs / Mathf.Max(1, fired):0.0}s apart avg) | emitters={g.HauntBoltCount} | peak concurrent={peak}");
             if (fired == 0) _errors.Add("the storm fired no strikes at all while a warden stood in the Haunt");
             await Capture("08_storm_end");
+        }
+
+        // THE ASK — the standing objective that gives the lull somewhere to point you. Almost all of this feature is
+        // about what the generator REFUSES to offer, and a refusal is invisible in a screenshot, so this asserts on the
+        // candidate pool rather than on the HUD:
+        //   (A) at run start the pool must hold WORLD objectives and NOT ONE measured objective — nothing has been
+        //       observed yet, so any damage/combo target would be a number pulled out of thin air.
+        //   (B) firing a finisher 10× must UNLOCK a FinisherDamage objective whose goal is derived from what that
+        //       finisher actually did, not from a constant.
+        //   (C) removing the pumpkins must REMOVE the smash objective — the generator may never ask for what isn't there.
+        //   (D) progress and the payout have to actually land.
+        private async Task WorldTask()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            g.NoSpawn = true; g.ClearEnemies(); g.NoHauntBolts = true;
+            await WaitFrames(30);
+            void Guard() { if (g.State != GameState.Playing) g.State = GameState.Playing; p.Hp = p.S.MaxHp; }
+            async Task GW(int n) { for (int i = 0; i < n; i++) { Guard(); await NextFrame(); _frame++; } }
+
+            bool PoolHas(ObjFamily f, string kind) { foreach (var s in g.DebugObjPool(f)) if (s.StartsWith(kind + ":")) return true; return false; }
+            string PoolStr(ObjFamily f) => string.Join(", ", g.DebugObjPool(f));
+
+            // ---- (0) the asks must EXIST from the start of a run ------------------------------------------------
+            // They used to be reachable only through BreakHaunt, so a fresh run had none at all until the first Haunt
+            // fell. A pool full of candidates proves nothing if nothing ever rolls one.
+            await GW(180);   // past the 2s bootstrap tick
+            _warnings.Add($"BOOTSTRAP (no Haunt broken): world={(g.ObjWorld != null ? g.ObjWorld.Text : "none")} · self={g.ObjSelf.Count}");
+            if (g.ObjWorld == null) _errors.Add("no shared task at run start — the asks never bootstrap without a Haunt break");
+            if (g.ObjSelf.Count < 1) _errors.Add("no personal task at run start");
+            g.ObjWorld = null; g.ObjSelf.Clear();   // clear so the legs below control what's active
+
+            // ---- (A) nothing measured may be offered before anything has been measured ----------------------
+            _warnings.Add($"EXPLORE pool at start: [{PoolStr(ObjFamily.Explore)}]");
+            _warnings.Add($"COMBAT  pool at start: [{PoolStr(ObjFamily.Combat)}]");
+            foreach (var m in new[] { "FinisherDamage", "ComboPeak", "Flings", "Airtime", "UltKills" })
+                if (PoolHas(ObjFamily.Combat, m)) _errors.Add($"'{m}' was offered with no calibration behind it — the goal would be invented");
+            bool anyWorld = PoolHas(ObjFamily.Explore, "SmashPumpkins") || PoolHas(ObjFamily.Explore, "OpenChests") || PoolHas(ObjFamily.Explore, "ClaimEffigies") || PoolHas(ObjFamily.Explore, "CompleteRite");
+            // ritual circles are scattered 5-per-warden and come in three types, so a per-TYPE ask must be offerable
+            int riteAsks = 0; foreach (var s2 in g.DebugObjPool(ObjFamily.Explore)) if (s2.StartsWith("CompleteRite:")) riteAsks++;
+            _warnings.Add($"RITE asks offered: {riteAsks} (circles on map: {g.Rituals.Count}) · shrine ask: {(PoolHas(ObjFamily.Explore, "CompleteShrine") ? "yes" : "no")}");
+            if (g.Rituals.Count > 0 && riteAsks == 0) _errors.Add("ritual circles exist on the map but no rite objective was offerable");
+            if (!anyWorld) _errors.Add("no EXPLORE objective was rollable on a fresh map — the ask would never appear");
+            // a Taker objective solo would never resolve: the special director returns early below 2 wardens
+            if (PoolHas(ObjFamily.Combat, "KillSpecial") && g.WardenCount < 2)
+                foreach (var s in g.DebugObjPool(ObjFamily.Combat))
+                    if (s.StartsWith("KillSpecial") && !s.Contains("phalanx") && !s.Contains("sorceress"))
+                        _warnings.Add($"solo special ask: {s} (only the Phalanx and the Sorceress resolve solo — never the Taker)");
+            _warnings.Add($"WORLD inventory: pumpkins={g.Smashables.Count} chests={g.Chests.Count} effigies={g.Effigies.Count} ritualCircles={g.Rituals.Count} shrine={(g.CurrentNerfer != null ? NerfShrine.KindName(g.CurrentNerfer.Kind) : "none")}");
+
+            // ---- (B) calibration: 10 casts must unlock a damage objective sized off the real number -----------
+            p.EquipFinisher(FinType.Volley, 1, 1f, Rarity.Common);
+            await GW(10);
+            for (int i = 0; i < 12; i++)
+            {
+                var q = p.GlobalPosition + (-p.GlobalTransform.Basis.Z) * 12f; q.Y = g.SurfaceHeight(q, 1e9f);
+                var foe = g.SpawnEnemyForTest("brute", q);
+                if (foe != null) { foe.MaxHp = 90000f; foe.Hp = 90000f; foe.WakeSilent(); }   // a punching bag: it must survive all 12 casts
+                await GW(6);
+                p.Mana = p.S.ManaMax; foreach (var s in p.Fin) { s.Armed = true; }
+                p.LookAtForTest(q);
+                p.TestFireFinisher(0);
+                await GW(24);
+                if (i < 11) g.ClearEnemies();
+            }
+            _warnings.Add($"COMBAT pool after 12 casts: [{PoolStr(ObjFamily.Combat)}]");
+            if (!PoolHas(ObjFamily.Combat, "FinisherDamage"))
+                _errors.Add("12 casts of a damaging finisher did not unlock a FinisherDamage objective");
+            else
+            {
+                foreach (var s in g.DebugObjPool(ObjFamily.Combat))
+                    if (s.StartsWith("FinisherDamage:"))
+                    {
+                        float goal = float.Parse(s.Substring(15));
+                        _warnings.Add($"CALIBRATED goal = {goal:0} (≈6 casts' worth of observed damage)");
+                        if (goal <= 1f) _errors.Add("the calibrated damage goal came out at zero — attribution is not landing");
+                    }
+            }
+            g.ClearEnemies();
+            await GW(10);
+
+            // ---- (D) a world objective must track and pay out --------------------------------------------------
+            if (!g.DebugForceObjective(ObjKind.SmashPumpkins)) _warnings.Add("no pumpkin objective available to drive — skipping the payout leg");
+            else
+            {
+                int souls0 = g.Souls, gold0 = g.Gold;
+                float goal = g.ObjWorld.Goal;
+                await Capture("01_task_shown");
+                int smashed = 0;
+                foreach (var pk in g.Smashables.ToArray())
+                {
+                    if (smashed >= (int)goal) break;
+                    if (pk == null || !GodotObject.IsInstanceValid(pk)) continue;
+                    g.SmashPumpkinAt(pk.GlobalPosition); smashed++;
+                    await GW(4);
+                }
+                await GW(20);
+                _warnings.Add($"SMASHED {smashed}/{goal:0} · souls {souls0}→{g.Souls} · gold {gold0}→{g.Gold}");
+                if (g.Souls <= souls0) _errors.Add("completing the task paid no souls");
+                if (g.Gold <= gold0) _errors.Add("completing the task paid no gold");
+                await Capture("02_task_complete");
+            }
+
+            // ---- (C) the generator must never ask for what the world no longer has ------------------------------
+            foreach (var pk in g.Smashables.ToArray()) if (pk != null && GodotObject.IsInstanceValid(pk)) pk.QueueFree();
+            g.Smashables.Clear();
+            await GW(360);   // let the roll banner fade — it sits over the task block and makes the gutter unjudgeable
+            _warnings.Add($"EXPLORE pool with 0 pumpkins: [{PoolStr(ObjFamily.Explore)}]");
+            if (PoolHas(ObjFamily.Explore, "SmashPumpkins")) _errors.Add("a smash objective was still offered with zero pumpkins in the world");
+            await Capture("03_task_after");
+        }
+
+        // THE BREATH — breaking a Haunt now collapses the storm onto everything ordinary inside it and buys the coven a
+        // stretch of genuine quiet. Three claims, each of which has a way of being quietly false:
+        //   (A) the collapse kills ordinary foes INSIDE and spares those outside, plus bosses/minibosses/specials. A
+        //       radius-vs-exemption mistake reads as "it worked" on a screenshot either way, so this asserts on the
+        //       specific nodes it staged rather than on a body count.
+        //   (B) the lull ACTUALLY stops the stream. Sampled against a measured pre-break baseline, because "no spawns"
+        //       proves nothing if the director wasn't spawning in the first place.
+        //   (C) the hold-to-skip arms and ends it early, and the world resumes + a fresh Haunt lights afterwards.
+        private async Task HauntLull()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            g.NoSpawn = true; g.ClearEnemies(); g.NoHauntBolts = true;   // strikes would kill my staged foes for me
+            await WaitFrames(25);
+
+            // dry, flat-ish ground — the same staging haunt_storm needs, for the same reason
+            Vector3 stage = p.GlobalPosition;
+            for (float r = 10f; r <= 90f && stage == p.GlobalPosition; r += 8f)
+                for (int i = 0; i < 12; i++)
+                {
+                    float a = i * Mathf.Tau / 12f;
+                    var q = p.GlobalPosition + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * r;
+                    float y = g.SurfaceHeight(q, 1e9f);
+                    if (y >= World.WaterLevel + 1.5f) { stage = new Vector3(q.X, y, q.Z); break; }
+                }
+            p.GlobalPosition = new Vector3(stage.X, g.SurfaceHeight(stage, 1e9f) + 0.2f, stage.Z);
+            Vector3 fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+
+            void Guard() { if (g.State != GameState.Playing) g.State = GameState.Playing; p.Hp = p.S.MaxHp; }
+            async Task GW(int n) { for (int i = 0; i < n; i++) { Guard(); await NextFrame(); _frame++; } }
+
+            // centre the zone ahead of her so the camera isn't inside the funnel throat
+            Vector3 hc = stage + fwd * 30f;
+            g.SpawnHaunt(hc);
+            await GW(30);
+            hc = g.HauntCenter;   // SpawnHaunt clamps + grounds it, so re-read rather than assuming
+            float hr = g.HauntRadius;
+            _warnings.Add($"HAUNT c={hc.X:0},{hc.Z:0} r={hr:0} | goal={Game.HauntGoalBase}+stage | stage={g.DiffStage()} | lull={g.LullDur:0}s");
+
+            // ---- stage the three populations, held by reference ------------------------------------------------
+            var inside = new System.Collections.Generic.List<Enemy>();
+            var outside = new System.Collections.Generic.List<Enemy>();
+            for (int i = 0; i < 8; i++)   // ordinary, well inside the rim
+            {
+                float a = i * Mathf.Tau / 8f;
+                var q = hc + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * (hr * 0.55f); q.Y = g.SurfaceHeight(q, 1e9f);
+                var e = g.SpawnEnemyForTest("shade", q); if (e != null) { e.WakeSilent(); inside.Add(e); }
+            }
+            for (int i = 0; i < 4; i++)   // ordinary, comfortably OUTSIDE — these are the stragglers that must survive
+            {
+                float a = i * Mathf.Tau / 4f + 0.4f;
+                var q = hc + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * (hr * 1.6f); q.Y = g.SurfaceHeight(q, 1e9f);
+                var e = g.SpawnEnemyForTest("shade", q); if (e != null) { e.WakeSilent(); outside.Add(e); }
+            }
+            var mini = g.SpawnEnemyForTest("miniboss", hc + fwd * 4f);   // an authored fight, dead centre — must survive
+            if (mini == null) _errors.Add("could not stage a miniboss inside the zone");
+            await GW(40);
+            // they walk at the witch once woken; pin them so the populations are still where I put them at break time
+            var pinIn = new System.Collections.Generic.List<Vector3>(); foreach (var e in inside) pinIn.Add(e.GlobalPosition);
+            var pinOut = new System.Collections.Generic.List<Vector3>(); foreach (var e in outside) pinOut.Add(e.GlobalPosition);
+            Vector3 pinMini = mini != null ? mini.GlobalPosition : Vector3.Zero;
+            void Pin()
+            {
+                for (int i = 0; i < inside.Count; i++) if (GodotObject.IsInstanceValid(inside[i]) && !inside[i].Dead) inside[i].GlobalPosition = pinIn[i];
+                for (int i = 0; i < outside.Count; i++) if (GodotObject.IsInstanceValid(outside[i]) && !outside[i].Dead) outside[i].GlobalPosition = pinOut[i];
+                if (mini != null && GodotObject.IsInstanceValid(mini) && !mini.Dead) mini.GlobalPosition = pinMini;
+            }
+            async Task PW(int n) { for (int i = 0; i < n; i++) { Guard(); Pin(); await NextFrame(); _frame++; } }
+            await PW(20);
+            await Capture("01_before_break");
+
+            // ---- (B, first half) measure what the stream does when it is NOT lulled ----------------------------
+            // Without this baseline, "0 spawns during the lull" is unfalsifiable — the director might simply be idle.
+            g.NoSpawn = false;
+            int before = g.Enemies.Count;
+            await PW(60 * 8);
+            int baseline = g.Enemies.Count - before;
+            _warnings.Add($"BASELINE stream over 8s (no lull): +{baseline} foes");
+            if (baseline <= 0) _warnings.Add("WARNING: the director spawned nothing pre-break, so the lull assert below is weak");
+
+            // ---- (A) the collapse -----------------------------------------------------------------------------
+            int queued = g.DebugBreakHaunt();
+            _warnings.Add($"BREAK queued {queued} foes for the collapse (staged inside={inside.Count}, outside={outside.Count}, +miniboss)");
+            if (!g.Lulled) _errors.Add("the break did not start a lull");
+            // the storm must still be ON SCREEN mid-sweep. Freeing it on the break frame made the entire zone vanish in
+            // one frame at the exact moment that's supposed to be the payoff, and no assert here would have caught it.
+            Haunt dying = null; foreach (var ch in g.GetChildren()) if (ch is Haunt hh && GodotObject.IsInstanceValid(hh)) dying = hh;
+            if (dying == null) _errors.Add("the storm disappeared on the break frame — nothing left to watch collapse");
+            else if (!dying.Collapsing) _errors.Add("the storm node survived the break but is not collapsing");
+            await PW(12); await Capture("02_collapse_mid");      // ~0.15s into a 0.6s sweep — storm + foes both partway
+            if (dying != null && !GodotObject.IsInstanceValid(dying)) _errors.Add("the storm was gone before the sweep finished");
+            await PW(90); await Capture("03_collapse_done");
+            foreach (var ch in g.GetChildren()) if (ch is Haunt hh2 && GodotObject.IsInstanceValid(hh2)) _errors.Add("a collapsed storm never freed itself");
+
+            int inDead = 0; foreach (var e in inside) if (!GodotObject.IsInstanceValid(e) || e.Dead) inDead++;
+            int outAlive = 0; foreach (var e in outside) if (GodotObject.IsInstanceValid(e) && !e.Dead) outAlive++;
+            bool miniAlive = mini != null && GodotObject.IsInstanceValid(mini) && !mini.Dead;
+            _warnings.Add($"COLLAPSE inside-dead={inDead}/{inside.Count} · outside-alive={outAlive}/{outside.Count} · miniboss-alive={miniAlive}");
+            if (inDead < inside.Count) _errors.Add($"the collapse spared {inside.Count - inDead} ordinary foes INSIDE the zone");
+            if (outAlive < outside.Count) _errors.Add($"the collapse killed {outside.Count - outAlive} foes OUTSIDE the zone — stragglers must survive");
+            if (!miniAlive) _errors.Add("the collapse killed the MINIBOSS — authored fights must be exempt");
+            if (g.HauntActive) _errors.Add("the Haunt is still active after the break");
+            if (g.TheHaunt != null) _errors.Add("Game still tracks the spent storm — a fresh SpawnHaunt would collide with the dying one");
+
+            await Capture("04_lull_hud");
+
+            // ---- (B, second half) the lull must actually gate the stream ---------------------------------------
+            int lullBefore = g.Enemies.Count;
+            float lullAtStart = g.LullT;
+            await PW(60 * 8);
+            int during = g.Enemies.Count - lullBefore;
+            _warnings.Add($"LULL stream over 8s: +{during} foes (was +{baseline} unlulled) | LullT {lullAtStart:0.0}→{g.LullT:0.0}");
+            if (during > 0) _errors.Add($"the stream spawned {during} foes DURING the lull — it is not gated");
+            if (g.LullT >= lullAtStart) _errors.Add("the lull clock is not counting down");
+            if (g.HauntActive) _errors.Add("a fresh Haunt lit up DURING the lull — it must wait for the breath to finish");
+
+            // ---- (C) hold to skip ------------------------------------------------------------------------------
+            // Wait on GAME STATE, never on a frame count: this harness runs well above 60fps, and counting frames for
+            // something measured in seconds under-holds by nearly half.
+            async Task<bool> PWUntil(System.Func<bool> cond, int capFrames)
+            {
+                for (int i = 0; i < capFrames; i++) { if (cond()) return true; Guard(); Pin(); await NextFrame(); _frame++; }
+                return cond();
+            }
+            // the skip rides the game's EXISTING vote-to-skip, which reads the raw key rather than an InputMap action —
+            // so this drives Key.Backspace directly, exactly as a player's keyboard would.
+            var bs = new InputEventKey { PhysicalKeycode = Key.Backspace, Keycode = Key.Backspace, Pressed = true };
+            Input.ParseInputEvent(bs);
+            bool gotPartial = await PWUntil(() => g.SkipHoldFrac >= 0.45f, 1200);
+            _warnings.Add($"HOLD partial: skipFrac={g.SkipHoldFrac:0.00}, lulled={g.Lulled}, votes={g.SkipVotes}/{g.SkipNeeded}");
+            if (!gotPartial) _errors.Add("holding Backspace did not accumulate a skip vote during the lull");
+            if (!g.Lulled) _errors.Add("the hold ended the lull less than halfway through — the 2s threshold is not being honoured");
+            await Capture("05_hold_partial");
+            bool ended = await PWUntil(() => !g.Lulled, 1200);
+            Input.ParseInputEvent(new InputEventKey { PhysicalKeycode = Key.Backspace, Keycode = Key.Backspace, Pressed = false });
+            _warnings.Add($"AFTER hold: lulled={g.Lulled} votes={g.SkipVotes}/{g.SkipNeeded}");
+            if (!ended) _errors.Add("a full hold did not end the lull for a solo warden");
+
+            // ---- the world comes back --------------------------------------------------------------------------
+            int afterBefore = g.Enemies.Count;
+            await PW(60 * 10);
+            int resumed = g.Enemies.Count - afterBefore;
+            _warnings.Add($"RESUME stream over 10s: +{resumed} foes | haunt back={g.HauntActive}");
+            if (resumed <= 0) _errors.Add("the stream did not resume after the lull ended");
+            if (!g.HauntActive) _errors.Add("no fresh Haunt lit after the lull + beat");
+            await Capture("06_after_resume");
         }
 
         // HAUNT VFX — the zone's own dressing, framed close enough to judge. Three things were primitives that shipped:
@@ -2724,7 +5615,13 @@ namespace Grove.Dev.Ai
 
         private void Finish()
         {
-            bool passed = _errors.Count == 0 && _capturesWritten > 0;
+            // The captures>0 rule catches the real hazard — a scenario that silently photographed nothing and passed
+            // on an empty strip. A live-watch run has nothing to photograph BY DESIGN: it exists so a human can see
+            // the thing at shipping speed, and writing PNGs is precisely what makes that impossible. Only scenarios
+            // that declare themselves capture-free are exempt. (perf_hold is left alone deliberately — changing an
+            // unrelated scenario's pass criterion is not this change's business.)
+            bool captureFree = _scenario == "respec_live";
+            bool passed = _errors.Count == 0 && (_capturesWritten > 0 || captureFree);
             var result = new Godot.Collections.Dictionary
             {
                 { "scenario", _scenario },

@@ -21,8 +21,77 @@ public static class Vis
 	public static Quality Q = Quality.High;
 	public static int QInt => (int)Q;
 
+	// ================= SHARED PRIMITIVE MESHES =================
+	// Same reasoning as the material cache above, applied to geometry. A primitive mesh is a RESOURCE: allocating one
+	// builds vertex buffers and registers a RID, and the effect code was doing that per blast, per bolt, per spark —
+	// a Living Bomb cascade allocated 15 fresh SphereMeshes per detonation, which measured at 143ms/frame with the GPU
+	// idling at 8ms. Identical primitives can simply be shared; the transform lives on the MeshInstance3D, not the mesh.
+	//
+	// ⚠ These are SHARED, so the returned mesh MUST NOT be mutated — writing .Radius on one would resize it everywhere
+	// it is in use. That is why the return type is the base `Mesh`: the compiler will not let you set a primitive's
+	// properties without a deliberate cast. Size a shared mesh via the instance's Scale, or allocate your own.
+	private static readonly Dictionary<long, Mesh> _meshes = new();
+	private static long MK(int kind, params float[] p)
+	{
+		long h = kind;
+		foreach (var v in p) h = h * 92821L + Mathf.RoundToInt(v * 1000f);
+		return h;
+	}
+	// BOUNDED. Most call sites size a primitive from a variable — a spell radius, a stat multiplier, a GD.Randf() jitter
+	// — so the key space is continuous, not a handful of constants. Caching those unconditionally would grow a mesh
+	// resource per distinct size forever, which is a slow leak that eventually costs more than it saves. Past the cap we
+	// simply stop caching and hand back a fresh mesh: exact geometry either way, memory bounded, and the sizes that
+	// actually repeat (which are the ones worth caching) claim their slots early because they show up first and often.
+	private const int MeshCacheCap = 512;
+	private static Mesh Get(long k, System.Func<Mesh> make)
+	{
+		if (_meshes.TryGetValue(k, out var m)) return m;
+		m = make();
+		if (_meshes.Count < MeshCacheCap) _meshes[k] = m;
+		return m;
+	}
+
+	// The optional params mirror GODOT'S OWN DEFAULTS (sphere 64x32, cylinder 64, torus 64x32), so replacing a
+	// `new SphereMesh { Radius = r, Height = h }` with `Vis.Sphere(r, h)` produces byte-identical geometry. Tessellation
+	// is a look decision and does not get changed by a caching pass — pass it explicitly if you actually want it lower.
+	public static Mesh Sphere(float radius, float height = -1f, int radial = 64, int rings = 32)
+	{
+		float h = height > 0f ? height : radius * 2f;
+		return Get(MK(1, radius, h, radial, rings), () => new SphereMesh { Radius = radius, Height = h, RadialSegments = radial, Rings = rings });
+	}
+
+	public static Mesh Torus(float inner, float outer, int rings = 64, int ringSegments = 32)
+		=> Get(MK(2, inner, outer, rings, ringSegments), () => new TorusMesh { InnerRadius = inner, OuterRadius = outer, Rings = rings, RingSegments = ringSegments });
+
+	public static Mesh Box(Vector3 size)
+		=> Get(MK(3, size.X, size.Y, size.Z), () => new BoxMesh { Size = size });
+
+	public static Mesh Cylinder(float top, float bottom, float height, int radial = 64)
+		=> Get(MK(4, top, bottom, height, radial), () => new CylinderMesh { TopRadius = top, BottomRadius = bottom, Height = height, RadialSegments = radial });
+
+	public static Mesh Quad(Vector2 size)
+		=> Get(MK(5, size.X, size.Y), () => new QuadMesh { Size = size });
+
 	private static Shader _painterly;
 	private static Shader PainterlyShader => _painterly ??= GD.Load<Shader>("res://shaders/painterly.gdshader");
+
+	// ---- GLOW STYLE: the A/B switch for every emissive in the game -------------------------------------------
+	// Game.ToonEmissive / Game.Emissive dress ~195 call sites across 45 files. `Legacy` is the look that shipped;
+	// `Rich` counter-saturates the emission colour so a light tint stays its own colour when pushed bright instead
+	// of tonemapping to white. The whole difference lives in Game.GlowEmission — see the comment there.
+	//
+	// The shipped path is KEPT LIVE, not commented out: 195 sites cannot be maintained as two parallel copies, and
+	// the dead one would silently rot the first time anything else changed. Flip with the `glow` dev command.
+	//
+	// This deliberately stays a COLOUR tweak rather than a material swap. The first attempt returned a ShaderMaterial
+	// and broke ~40 call sites outright, because they post-mutate the result (.Transparency, .AlbedoColor, .CullMode,
+	// .ShadingMode) and so depend on getting a StandardMaterial3D back. That is a real contract, not an accident.
+	//
+	// CAVEAT: materials are built once, at spawn. Flipping mid-run only affects things created AFTER the flip —
+	// transient VFX update within a second, but enemies, props and the witch keep the material they were born with.
+	// Flip, then restart the run to judge it properly.
+	public enum GlowStyle { Legacy, Rich }
+	public static GlowStyle Glow = GlowStyle.Rich;
 
 	private static readonly Dictionary<long, ShaderMaterial> _cache = new();
 	private static readonly List<ShaderMaterial> _all = new();   // for live quality re-push

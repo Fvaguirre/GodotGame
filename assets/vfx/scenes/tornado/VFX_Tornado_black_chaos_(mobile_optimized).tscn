@@ -1,0 +1,738 @@
+[gd_scene load_steps=55 format=3]
+
+[ext_resource type="Shader" path="res://assets/vfx/shaders/tornado/s_master_fire2_treshold_ds.tres" id="1_wonm1"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/noise/T_VFX_WindNoise1.png" id="2_8oi8s"]
+[ext_resource type="ArrayMesh" path="res://assets/vfx/meshes/tornado/sm_tornado_T001ccw.obj" id="3_bl7pv"]
+[ext_resource type="Shader" path="res://assets/vfx/shaders/tornado/s_PolarPanning_treshold.tres" id="4_x2emj"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/projectile/T_VFX_Z70.png" id="5_j7itb"]
+[ext_resource type="Shader" path="res://assets/vfx/shaders/tornado/s_stylized_smoke_t1_p.tres" id="6_ic51w"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/noise/T_FirePanningCyl45.png" id="7_g5s1q"]
+[ext_resource type="ArrayMesh" path="res://assets/vfx/meshes/tornado/sm_cylenderX5.obj" id="8_sa1rc"]
+[ext_resource type="Shader" path="res://assets/vfx/shaders/tornado/s_multi_disolver_atlas.gdshader" id="9_wk7pm"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/explosion/T_PerlinNoise_Tiled11_inv.png" id="10_x651u"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/tornado/T_Atlas_sparksa54.png" id="11_mlx5i"]
+[ext_resource type="Shader" path="res://assets/vfx/shaders/tornado/s_Disolver_Treshold_ds.tres" id="12_ueprf"]
+[ext_resource type="ArrayMesh" path="res://assets/vfx/meshes/tornado/sm_baseRing.obj" id="13_hgnme"]
+[ext_resource type="Shader" path="res://assets/vfx/shaders/tornado/s_Disolver_Treshold_2_p_fc.gdshader" id="14_b4loo"]
+[ext_resource type="ArrayMesh" path="res://assets/vfx/meshes/tornado/sm_ring_wave_tornadoB.obj" id="14_tekc7"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/tornado/T_Noise_Op674.png" id="15_a6jqc"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/noise/T_VFX_Ex1d.jpg" id="16_efcip"]
+
+[sub_resource type="Gradient" id="Gradient_0ia7a"]
+offsets = PackedFloat32Array(0, 0.033195, 0.0497925, 0.186722, 0.477178, 0.917012)
+colors = PackedColorArray(0.0605303, 0.0605303, 0.0605303, 1, 1, 1, 1, 1, 0.489622, 0.489622, 0.489622, 1, 0.269961, 0.275894, 0.270258, 1, 0.093994, 0.0973435, 0.0941633, 1, 0.706094, 0.720504, 0.706814, 1)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_bf1og"]
+gradient = SubResource("Gradient_0ia7a")
+
+[sub_resource type="Gradient" id="Gradient_fs1yw"]
+offsets = PackedFloat32Array(0)
+colors = PackedColorArray(0, 0, 0, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_5cchh"]
+gradient = SubResource("Gradient_fs1yw")
+fill_from = Vector2(1, 0)
+fill_to = Vector2(1, 1)
+
+[sub_resource type="Gradient" id="Gradient_trgo0"]
+offsets = PackedFloat32Array(0, 0.0788382, 0.834025, 1)
+colors = PackedColorArray(0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_7kboc"]
+gradient = SubResource("Gradient_trgo0")
+fill_from = Vector2(1, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_irvst"]
+render_priority = 0
+shader = ExtResource("1_wonm1")
+shader_parameter/Speed_XY2 = Vector2(-1, 1.3)
+shader_parameter/Scale_XY2 = Vector2(1, 1.2)
+shader_parameter/Color_Intensity2 = 3.0
+shader_parameter/AlphaTreshold = 0.02
+shader_parameter/Base_noise2 = ExtResource("2_8oi8s")
+shader_parameter/Gradient_Color_1D2 = SubResource("GradientTexture1D_bf1og")
+shader_parameter/Texture_substract = SubResource("GradientTexture2D_7kboc")
+shader_parameter/Texture_add = SubResource("GradientTexture2D_5cchh")
+
+[sub_resource type="Gradient" id="Gradient_akysj"]
+colors = PackedColorArray(0.385493, 0.385492, 0.385492, 0, 0, 0, 0, 1)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_qh7bo"]
+gradient = SubResource("Gradient_akysj")
+
+[sub_resource type="Gradient" id="Gradient_0l4uf"]
+offsets = PackedFloat32Array(0.291291, 0.726727)
+colors = PackedColorArray(1, 1, 1, 1, 0, 0, 0, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_p40p6"]
+gradient = SubResource("Gradient_0l4uf")
+fill = 1
+fill_from = Vector2(0.5, 0.5)
+fill_to = Vector2(1, 0.5)
+
+[sub_resource type="Gradient" id="Gradient_oihrg"]
+offsets = PackedFloat32Array(0.182879, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_p203j"]
+gradient = SubResource("Gradient_oihrg")
+fill = 1
+fill_from = Vector2(0.5, 0.5)
+fill_to = Vector2(1, 0.5)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_3uti0"]
+render_priority = -1
+shader = ExtResource("4_x2emj")
+shader_parameter/Intensity = 2.0
+shader_parameter/Enable_Proximity_Fade = false
+shader_parameter/Zoom_Strenght = 1.0
+shader_parameter/repeat = 1.0
+shader_parameter/Speed_XY = Vector2(1.5, 0)
+shader_parameter/Power = 1.0
+shader_parameter/Proximity_Fade = 0.3
+shader_parameter/Transparency = 1.0
+shader_parameter/AlphaTreshold = 0.139
+shader_parameter/Texture_Add = SubResource("GradientTexture2D_p40p6")
+shader_parameter/Texture_Main = ExtResource("5_j7itb")
+shader_parameter/Texture_Substract = SubResource("GradientTexture2D_p203j")
+shader_parameter/Color_1D_Gradient = SubResource("GradientTexture1D_qh7bo")
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_5sqob"]
+size = Vector2(10, 10)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_qgwn4"]
+render_priority = 0
+shader = ExtResource("6_ic51w")
+shader_parameter/Texture_Scale = Vector2(1, 1)
+shader_parameter/Disolver_Texture = ExtResource("7_g5s1q")
+
+[sub_resource type="Curve" id="Curve_brdmm"]
+max_value = 1.2
+_data = [Vector2(0, 0.606047), 0.0, 1.20331, 0, 0, Vector2(1, 1.2), 0.0, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="Curve" id="Curve_m303l"]
+max_value = 4.0
+_data = [Vector2(0, 0.663494), 0.0, 2.33898, 0, 0, Vector2(1, 3.59238), 0.0, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="Curve" id="Curve_qaoc8"]
+max_value = 1.2
+_data = [Vector2(0, 0.588578), 0.0, 1.20331, 0, 0, Vector2(1, 1.2), 0.0, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="Gradient" id="Gradient_f4g8t"]
+offsets = PackedFloat32Array(0, 0.208178, 0.685358, 0.914498, 1)
+colors = PackedColorArray(0, 0, 0, 0, 0, 0, 0, 0.054, 0.038, 0.038, 0.038, 0.26, 1, 1, 1, 0.373, 1, 1, 1, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_gehdn"]
+render_priority = 0
+shader = ExtResource("9_wk7pm")
+shader_parameter/atlas_dimensions = Vector2(2, 2)
+shader_parameter/Texture_Scale = Vector2(1, 1)
+shader_parameter/Color_parameter = Color(0, 0, 0, 1)
+shader_parameter/texture_atlas = ExtResource("11_mlx5i")
+shader_parameter/Disolver_Texture = ExtResource("10_x651u")
+
+[sub_resource type="QuadMesh" id="QuadMesh_o6lma"]
+size = Vector2(0.5, 1)
+center_offset = Vector3(0, 0.4, 0)
+
+[sub_resource type="Gradient" id="Gradient_4aebx"]
+offsets = PackedFloat32Array(0, 0.542751, 1)
+colors = PackedColorArray(1, 1, 1, 0.043, 1, 1, 1, 0.849, 1, 1, 1, 0.919)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_jmwel"]
+render_priority = 2
+shader = ExtResource("12_ueprf")
+shader_parameter/Scale = Vector2(1, 1)
+shader_parameter/Texture = ExtResource("7_g5s1q")
+
+[sub_resource type="Curve" id="Curve_xkx2s"]
+_data = [Vector2(0, 0.367909), 0.0, 1.2741, 0, 0, Vector2(1, 1), -0.19339, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="Gradient" id="Gradient_i5u0w"]
+offsets = PackedFloat32Array(0.00436682, 0.266376, 0.816594, 1)
+colors = PackedColorArray(1, 1, 1, 0, 0.22, 0.22, 0.22, 0.076, 0.034, 0.034, 0.034, 0.454, 0.0338533, 0.0338533, 0.0338533, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_l71co"]
+render_priority = 0
+shader = ExtResource("6_ic51w")
+shader_parameter/Texture_Scale = Vector2(1, 1.5)
+shader_parameter/Disolver_Texture = ExtResource("7_g5s1q")
+
+[sub_resource type="Curve" id="Curve_xue0w"]
+_data = [Vector2(0, 0.252747), 0.0, 1.4704, 0, 0, Vector2(1, 1), -0.124713, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="Gradient" id="Gradient_numoi"]
+offsets = PackedFloat32Array(0, 0.0742358, 0.462882, 0.751092, 1)
+colors = PackedColorArray(1, 1, 1, 0, 1, 1, 1, 0.022, 0.295, 0.295, 0.295, 0.184, 0.061, 0.061, 0.061, 0.384, 0.061, 0.061, 0.061, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_qjinf"]
+render_priority = 2
+shader = ExtResource("14_b4loo")
+shader_parameter/Texture_Scale = Vector2(1, 1)
+shader_parameter/texture_mask = ExtResource("16_efcip")
+shader_parameter/Disolver_Texture = ExtResource("15_a6jqc")
+
+[sub_resource type="QuadMesh" id="QuadMesh_igihs"]
+
+[sub_resource type="Curve" id="Curve_alk5s"]
+_data = [Vector2(0, 0.252747), 0.0, 1.4704, 0, 0, Vector2(1, 1), -0.124713, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="Animation" id="Animation_lbw8y"]
+resource_name = "End"
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("SmTornadoT001Ccw4:position")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 0,
+"values": [Vector3(0, 0, 0)]
+}
+tracks/1/type = "value"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("SmTornadoT001Ccw4:scale")
+tracks/1/interp = 1
+tracks/1/loop_wrap = true
+tracks/1/keys = {
+"times": PackedFloat32Array(0, 0.1, 0.166667, 0.3, 0.566667),
+"transitions": PackedFloat32Array(1, 1, 1, 1, 1),
+"update": 0,
+"values": [Vector3(1.8, 1.8, 1.8), Vector3(1.5, 2.495, 1.5), Vector3(2.2, 1.146, 2.2), Vector3(2.7, 1.406, 2.7), Vector3(1.6, 4.4, 1.6)]
+}
+tracks/2/type = "value"
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/path = NodePath("SmTornadoT001Ccw4:rotation")
+tracks/2/interp = 1
+tracks/2/loop_wrap = true
+tracks/2/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 0,
+"values": [Vector3(0, 0, 0)]
+}
+tracks/3/type = "value"
+tracks/3/imported = false
+tracks/3/enabled = true
+tracks/3/path = NodePath("SmTornadoT001Ccw4:material_override:shader_parameter/AlphaTreshold")
+tracks/3/interp = 1
+tracks/3/loop_wrap = true
+tracks/3/keys = {
+"times": PackedFloat32Array(0, 0.4, 0.533333),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 0,
+"values": [0.02, 0.02, 1.0]
+}
+tracks/4/type = "value"
+tracks/4/imported = false
+tracks/4/enabled = true
+tracks/4/path = NodePath("SmTornadoT001Ccw4:visible")
+tracks/4/interp = 1
+tracks/4/loop_wrap = true
+tracks/4/keys = {
+"times": PackedFloat32Array(0.6),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [false]
+}
+tracks/5/type = "value"
+tracks/5/imported = false
+tracks/5/enabled = true
+tracks/5/path = NodePath("floorflash:material_override:shader_parameter/AlphaTreshold")
+tracks/5/interp = 1
+tracks/5/loop_wrap = true
+tracks/5/keys = {
+"times": PackedFloat32Array(0, 0.466667, 0.866667),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 0,
+"values": [0.139, 0.139, 1.0]
+}
+tracks/6/type = "value"
+tracks/6/imported = false
+tracks/6/enabled = true
+tracks/6/path = NodePath("ring4oniuon:emitting")
+tracks/6/interp = 1
+tracks/6/loop_wrap = true
+tracks/6/keys = {
+"times": PackedFloat32Array(0.3),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [false]
+}
+tracks/7/type = "value"
+tracks/7/imported = false
+tracks/7/enabled = true
+tracks/7/path = NodePath("streaks2vdark:emitting")
+tracks/7/interp = 1
+tracks/7/loop_wrap = true
+tracks/7/keys = {
+"times": PackedFloat32Array(0.366667),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [false]
+}
+tracks/8/type = "value"
+tracks/8/imported = false
+tracks/8/enabled = true
+tracks/8/path = NodePath("ring4oniuon2top:emitting")
+tracks/8/interp = 1
+tracks/8/loop_wrap = true
+tracks/8/keys = {
+"times": PackedFloat32Array(0.133333),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [false]
+}
+tracks/9/type = "value"
+tracks/9/imported = false
+tracks/9/enabled = true
+tracks/9/path = NodePath("SmTornadoT001Ccw4:material_override:shader_parameter/Color_Intensity2")
+tracks/9/interp = 1
+tracks/9/loop_wrap = true
+tracks/9/keys = {
+"times": PackedFloat32Array(0.266667, 0.433333),
+"transitions": PackedFloat32Array(1, 1),
+"update": 0,
+"values": [3.0, 15.0]
+}
+tracks/10/type = "value"
+tracks/10/imported = false
+tracks/10/enabled = true
+tracks/10/path = NodePath("flareDisol:emitting")
+tracks/10/interp = 1
+tracks/10/loop_wrap = true
+tracks/10/keys = {
+"times": PackedFloat32Array(0.4),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [true]
+}
+tracks/11/type = "value"
+tracks/11/imported = false
+tracks/11/enabled = true
+tracks/11/path = NodePath("ring4end:emitting")
+tracks/11/interp = 1
+tracks/11/loop_wrap = true
+tracks/11/keys = {
+"times": PackedFloat32Array(0.4),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [true]
+}
+tracks/12/type = "value"
+tracks/12/imported = false
+tracks/12/enabled = true
+tracks/12/path = NodePath("floorflash:material_override:shader_parameter/Transparency")
+tracks/12/interp = 1
+tracks/12/loop_wrap = true
+tracks/12/keys = {
+"times": PackedFloat32Array(0.466667, 0.866667),
+"transitions": PackedFloat32Array(1, 1),
+"update": 0,
+"values": [1.0, 0.0]
+}
+tracks/13/type = "value"
+tracks/13/imported = false
+tracks/13/enabled = true
+tracks/13/path = NodePath("ring4oniuon2top:position")
+tracks/13/interp = 1
+tracks/13/loop_wrap = true
+tracks/13/keys = {
+"times": PackedFloat32Array(0, 0.1, 0.166667, 0.3, 0.433333),
+"transitions": PackedFloat32Array(1, 1, 1, 1, 1),
+"update": 0,
+"values": [Vector3(0, 5.33866, 0), Vector3(0, 9.45855, 0), Vector3(0, 2.26547, 0), Vector3(0, 3.01177, 0), Vector3(0, 10.6486, 0)]
+}
+tracks/14/type = "value"
+tracks/14/imported = false
+tracks/14/enabled = true
+tracks/14/path = NodePath("floorflash:visible")
+tracks/14/interp = 1
+tracks/14/loop_wrap = true
+tracks/14/keys = {
+"times": PackedFloat32Array(0, 0.9),
+"transitions": PackedFloat32Array(1, 1),
+"update": 1,
+"values": [true, false]
+}
+
+[sub_resource type="Animation" id="Animation_d4xe0"]
+resource_name = "Idle_Loop"
+length = 0.7
+loop_mode = 1
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("SmTornadoT001Ccw4:rotation")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 0.7),
+"transitions": PackedFloat32Array(1, 1),
+"update": 0,
+"values": [Vector3(0, 0, 0), Vector3(0, -6.28319, 0)]
+}
+
+[sub_resource type="Animation" id="Animation_jfilk"]
+length = 0.001
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("AnimationPlayer:current_animation")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [""]
+}
+
+[sub_resource type="Animation" id="Animation_iyhr8"]
+resource_name = "Start"
+length = 0.8
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("SmTornadoT001Ccw4:position")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 0,
+"values": [Vector3(0, 0, 0)]
+}
+tracks/1/type = "value"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("SmTornadoT001Ccw4:scale")
+tracks/1/interp = 1
+tracks/1/loop_wrap = true
+tracks/1/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 0,
+"values": [Vector3(1.8, 1.8, 1.8)]
+}
+tracks/2/type = "value"
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/path = NodePath("SmTornadoT001Ccw4:rotation")
+tracks/2/interp = 1
+tracks/2/loop_wrap = true
+tracks/2/keys = {
+"times": PackedFloat32Array(0, 0.8),
+"transitions": PackedFloat32Array(1, 1),
+"update": 0,
+"values": [Vector3(0, 0, 0), Vector3(0, -6.28319, 0)]
+}
+tracks/3/type = "value"
+tracks/3/imported = false
+tracks/3/enabled = true
+tracks/3/path = NodePath("SmTornadoT001Ccw4:material_override:shader_parameter/AlphaTreshold")
+tracks/3/interp = 1
+tracks/3/loop_wrap = true
+tracks/3/keys = {
+"times": PackedFloat32Array(0.0333333, 0.533333),
+"transitions": PackedFloat32Array(1, 1),
+"update": 0,
+"values": [1.0, 0.02]
+}
+tracks/4/type = "value"
+tracks/4/imported = false
+tracks/4/enabled = true
+tracks/4/path = NodePath("SmTornadoT001Ccw4:visible")
+tracks/4/interp = 1
+tracks/4/loop_wrap = true
+tracks/4/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [true]
+}
+tracks/5/type = "value"
+tracks/5/imported = false
+tracks/5/enabled = true
+tracks/5/path = NodePath("floorflash:material_override:shader_parameter/AlphaTreshold")
+tracks/5/interp = 1
+tracks/5/loop_wrap = true
+tracks/5/keys = {
+"times": PackedFloat32Array(0.0666667, 0.466667),
+"transitions": PackedFloat32Array(1, 1),
+"update": 0,
+"values": [1.0, 0.139]
+}
+tracks/6/type = "value"
+tracks/6/imported = false
+tracks/6/enabled = true
+tracks/6/path = NodePath("ring4oniuon:emitting")
+tracks/6/interp = 1
+tracks/6/loop_wrap = true
+tracks/6/keys = {
+"times": PackedFloat32Array(0.3),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [true]
+}
+tracks/7/type = "value"
+tracks/7/imported = false
+tracks/7/enabled = true
+tracks/7/path = NodePath("streaks2vdark:emitting")
+tracks/7/interp = 1
+tracks/7/loop_wrap = true
+tracks/7/keys = {
+"times": PackedFloat32Array(0.366667),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [true]
+}
+tracks/8/type = "value"
+tracks/8/imported = false
+tracks/8/enabled = true
+tracks/8/path = NodePath("ring4oniuon2top:emitting")
+tracks/8/interp = 1
+tracks/8/loop_wrap = true
+tracks/8/keys = {
+"times": PackedFloat32Array(0, 0.566667, 0.633333),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 1,
+"values": [false, false, true]
+}
+tracks/9/type = "value"
+tracks/9/imported = false
+tracks/9/enabled = true
+tracks/9/path = NodePath("SmTornadoT001Ccw4:material_override:shader_parameter/Color_Intensity2")
+tracks/9/interp = 1
+tracks/9/loop_wrap = true
+tracks/9/keys = {
+"times": PackedFloat32Array(0.0666667, 0.433333, 0.633333),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 0,
+"values": [20.0, 15.0, 3.0]
+}
+tracks/10/type = "value"
+tracks/10/imported = false
+tracks/10/enabled = true
+tracks/10/path = NodePath("ring4end:emitting")
+tracks/10/interp = 1
+tracks/10/loop_wrap = true
+tracks/10/keys = {
+"times": PackedFloat32Array(0.0666667),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [true]
+}
+tracks/11/type = "value"
+tracks/11/imported = false
+tracks/11/enabled = true
+tracks/11/path = NodePath("floorflash:material_override:shader_parameter/Transparency")
+tracks/11/interp = 1
+tracks/11/loop_wrap = true
+tracks/11/keys = {
+"times": PackedFloat32Array(0.2, 0.533333),
+"transitions": PackedFloat32Array(1, 1),
+"update": 0,
+"values": [0.0, 1.0]
+}
+tracks/12/type = "value"
+tracks/12/imported = false
+tracks/12/enabled = true
+tracks/12/path = NodePath("ring4oniuon2top:position")
+tracks/12/interp = 1
+tracks/12/loop_wrap = true
+tracks/12/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 0,
+"values": [Vector3(0, 5.33866, 0)]
+}
+tracks/13/type = "value"
+tracks/13/imported = false
+tracks/13/enabled = true
+tracks/13/path = NodePath("floorflash:visible")
+tracks/13/interp = 1
+tracks/13/loop_wrap = true
+tracks/13/keys = {
+"times": PackedFloat32Array(0, 0.0333333),
+"transitions": PackedFloat32Array(1, 1),
+"update": 1,
+"values": [false, true]
+}
+tracks/14/type = "value"
+tracks/14/imported = false
+tracks/14/enabled = true
+tracks/14/path = NodePath("AnimationPlayer:current_animation")
+tracks/14/interp = 1
+tracks/14/loop_wrap = true
+tracks/14/keys = {
+"times": PackedFloat32Array(0.8),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [&"Idle_Loop"]
+}
+
+[sub_resource type="AnimationLibrary" id="AnimationLibrary_3f2et"]
+_data = {
+"End": SubResource("Animation_lbw8y"),
+"Idle_Loop": SubResource("Animation_d4xe0"),
+"RESET": SubResource("Animation_jfilk"),
+"Start": SubResource("Animation_iyhr8")
+}
+
+[node name="VFX_Tornado_BlackChaos(Mobile)" type="Node3D"]
+
+[node name="SmTornadoT001Ccw4" type="MeshInstance3D" parent="."]
+transform = Transform3D(1.8, 0, 0, 0, 1.8, 0, 0, 0, 1.8, 0, 0, 0)
+material_override = SubResource("ShaderMaterial_irvst")
+cast_shadow = 0
+mesh = ExtResource("3_bl7pv")
+skeleton = NodePath("../..")
+
+[node name="floorflash" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.126, 0)
+material_override = SubResource("ShaderMaterial_3uti0")
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_5sqob")
+
+[node name="ring4oniuon" type="CPUParticles3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1.5, 0, 0, 0, 1, 0, -0.22111, 0)
+material_override = SubResource("ShaderMaterial_qgwn4")
+cast_shadow = 0
+amount = 10
+lifetime = 0.35
+fixed_fps = 60
+visibility_aabb = AABB(-4, -4, -4, 8, 8, 8)
+mesh = ExtResource("8_sa1rc")
+particle_flag_rotate_y = true
+direction = Vector3(0, 1, 0)
+spread = 0.0
+gravity = Vector3(0, 0, 0)
+angular_velocity_min = 200.0
+angular_velocity_max = 350.0
+angle_min = -180.0
+angle_max = 180.0
+scale_amount_min = 2.0
+scale_amount_max = 5.0
+split_scale = true
+scale_curve_x = SubResource("Curve_brdmm")
+scale_curve_y = SubResource("Curve_m303l")
+scale_curve_z = SubResource("Curve_qaoc8")
+color = Color(3, 3, 3, 1)
+color_ramp = SubResource("Gradient_f4g8t")
+
+[node name="streaks2vdark" type="CPUParticles3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.00261688, 0, 0)
+material_override = SubResource("ShaderMaterial_gehdn")
+cast_shadow = 0
+amount = 4
+lifetime = 0.35
+randomness = 1.0
+fixed_fps = 60
+visibility_aabb = AABB(-4, -4, -4, 8, 8, 8)
+mesh = SubResource("QuadMesh_o6lma")
+emission_shape = 6
+emission_ring_axis = Vector3(0, 1, 0)
+emission_ring_height = 0.1
+emission_ring_radius = 1.5
+emission_ring_inner_radius = 1.0
+particle_flag_align_y = true
+direction = Vector3(0, 1, 0)
+gravity = Vector3(0, 0, 0)
+initial_velocity_min = 5.0
+initial_velocity_max = 10.0
+scale_amount_min = 5.0
+scale_amount_max = 8.0
+color_ramp = SubResource("Gradient_4aebx")
+hue_variation_min = -0.71
+hue_variation_max = 0.45
+
+[node name="ring4oniuon2top" type="CPUParticles3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1.5, 0, 0, 0, 1, 0, 5.33866, 0)
+material_override = SubResource("ShaderMaterial_jmwel")
+cast_shadow = 0
+amount = 5
+lifetime = 0.5
+fixed_fps = 60
+visibility_aabb = AABB(-4, -4, -4, 8, 8, 8)
+local_coords = true
+mesh = ExtResource("13_hgnme")
+emission_shape = 6
+emission_ring_axis = Vector3(0, 1, 0)
+emission_ring_height = 0.1
+emission_ring_radius = 0.2
+emission_ring_inner_radius = 0.0
+particle_flag_rotate_y = true
+direction = Vector3(0, 1, 0)
+spread = 0.0
+gravity = Vector3(0, 0, 0)
+initial_velocity_max = 2.0
+angular_velocity_min = 300.0
+angular_velocity_max = 360.0
+angle_min = -180.0
+angle_max = 180.0
+scale_amount_min = 2.5
+scale_amount_max = 3.0
+scale_amount_curve = SubResource("Curve_xkx2s")
+color_ramp = SubResource("Gradient_i5u0w")
+
+[node name="ring4end" type="CPUParticles3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.11984, 0)
+material_override = SubResource("ShaderMaterial_l71co")
+cast_shadow = 0
+emitting = false
+amount = 1
+lifetime = 0.35
+one_shot = true
+fixed_fps = 60
+visibility_aabb = AABB(-4, -4, -4, 8, 8, 8)
+local_coords = true
+mesh = ExtResource("14_tekc7")
+particle_flag_rotate_y = true
+direction = Vector3(0, 1, 0)
+spread = 0.0
+gravity = Vector3(0, 0, 0)
+angular_velocity_min = 300.0
+angular_velocity_max = 300.0
+angle_min = -180.0
+angle_max = 180.0
+scale_amount_curve = SubResource("Curve_xue0w")
+color = Color(1.6, 1.6, 1.6, 1)
+color_ramp = SubResource("Gradient_numoi")
+
+[node name="flareDisol" type="CPUParticles3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.73963, 0)
+material_override = SubResource("ShaderMaterial_qjinf")
+cast_shadow = 0
+amount = 1
+lifetime = 0.25
+explosiveness = 1.0
+fixed_fps = 60
+visibility_aabb = AABB(-4, -4, -4, 8, 8, 8)
+local_coords = true
+mesh = SubResource("QuadMesh_igihs")
+particle_flag_rotate_y = true
+direction = Vector3(0, 1, 0)
+spread = 0.0
+gravity = Vector3(0, 0, 0)
+angle_min = -180.0
+angle_max = 180.0
+scale_amount_min = 25.0
+scale_amount_max = 27.0
+scale_amount_curve = SubResource("Curve_alk5s")
+color = Color(1.3, 1.3, 1.3, 1)
+
+[node name="AnimationPlayer" type="AnimationPlayer" parent="."]
+libraries = {
+"": SubResource("AnimationLibrary_3f2et")
+}
+autoplay = "Start"

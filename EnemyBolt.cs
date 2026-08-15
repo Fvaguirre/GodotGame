@@ -18,6 +18,32 @@ public partial class EnemyBolt : Node3D
     public bool HitsEnemies = false;
     public long OwnerPeer = 0;    // peer credited with the kill, so a puppet's kill still pays XP/souls/Highlight (NOT `Owner` — that's Node.Owner)
     public Node3D Shooter;        // never hit whoever fired it
+    // (NEW) MARKSMAN: the sniper's arrow PASSES THROUGH a warden it hits and keeps flying, so a party lined up behind
+    // each other eats the same shot. Each warden can only be hit once by a given arrow — without that it would re-hit
+    // whoever it's overlapping every frame and delete them.
+    public bool Pierce = false;
+    private readonly HashSet<long> _pierced = new();
+    private bool AlreadyHit(long peer) => Pierce && !_pierced.Add(peer);
+
+    // Solid cover, from BOTH lists. `Blockers` is world geometry (trees, houses, keeps); `WallBlockers` is what the
+    // PARTY puts up — Frost Wall, Deep Freeze's icicles. Enemy fire only ever tested the first, so a frost wall raised
+    // as cover did nothing at all against incoming shots; foes steered around it while their arrows flew through it.
+    private bool BlockedByCover()
+    {
+        var g = Game.I;
+        if (g == null) return false;
+        for (int i = 0; i < g.Blockers.Count; i++)
+        {
+            var bl = g.Blockers[i];
+            if (new Vector2(GlobalPosition.X - bl.Pos.X, GlobalPosition.Z - bl.Pos.Z).Length() < bl.Radius) return true;
+        }
+        for (int i = 0; i < g.WallBlockers.Count; i++)
+        {
+            var bl = g.WallBlockers[i];
+            if (new Vector2(GlobalPosition.X - bl.Pos.X, GlobalPosition.Z - bl.Pos.Z).Length() < bl.Radius) return true;
+        }
+        return false;
+    }
     public static int Live = 0;
     private bool _litReg = false;
     private bool _warned = false;   // (NEW) fired the one-shot "incoming" whistle already
@@ -109,8 +135,7 @@ public partial class EnemyBolt : Node3D
         {
             // client visual: pop when it reaches my own avatar (the host applies the real damage)
             if (p != null && GlobalPosition.DistanceTo(p.GlobalPosition + new Vector3(0, 1.4f, 0)) < Radius + 1.1f) { QueueFree(); return; }
-            foreach (var bl in Game.I.Blockers)
-                if (new Vector2(GlobalPosition.X - bl.Pos.X, GlobalPosition.Z - bl.Pos.Z).Length() < bl.Radius) { QueueFree(); return; }
+            if (BlockedByCover()) { QueueFree(); return; }
             if (HitsDeck()) { QueueFree(); return; }
             if (Life <= 0f) QueueFree();
             return;
@@ -128,16 +153,25 @@ public partial class EnemyBolt : Node3D
                 QueueFree();
                 return;
             }
-            foreach (var bl in Game.I.Blockers)
-                if (new Vector2(GlobalPosition.X - bl.Pos.X, GlobalPosition.Z - bl.Pos.Z).Length() < bl.Radius) { QueueFree(); return; }
+            if (BlockedByCover()) { QueueFree(); return; }
             if (HitsDeck() || Life <= 0f) QueueFree();
             return;
         }
 
-        // (NEW) Ring of Fire eats incoming enemy projectiles — puff + crackle, damage negated
+        // (NEW) Ring of Fire eats incoming enemy projectiles — puff + crackle, damage negated.
+        // The sizzle is placed ON THE WALL (the ring's circumference, on the bolt's own bearing) rather than at the
+        // bolt's position: the test fires as soon as the bolt is anywhere inside the disc, so using GlobalPosition
+        // put the burst well inside the ring and the block read as nothing at all.
         foreach (var fr in Game.I.FireRings)
-            if (new Vector2(GlobalPosition.X - fr.Pos.X, GlobalPosition.Z - fr.Pos.Z).Length() < fr.Radius)
-            { Game.I.SpawnEmberBurst(GlobalPosition, 1.3f); Game.I.Sfx?.Impact(DamageType.Ember); QueueFree(); return; }
+        {
+            var off = new Vector2(GlobalPosition.X - fr.Pos.X, GlobalPosition.Z - fr.Pos.Z);
+            if (off.Length() >= fr.Radius) continue;
+            var dir = off.LengthSquared() > 0.0001f ? off.Normalized() : Vector2.Right;
+            var onWall = new Vector3(fr.Pos.X + dir.X * fr.Radius, GlobalPosition.Y, fr.Pos.Z + dir.Y * fr.Radius);
+            if (!VfxPlay.Take("fx_firewall_eat", onWall, DamageTypes.Col(DamageType.Ember), 1.3f))
+                Game.I.SpawnEmberBurst(onWall, 1.3f);
+            Game.I.Sfx?.Impact(DamageType.Ember); QueueFree(); return;
+        }
 
         // (NEW) the Cyclone's swirling wall eats incoming enemy projectiles — swept up with a whish, damage negated
         foreach (var wr in Game.I.WindRings)
@@ -153,21 +187,20 @@ public partial class EnemyBolt : Node3D
             if (ds < sh.Radius + Radius && pd < sh.Radius) { sh.Hit(Dmg); QueueFree(); return; }
         }
         // host player
-        if (p != null && GlobalPosition.DistanceTo(p.GlobalPosition + new Vector3(0, 1.4f, 0)) < Radius + 1.1f)
+        if (p != null && GlobalPosition.DistanceTo(p.GlobalPosition + new Vector3(0, 1.4f, 0)) < Radius + 1.1f
+            && !AlreadyHit(Game.I.LocalPeer))
         {
             p.Hurt(Dmg, GlobalPosition);
-            QueueFree();
-            return;
+            if (!Pierce) { QueueFree(); return; }
         }
         // allies (clients): route the damage to whoever it hits
-        if (Game.I.NetMgr != null && Game.I.NetMgr.BoltHitRemote(GlobalPosition, Radius + 1.1f, out long peer))
+        if (Game.I.NetMgr != null && Game.I.NetMgr.BoltHitRemote(GlobalPosition, Radius + 1.1f, out long peer)
+            && !AlreadyHit(peer))
         {
             Game.I.NetMgr.DamagePlayer(peer, Dmg);
-            QueueFree();
-            return;
+            if (!Pierce) { QueueFree(); return; }
         }
-        foreach (var bl in Game.I.Blockers)
-            if (new Vector2(GlobalPosition.X - bl.Pos.X, GlobalPosition.Z - bl.Pos.Z).Length() < bl.Radius) { QueueFree(); return; }
+        if (BlockedByCover()) { QueueFree(); return; }
         if (HitsDeck()) { QueueFree(); return; }   // (NEW) splat on structure walls instead of passing through
 
         float far = p != null ? GlobalPosition.DistanceTo(p.GlobalPosition) : 0f;

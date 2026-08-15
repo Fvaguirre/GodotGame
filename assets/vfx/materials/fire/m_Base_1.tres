@@ -1,0 +1,11 @@
+[gd_resource type="StandardMaterial3D" load_steps=2 format=3]
+
+[ext_resource type="Texture2D" path="res://Art/forest1_Image_3.png" id="1_i0n0b"]
+
+[resource]
+resource_name = "M_Base_1"
+cull_mode = 2
+albedo_texture = ExtResource("1_i0n0b")
+emission_enabled = true
+emission_energy_multiplier = 0.35
+emission_texture = ExtResource("1_i0n0b")

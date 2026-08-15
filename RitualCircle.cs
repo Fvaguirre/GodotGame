@@ -7,6 +7,8 @@ public enum RiteType { Ward, Summon, Cleanse }
 public partial class RitualCircle : Node3D
 {
     public RiteType Type;
+    // display name, matching the HUD's own wording (Hud.DrawRite) so an objective and the rite banner agree
+    public static string KindName(RiteType t) => t == RiteType.Ward ? "warding" : t == RiteType.Summon ? "summoning" : "cleansing";
     public float Radius = 12f;   // (NEW) doubled — each skybeam rite needs a bigger arena to fight/ward in
     public bool Active = false;
     public bool Done = false;
@@ -50,6 +52,7 @@ public partial class RitualCircle : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_ritual", this, DamageTypes.Col(DamageType.Arcane), Radius);
         var c = TypeCol;
         _col = c;
 
@@ -65,14 +68,14 @@ public partial class RitualCircle : Node3D
         AddChild(_decal);
 
         _pillar = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = Radius * 0.92f, BottomRadius = Radius * 0.92f, Height = 18f } };
-        _pm = Game.Emissive(c, 1.0f);
+        _pm = Game.Emissive(c, 0.55f);
         _pm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
-        var pc = _pm.AlbedoColor; pc.A = 0.05f; _pm.AlbedoColor = pc;
+        var pc = _pm.AlbedoColor; pc.A = 0.035f; _pm.AlbedoColor = pc;
         _pillar.MaterialOverride = _pm;
         _pillar.Position = new Vector3(0, 9, 0);
         AddChild(_pillar);
 
-        AddChild(new OmniLight3D { OmniRange = Radius * 3f, LightColor = c, LightEnergy = 1.6f, Position = new Vector3(0, 3, 0) });
+        AddChild(new OmniLight3D { OmniRange = Radius * 3f, LightColor = c, LightEnergy = 0.7f, Position = new Vector3(0, 3, 0) });   // was 1.6
     }
 
     public override void _Process(double delta)
@@ -189,6 +192,7 @@ public partial class RitualCircle : Node3D
         Done = true;
         Game.I.AnnounceRite(2, (int)Type);
         Game.I.RitualReward(Type);
+        Game.I.NoteRiteSucceeded(Type);   // tally BEFORE we leave the list — the objective can't see us afterwards
         Game.I.RemoveRitual(this);
         QueueFree();
     }

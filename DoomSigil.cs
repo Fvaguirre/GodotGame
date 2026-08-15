@@ -61,6 +61,7 @@ public partial class DoomSigil : Node3D
     private void Detonate()
     {
         _blown = true; _linger = 0.55f;
+        VfxPlay.Add("fx_doom_sigil", GlobalPosition, _col, _radius);   // the blast belongs to the DETONATION, not to the moment this was created
         if (_rig != null) { _rig.QueueFree(); _rig = null; }
         if (!Remote && _src != null && GodotObject.IsInstanceValid(_src))
         {
@@ -68,7 +69,7 @@ public partial class DoomSigil : Node3D
                 if (e != null && !e.Dead && GodotObject.IsInstanceValid(e) &&
                     new Vector2(e.GlobalPosition.X - GlobalPosition.X, e.GlobalPosition.Z - GlobalPosition.Z).Length() < _radius + e.Radius &&
                     !Game.I.SightBlocked(GlobalPosition, e.GlobalPosition))
-                    e.Hurt(_dmg, DamageType.Curse, true);
+                    Game.HurtCredit(e, _dmg, DamageType.Curse, _src, true);
             Game.I.DamageWorld(GlobalPosition, _radius, _dmg);
             if (Chain > 0)   // (OVERHAUL) Cataclysm Sigil: the blast re-brands the nearest survivor and re-detonates
             {

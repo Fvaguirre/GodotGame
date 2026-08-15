@@ -11,6 +11,7 @@ public partial class ArcaneRift : Node3D
 
     public void Init(Player src, Vector3 pos, float radius, float dmg, float fuse)
     {
+        VfxPlay.Add("fx_arcane_rift", pos, DamageTypes.Col(DamageType.Arcane), radius);   // the ~1s blink telegraph
         _src = src; _radius = radius; _dmg = dmg; _fuse = fuse; _life = fuse; _seed = GD.Randf() * 9f;
         var col = DamageTypes.Col(DamageType.Arcane);
         GlobalPosition = new Vector3(pos.X, Game.I.SurfaceHeight(pos, pos.Y) + radius * 0.45f, pos.Z);

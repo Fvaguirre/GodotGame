@@ -1,0 +1,2 @@
+
+Just pass the VFX Folder in to your main godot project folder.

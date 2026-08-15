@@ -283,6 +283,26 @@ public partial class Lobby : Control
         _res.Disabled = g != null && g.WindowMode == 1;
         _res.ItemSelected += idx => { if (Game.I != null) { Game.I.ResIndex = (int)idx; Game.I.ApplyWindow(); Game.I.SaveGold(); } };
         v.AddChild(Row("Resolution", _res));
+        // (PERF) the one-switch preset — sets MSAA, SSIL, render scale, shadows and the frame cap together, because
+        // picking these individually is how you end up at 4K with 4x MSAA and SSIL both on.
+        var preset = new OptionButton();
+        foreach (var n in Game.PerfPresetNames) preset.AddItem(n);
+        preset.Selected = g != null ? g.PerfPreset : 1;
+        preset.ItemSelected += idx => { Game.I?.SetPerfPreset((int)idx); Game.I?.SaveGold(); RebuildOptions(); };
+        v.AddChild(Row("Performance Preset", preset));
+        // (PERF) MSAA — project.godot shipped this at 4x, which at 4K costs more than anything else in the frame.
+        var aa = new OptionButton();
+        foreach (var n in Game.MsaaNames) aa.AddItem(n);
+        aa.Selected = g != null ? g.Msaa : 0;
+        aa.ItemSelected += idx => { Game.I?.SetMsaa((int)idx); Game.I?.SaveGold(); };
+        v.AddChild(Row("Anti-aliasing (MSAA)", aa));
+        // (PERF) authored-effect particle density — the direct fill-rate lever on abilities at 4K
+        var vfxd = new OptionButton();
+        foreach (var n in Game.VfxDensityNames) vfxd.AddItem(n);
+        int vdSel = 2; for (int i = 0; i < Game.VfxDensityChoices.Length; i++) if (g != null && Mathf.Abs(g.VfxDensity - Game.VfxDensityChoices[i]) < 0.06f) vdSel = i;
+        vfxd.Selected = vdSel;
+        vfxd.ItemSelected += idx => { Game.I?.SetVfxDensity(Game.VfxDensityChoices[(int)idx]); Game.I?.SaveGold(); };
+        v.AddChild(Row("Effect Density", vfxd));
         v.AddChild(Row("V-Sync", Check(g == null || g.VSync, on => { if (Game.I != null) { Game.I.VSync = on; Game.I.ApplyWindow(); } })));
         var fps = new OptionButton();
         int fpsSel = 1;

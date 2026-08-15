@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://c4qb5x2mc63vt"
+path="res://.godot/imported/sm_waveD1.obj-73f1e3fe5e44c1cb2ae169ab0bd28ea5.mesh"
+
+[deps]
+
+files=["res://.godot/imported/sm_waveD1.obj-73f1e3fe5e44c1cb2ae169ab0bd28ea5.mesh"]
+
+source_file="res://assets/vfx/meshes/tornado/sm_waveD1.obj"
+dest_files=["res://.godot/imported/sm_waveD1.obj-73f1e3fe5e44c1cb2ae169ab0bd28ea5.mesh", "res://.godot/imported/sm_waveD1.obj-73f1e3fe5e44c1cb2ae169ab0bd28ea5.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

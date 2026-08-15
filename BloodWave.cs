@@ -30,6 +30,7 @@ public partial class BloodWave : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_blood_wave", this, DamageTypes.Col(DamageType.Blood));
         var col = DamageTypes.Col(DamageType.Blood);
         float W = Width;
         float h = Mathf.Clamp(W * 0.42f, 5f, 9f);   // taller crest for wider waves
@@ -130,7 +131,7 @@ public partial class BloodWave : Node3D
             if (along > -1.2f && along < 1.6f && side < Width / 2f + e.Radius)
             {
                 _hit.Add(e);
-                e.Hurt(Dmg, DamageType.Blood, true);
+                Game.HurtCredit(e, Dmg, DamageType.Blood, Game.I.Player, true);
                 e.Knockback(GlobalPosition, Knock);
                 e.Slow(SlowDur, 0.55f);
                 if (Gush) g.SpawnBloodMist(e.GlobalPosition, 2.2f);   // (NEW) blood gush on each hit (CrimsonRush)

@@ -49,6 +49,7 @@ public partial class Guardian : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_guardian", this, DamageTypes.Col(DamageType.Nature));
         var bark = new Color(0.31f, 0.22f, 0.13f);
         var darkBark = new Color(0.21f, 0.15f, 0.09f);
         var warmBark = new Color(0.44f, 0.32f, 0.19f);
@@ -70,75 +71,75 @@ public partial class Guardian : Node3D
 
         // --- two great root-legs the guardian stands and stomps on ---
         _footL = new Node3D { Position = new Vector3(-0.78f, 0f, 0.05f) }; _body.AddChild(_footL); _footLBase = _footL.Position;
-        Add(_footL, new CylinderMesh { TopRadius = 0.42f, BottomRadius = 0.62f, Height = 1.5f }, darkMat, new Vector3(0, 0.72f, 0), new Vector3(7, 0, 4));
-        Add(_footL, new SphereMesh { Radius = 0.5f, Height = 0.7f }, darkMat, new Vector3(0.08f, 0.14f, 0.22f));   // gnarled toe-root
-        Add(_footL, new CylinderMesh { TopRadius = 0.06f, BottomRadius = 0.14f, Height = 0.6f }, darkMat, new Vector3(-0.3f, 0.1f, 0.15f), new Vector3(60, 0, 20));
+        Add(_footL, Vis.Cylinder(0.42f, 0.62f, 1.5f), darkMat, new Vector3(0, 0.72f, 0), new Vector3(7, 0, 4));
+        Add(_footL, Vis.Sphere(0.5f, 0.7f), darkMat, new Vector3(0.08f, 0.14f, 0.22f));   // gnarled toe-root
+        Add(_footL, Vis.Cylinder(0.06f, 0.14f, 0.6f), darkMat, new Vector3(-0.3f, 0.1f, 0.15f), new Vector3(60, 0, 20));
         _footR = new Node3D { Position = new Vector3(0.78f, 0f, 0.05f) }; _body.AddChild(_footR); _footRBase = _footR.Position;
-        Add(_footR, new CylinderMesh { TopRadius = 0.42f, BottomRadius = 0.62f, Height = 1.5f }, darkMat, new Vector3(0, 0.72f, 0), new Vector3(7, 0, -4));
-        Add(_footR, new SphereMesh { Radius = 0.5f, Height = 0.7f }, darkMat, new Vector3(-0.08f, 0.14f, 0.22f));
-        Add(_footR, new CylinderMesh { TopRadius = 0.06f, BottomRadius = 0.14f, Height = 0.6f }, darkMat, new Vector3(0.3f, 0.1f, 0.15f), new Vector3(60, 0, -20));
+        Add(_footR, Vis.Cylinder(0.42f, 0.62f, 1.5f), darkMat, new Vector3(0, 0.72f, 0), new Vector3(7, 0, -4));
+        Add(_footR, Vis.Sphere(0.5f, 0.7f), darkMat, new Vector3(-0.08f, 0.14f, 0.22f));
+        Add(_footR, Vis.Cylinder(0.06f, 0.14f, 0.6f), darkMat, new Vector3(0.3f, 0.1f, 0.15f), new Vector3(60, 0, -20));
 
         // splayed buttress roots flaring from the trunk base
         for (int i = 0; i < 6; i++)
         {
             float a = i / 6f * Mathf.Tau;
-            var root = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.22f, BottomRadius = 0.75f, Height = 2.4f }, MaterialOverride = darkMat };
+            var root = new MeshInstance3D { Mesh = Vis.Cylinder(0.22f, 0.75f, 2.4f), MaterialOverride = darkMat };
             root.Position = new Vector3(Mathf.Cos(a) * 1.2f, 0.8f, Mathf.Sin(a) * 1.2f);
             root.RotationDegrees = new Vector3(Mathf.Cos(a) * 34f, 0, -Mathf.Sin(a) * 34f);
             _body.AddChild(root);
         }
         // gnarled trunk — three leaning, offset segments
-        Add(_body, new CylinderMesh { TopRadius = 1.05f, BottomRadius = 1.5f, Height = 2.7f }, barkMat, new Vector3(0f, 2.0f, 0f), new Vector3(4, 0, 3));
-        Add(_body, new CylinderMesh { TopRadius = 0.82f, BottomRadius = 1.1f, Height = 2.5f }, barkMat, new Vector3(-0.26f, 4.05f, 0.12f), new Vector3(-3, 20, -6));
-        Add(_body, new CylinderMesh { TopRadius = 0.58f, BottomRadius = 0.88f, Height = 2.3f }, barkMat, new Vector3(0.18f, 6.0f, -0.1f), new Vector3(5, -10, 4));
+        Add(_body, Vis.Cylinder(1.05f, 1.5f, 2.7f), barkMat, new Vector3(0f, 2.0f, 0f), new Vector3(4, 0, 3));
+        Add(_body, Vis.Cylinder(0.82f, 1.1f, 2.5f), barkMat, new Vector3(-0.26f, 4.05f, 0.12f), new Vector3(-3, 20, -6));
+        Add(_body, Vis.Cylinder(0.58f, 0.88f, 2.3f), barkMat, new Vector3(0.18f, 6.0f, -0.1f), new Vector3(5, -10, 4));
         // burls / knots / grain
-        Add(_body, new SphereMesh { Radius = 0.55f, Height = 1.1f }, warmMat, new Vector3(0.55f, 3.1f, 0.35f));
-        Add(_body, new SphereMesh { Radius = 0.42f, Height = 0.84f }, barkMat, new Vector3(-0.5f, 4.8f, -0.2f));
-        Add(_body, new SphereMesh { Radius = 0.3f, Height = 0.6f }, warmMat, new Vector3(-0.6f, 2.4f, 0.5f));
-        Add(_body, new SphereMesh { Radius = 0.26f, Height = 0.52f }, barkMat, new Vector3(0.7f, 5.0f, 0.2f));
+        Add(_body, Vis.Sphere(0.55f, 1.1f), warmMat, new Vector3(0.55f, 3.1f, 0.35f));
+        Add(_body, Vis.Sphere(0.42f, 0.84f), barkMat, new Vector3(-0.5f, 4.8f, -0.2f));
+        Add(_body, Vis.Sphere(0.3f, 0.6f), warmMat, new Vector3(-0.6f, 2.4f, 0.5f));
+        Add(_body, Vis.Sphere(0.26f, 0.52f), barkMat, new Vector3(0.7f, 5.0f, 0.2f));
         // mushrooms sprouting from the ancient bark
-        void Shroom(Vector3 p, float s) { Add(_body, new CylinderMesh { TopRadius = 0.05f * s, BottomRadius = 0.07f * s, Height = 0.22f * s }, mushStem, p); Add(_body, new SphereMesh { Radius = 0.16f * s, Height = 0.16f * s }, mushMat, p + new Vector3(0, 0.14f * s, 0)); }
+        void Shroom(Vector3 p, float s) { Add(_body, Vis.Cylinder(0.05f * s, 0.07f * s, 0.22f * s), mushStem, p); Add(_body, Vis.Sphere(0.16f * s, 0.16f * s), mushMat, p + new Vector3(0, 0.14f * s, 0)); }
         Shroom(new Vector3(0.9f, 2.2f, 0.5f), 1.1f);
         Shroom(new Vector3(-0.75f, 3.6f, 0.55f), 0.8f);
         Shroom(new Vector3(0.5f, 1.6f, 0.7f), 0.9f);
 
         // hollow ancient face: a heavy brow ridge over deep glowing eyes
-        M(_body, new SphereMesh { Radius = 0.62f, Height = 0.5f }, barkMat, new Vector3(0f, 5.78f, 0.66f)).Scale = new Vector3(1.5f, 0.5f, 0.7f);   // brow
+        M(_body, Vis.Sphere(0.62f, 0.5f), barkMat, new Vector3(0f, 5.78f, 0.66f)).Scale = new Vector3(1.5f, 0.5f, 0.7f);   // brow
         _eyeL = new Node3D { Position = new Vector3(-0.34f, 5.42f, 0.74f) }; _body.AddChild(_eyeL);
-        M(_eyeL, new SphereMesh { Radius = 0.17f, Height = 0.34f }, eyeMat, Vector3.Zero);
+        M(_eyeL, Vis.Sphere(0.17f, 0.34f), eyeMat, Vector3.Zero);
         _eyeR = new Node3D { Position = new Vector3(0.32f, 5.46f, 0.72f) }; _body.AddChild(_eyeR);
-        M(_eyeR, new SphereMesh { Radius = 0.17f, Height = 0.34f }, eyeMat, Vector3.Zero);
+        M(_eyeR, Vis.Sphere(0.17f, 0.34f), eyeMat, Vector3.Zero);
         // a hanging moss beard beneath the face
         for (int i = 0; i < 5; i++)
         {
             float x = -0.4f + i * 0.2f;
-            Add(_body, new CylinderMesh { TopRadius = 0.05f, BottomRadius = 0.02f, Height = 0.5f + (i % 2) * 0.3f }, mossMat, new Vector3(x, 4.7f - (i % 2) * 0.15f, 0.62f), new Vector3(14, 0, 0));
+            Add(_body, Vis.Cylinder(0.05f, 0.02f, 0.5f + (i % 2) * 0.3f), mossMat, new Vector3(x, 4.7f - (i % 2) * 0.15f, 0.62f), new Vector3(14, 0, 0));
         }
 
         // asymmetric mossy crown
-        Add(_body, new SphereMesh { Radius = 2.6f, Height = 4.0f }, leafMat, new Vector3(0.2f, 7.9f, 0f));
-        Add(_body, new SphereMesh { Radius = 1.9f, Height = 3.0f }, leafDkMat, new Vector3(-1.9f, 7.2f, 0.4f));
-        Add(_body, new SphereMesh { Radius = 1.6f, Height = 2.6f }, leafMat, new Vector3(1.8f, 6.8f, -0.6f));
-        Add(_body, new SphereMesh { Radius = 1.3f, Height = 2.1f }, leafDkMat, new Vector3(0.3f, 9.1f, -0.3f));
+        Add(_body, Vis.Sphere(2.6f, 4.0f), leafMat, new Vector3(0.2f, 7.9f, 0f));
+        Add(_body, Vis.Sphere(1.9f, 3.0f), leafDkMat, new Vector3(-1.9f, 7.2f, 0.4f));
+        Add(_body, Vis.Sphere(1.6f, 2.6f), leafMat, new Vector3(1.8f, 6.8f, -0.6f));
+        Add(_body, Vis.Sphere(1.3f, 2.1f), leafDkMat, new Vector3(0.3f, 9.1f, -0.3f));
 
         // hanging vines drooping from the crown
         for (int i = 0; i < 4; i++)
         {
             float a = i / 4f * Mathf.Tau + 0.4f;
-            Add(_body, new CylinderMesh { TopRadius = 0.03f, BottomRadius = 0.05f, Height = 1.6f + (i % 2) * 0.6f }, mossMat, new Vector3(Mathf.Cos(a) * 2.0f, 6.7f, Mathf.Sin(a) * 2.0f), new Vector3(6, 0, Mathf.Cos(a) * 8f));
+            Add(_body, Vis.Cylinder(0.03f, 0.05f, 1.6f + (i % 2) * 0.6f), mossMat, new Vector3(Mathf.Cos(a) * 2.0f, 6.7f, Mathf.Sin(a) * 2.0f), new Vector3(6, 0, Mathf.Cos(a) * 8f));
         }
 
         // twisted arms with finger-twigs — pivots at the shoulders so they raise overhead for the wind-up
         _armL = new Node3D { Position = new Vector3(-1.55f, 4.7f, 0) }; _body.AddChild(_armL);
-        Add(_armL, new CylinderMesh { TopRadius = 0.28f, BottomRadius = 0.52f, Height = 3.1f }, barkMat, new Vector3(-0.6f, 0.4f, 0), new Vector3(0, 0, 58));
-        Add(_armL, new CylinderMesh { TopRadius = 0.12f, BottomRadius = 0.2f, Height = 1.2f }, barkMat, new Vector3(-1.55f, 1.15f, 0.2f), new Vector3(10, 0, 92));
-        Add(_armL, new CylinderMesh { TopRadius = 0.1f, BottomRadius = 0.18f, Height = 1.1f }, barkMat, new Vector3(-1.55f, 1.05f, -0.3f), new Vector3(-20, 0, 100));
-        Add(_armL, new SphereMesh { Radius = 0.34f, Height = 0.68f }, mossMat, new Vector3(-1.7f, 1.5f, -0.05f));   // mossy knuckle
+        Add(_armL, Vis.Cylinder(0.28f, 0.52f, 3.1f), barkMat, new Vector3(-0.6f, 0.4f, 0), new Vector3(0, 0, 58));
+        Add(_armL, Vis.Cylinder(0.12f, 0.2f, 1.2f), barkMat, new Vector3(-1.55f, 1.15f, 0.2f), new Vector3(10, 0, 92));
+        Add(_armL, Vis.Cylinder(0.1f, 0.18f, 1.1f), barkMat, new Vector3(-1.55f, 1.05f, -0.3f), new Vector3(-20, 0, 100));
+        Add(_armL, Vis.Sphere(0.34f, 0.68f), mossMat, new Vector3(-1.7f, 1.5f, -0.05f));   // mossy knuckle
         _armR = new Node3D { Position = new Vector3(1.55f, 4.7f, 0) }; _body.AddChild(_armR);
-        Add(_armR, new CylinderMesh { TopRadius = 0.28f, BottomRadius = 0.52f, Height = 3.1f }, barkMat, new Vector3(0.6f, 0.4f, 0), new Vector3(0, 0, -58));
-        Add(_armR, new CylinderMesh { TopRadius = 0.12f, BottomRadius = 0.2f, Height = 1.2f }, barkMat, new Vector3(1.55f, 1.15f, 0.2f), new Vector3(10, 0, -92));
-        Add(_armR, new CylinderMesh { TopRadius = 0.1f, BottomRadius = 0.18f, Height = 1.1f }, barkMat, new Vector3(1.55f, 1.05f, -0.3f), new Vector3(-20, 0, -100));
-        Add(_armR, new SphereMesh { Radius = 0.34f, Height = 0.68f }, mossMat, new Vector3(1.7f, 1.5f, -0.05f));
+        Add(_armR, Vis.Cylinder(0.28f, 0.52f, 3.1f), barkMat, new Vector3(0.6f, 0.4f, 0), new Vector3(0, 0, -58));
+        Add(_armR, Vis.Cylinder(0.12f, 0.2f, 1.2f), barkMat, new Vector3(1.55f, 1.15f, 0.2f), new Vector3(10, 0, -92));
+        Add(_armR, Vis.Cylinder(0.1f, 0.18f, 1.1f), barkMat, new Vector3(1.55f, 1.05f, -0.3f), new Vector3(-20, 0, -100));
+        Add(_armR, Vis.Sphere(0.34f, 0.68f), mossMat, new Vector3(1.7f, 1.5f, -0.05f));
 
         AddChild(new OmniLight3D { Position = new Vector3(0, 5.5f, 0.5f), OmniRange = 10f, LightColor = eye, LightEnergy = 1.2f });
         // (no x-ray silhouette — its green translucent shell washed out the ancient wood-bark body; the guardian is
@@ -269,7 +270,7 @@ public partial class Guardian : Node3D
             if (d < SlamRadius + e.Radius)
             {
                 float fall = Mathf.Lerp(1f, 0.4f, Mathf.Clamp(d / SlamRadius, 0f, 1f));   // brutal core, medium rim
-                e.Hurt(SlamDamage * fall, DamageType.Nature, true); e.HitFrom(GlobalPosition);
+                Game.HurtCredit(e, SlamDamage * fall, DamageType.Nature, Caster, true); e.HitFrom(GlobalPosition);
                 if (Poison > 0f) e.Poison(Poison, 3f);
                 if (RootOnSlam) e.Root(1.0f);
             }
@@ -296,7 +297,7 @@ public partial class Guardian : Node3D
         {
             float a = i / (float)chunks * Mathf.Tau + GD.Randf() * 0.4f;
             var outw = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
-            var chunk = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.25f + GD.Randf() * 0.4f, 0.25f + GD.Randf() * 0.35f, 0.25f + GD.Randf() * 0.4f) }, MaterialOverride = dirt };
+            var chunk = new MeshInstance3D { Mesh = Vis.Box(new Vector3(0.25f + GD.Randf() * 0.4f, 0.25f + GD.Randf() * 0.35f, 0.25f + GD.Randf() * 0.4f)), MaterialOverride = dirt };
             Game.I.AddChild(chunk);
             var start = ground + outw * (1.5f + GD.Randf() * 2.5f) + Vector3.Up * 0.2f;
             chunk.GlobalPosition = start;
@@ -312,7 +313,7 @@ public partial class Guardian : Node3D
         }
         // a rising dust column
         var v = new Vfx(); Game.I.AddChild(v); v.GlobalPosition = new Vector3(ground.X, 0.6f, ground.Z);
-        v.Init(new SphereMesh { Radius = SlamRadius * 0.35f, Height = SlamRadius * 0.7f }, new Color(0.5f, 0.42f, 0.28f), 0.4f, 3f);
+        v.Init(Vis.Sphere(SlamRadius * 0.35f, SlamRadius * 0.7f), new Color(0.5f, 0.42f, 0.28f), 0.4f, 3f);
     }
 
     private void Wither()

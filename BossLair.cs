@@ -23,6 +23,7 @@ public partial class BossLair : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_boss_lair", this, DamageTypes.Col(DamageType.Curse), 8f);   // the lair beacon you spot from afar
         _t = (float)GD.RandRange(0, 6.28);
         var stone = Game.Toon(new Color(0.10f, 0.09f, 0.12f), 0.95f, 0.25f, 0.03f);   // near-black cursed basalt
 

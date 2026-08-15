@@ -88,14 +88,14 @@ public partial class Bolt : Node3D
             if (Vel.LengthSquared() > 0.001f) { var v = Vel.Normalized(); holder.Rotation = new Vector3(-Mathf.Asin(Mathf.Clamp(v.Y, -1f, 1f)), Mathf.Atan2(v.X, v.Z), 0f); }
             var ice = Game.Emissive(new Color(0.72f, 0.9f, 1f), 2.6f);
             float s = 0.6f + Radius * 1.3f;   // charge → bigger bolt
-            var shaft = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.05f * s, BottomRadius = 0.06f * s, Height = 2.4f * s, RadialSegments = 6 }, MaterialOverride = ice };
+            var shaft = new MeshInstance3D { Mesh = Vis.Cylinder(0.05f * s, 0.06f * s, 2.4f * s, 6), MaterialOverride = ice };
             shaft.RotationDegrees = new Vector3(90, 0, 0); shaft.Position = new Vector3(0, 0, -0.1f * s); holder.AddChild(shaft);
-            var head = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.2f * s, Height = 0.7f * s, RadialSegments = 4 }, MaterialOverride = ice };
+            var head = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.2f * s, 0.7f * s, 4), MaterialOverride = ice };
             head.RotationDegrees = new Vector3(-90, 0, 0); head.Position = new Vector3(0, 0, -1.55f * s); holder.AddChild(head);   // point faces forward (-Z)
             for (int i = 0; i < 3; i++)   // fletching splayed around the tail
             {
                 var pivot = new Node3D { Rotation = new Vector3(0, 0, i / 3f * Mathf.Tau) }; holder.AddChild(pivot);
-                var fin = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.03f * s, 0.4f * s, 0.45f * s) }, MaterialOverride = ice };
+                var fin = new MeshInstance3D { Mesh = Vis.Box(new Vector3(0.03f * s, 0.4f * s, 0.45f * s)), MaterialOverride = ice };
                 fin.Position = new Vector3(0.16f * s, 0f, 0.95f * s); pivot.AddChild(fin);
             }
             AddBoltLight(new Color(0.7f, 0.9f, 1f), 4.5f, 1.6f);
@@ -119,7 +119,7 @@ public partial class Bolt : Node3D
                 var nmat = Game.ElementBoltMat(pur, DamageType.Arcane);   // (NEW) shader surface (Arcane sparkle) on the same needle
                 // length tracks the hit radius so a bigger shot reads bigger, but it stays a SLENDER thorn (thin girth)
                 float len = 1.1f + Radius * 1.6f;
-                var needle = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.03f + Radius * 0.08f, Height = len }, MaterialOverride = nmat };
+                var needle = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.03f + Radius * 0.08f, len), MaterialOverride = nmat };
                 needle.RotationDegrees = new Vector3(90, 0, 0);          // lie along local -Z (forward)
                 needle.Position = new Vector3(0, 0, -Radius + len * 0.5f);   // tip at the front of the hit sphere, body trails back
                 holder.AddChild(needle);
@@ -131,7 +131,7 @@ public partial class Bolt : Node3D
                 var glowCol = new Color(0.4f, 0.85f, 0.4f);
                 float s = 0.4f + Radius * 0.9f;   // girth now tracks the hit radius so the lance matches the sphere it hits with (was ~fixed)
                 var parts = new System.Collections.Generic.List<MeshInstance3D>();
-                var shaft = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.34f * s, Height = 2.0f * s }, MaterialOverride = woodMat };
+                var shaft = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.34f * s, 2.0f * s), MaterialOverride = woodMat };
                 shaft.RotationDegrees = new Vector3(90, 0, 0);        // point along local -Z (travel)
                 shaft.Position = new Vector3(0, 0, -0.25f);
                 shaft.Transparency = 1f;                             // fades in from the muzzle
@@ -140,7 +140,7 @@ public partial class Bolt : Node3D
                 holder.AddChild(spinner);
                 for (int i = 0; i < 4; i++)   // writhing tendrils splayed around the shaft, angled toward the tail
                 {
-                    var tend = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.09f * s, Height = (1.1f + GD.Randf() * 0.5f) * s }, MaterialOverride = woodMat };
+                    var tend = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.09f * s, (1.1f + GD.Randf() * 0.5f) * s), MaterialOverride = woodMat };
                     float a = i / 4f * Mathf.Tau;
                     tend.RotationDegrees = new Vector3(60f + GD.Randf() * 15f, Mathf.RadToDeg(a), 0f);
                     tend.Position = new Vector3(Mathf.Cos(a) * 0.16f * s, Mathf.Sin(a) * 0.16f * s, (0.35f + GD.Randf() * 0.3f) * s);
@@ -149,7 +149,7 @@ public partial class Bolt : Node3D
                 }
                 for (int i = 0; i < 2; i++)   // gnarled root-nodes
                 {
-                    var knot = new MeshInstance3D { Mesh = new SphereMesh { Radius = (0.12f + GD.Randf() * 0.08f) * s, Height = 0.24f * s }, MaterialOverride = woodMat };
+                    var knot = new MeshInstance3D { Mesh = Vis.Sphere((0.12f + GD.Randf() * 0.08f) * s, 0.24f * s), MaterialOverride = woodMat };
                     float a = GD.Randf() * Mathf.Tau;
                     knot.Position = new Vector3(Mathf.Cos(a) * 0.24f * s, Mathf.Sin(a) * 0.24f * s, (0.2f - GD.Randf() * 0.7f) * s);
                     knot.Transparency = 1f;
@@ -195,12 +195,12 @@ public partial class Bolt : Node3D
                 _holyRay = true;
                 if (new Vector2(Vel.X, Vel.Z).Length() > 0.01f)
                     Vel = new Vector3(Vel.X, 0f, Vel.Z).Normalized() * Vel.Length();   // flatten to a horizontal sweep
-                var beam = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.28f, BottomRadius = 0.5f, Height = 30f } };   // slight flare, base kept clear of the ground
+                var beam = new MeshInstance3D { Mesh = Vis.Cylinder(0.28f, 0.5f, 30f) };   // slight flare, base kept clear of the ground
                 beam.MaterialOverride = Game.HolyRayMat();
                 beam.Position = new Vector3(0, 15.7f, 0);   // base sits ~0.7 above the ground so hills don't cut through the beam
                 beam.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
                 AddChild(beam);
-                var rayCore = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.5f, Height = 1.0f } };   // bright impact flare at the ground
+                var rayCore = new MeshInstance3D { Mesh = Vis.Sphere(0.5f, 1.0f) };   // bright impact flare at the ground
                 rayCore.MaterialOverride = Game.ElementBoltMat(Tint.Lerp(Colors.White, 0.7f), DamageType.Holy);
                 AddChild(rayCore);
             }
@@ -209,10 +209,10 @@ public partial class Bolt : Node3D
                 // soft light mote (primary homing mote) — a bright core wrapped in a faint halo
                 float core = 0.22f + Radius * 0.18f;
                 var hmat = Game.ElementBoltMat(Tint.Lerp(Colors.White, 0.5f), DamageType.Holy);
-                var inner = new MeshInstance3D { Mesh = new SphereMesh { Radius = core, Height = core * 2f } };
+                var inner = new MeshInstance3D { Mesh = Vis.Sphere(core, core * 2f) };
                 inner.MaterialOverride = hmat;
                 AddChild(inner);
-                var halo = new MeshInstance3D { Mesh = new SphereMesh { Radius = core * 2.1f, Height = core * 4.2f } };
+                var halo = new MeshInstance3D { Mesh = Vis.Sphere(core * 2.1f, core * 4.2f) };
                 var hm = new StandardMaterial3D
                 {
                     AlbedoColor = new Color(Tint.R, Tint.G, Tint.B, 0.25f),
@@ -230,9 +230,9 @@ public partial class Bolt : Node3D
             // shards that spin + jitter so it crackles like unstable raw magic (not a clean glowing marble). Animated in _Process.
             float vr = Radius * 0.82f + 0.12f;
             var holder = new Node3D(); AddChild(holder);
-            var core = new MeshInstance3D { Mesh = new SphereMesh { Radius = vr * 0.62f, Height = vr * 1.24f }, MaterialOverride = Game.ArcaneEnergyMat(), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+            var core = new MeshInstance3D { Mesh = Vis.Sphere(vr * 0.62f, vr * 1.24f), MaterialOverride = Game.ArcaneEnergyMat(), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
             holder.AddChild(core);
-            var halo = new MeshInstance3D { Mesh = new SphereMesh { Radius = vr * 1.25f, Height = vr * 2.5f }, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+            var halo = new MeshInstance3D { Mesh = Vis.Sphere(vr * 1.25f, vr * 2.5f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
             _arcaneHalo = new StandardMaterial3D { AlbedoColor = new Color(Tint.R, Tint.G, Tint.B, 0.28f), EmissionEnabled = true, Emission = Tint, EmissionEnergyMultiplier = 1.6f, Transparency = BaseMaterial3D.TransparencyEnum.Alpha, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, CullMode = BaseMaterial3D.CullModeEnum.Disabled };
             halo.MaterialOverride = _arcaneHalo;
             holder.AddChild(halo);
@@ -240,7 +240,7 @@ public partial class Bolt : Node3D
             var smat = Game.Emissive(Tint.Lerp(Colors.White, 0.2f), 2.4f);
             for (int i = 0; i < 5; i++)
             {
-                var spike = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = vr * 0.15f, Height = vr * (1.4f + GD.Randf() * 0.9f), RadialSegments = 4 }, MaterialOverride = smat, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+                var spike = new MeshInstance3D { Mesh = Vis.Cylinder(0f, vr * 0.15f, vr * (1.4f + GD.Randf() * 0.9f), 4), MaterialOverride = smat, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
                 spike.RotationDegrees = new Vector3(GD.Randf() * 360f, GD.Randf() * 360f, GD.Randf() * 360f);
                 _arcaneShards.AddChild(spike);
             }
@@ -260,14 +260,18 @@ public partial class Bolt : Node3D
             }
             var mi = new MeshInstance3D
             {
-                Mesh = new SphereMesh { Radius = vr, Height = vr * 2f },
+                Mesh = Vis.Sphere(vr, vr * 2f),
                 Scale = new Vector3(0.85f, 0.85f, 1.9f),   // stretch into a streak along -Z (travel)
-                MaterialOverride = Game.ElementBoltMat(Tint, DType)
+                // The BODY takes the softer worn colour; the bright head, the light and the comet trail below all keep
+                // the full one. That is the whole trick: those three are additive, where brightness IS opacity, so
+                // softening them would make the bolt thin and washed out — while the solid core is what actually reads
+                // as "neon" at full chroma. Soften the surface, never the glow.
+                MaterialOverride = Game.ElementBoltMat(DamageTypes.Surface(DType), DType)
             };
             holder.AddChild(mi);
             holder.AddChild(new MeshInstance3D
             {
-                Mesh = new SphereMesh { Radius = vr * 0.5f, Height = vr },
+                Mesh = Vis.Sphere(vr * 0.5f, vr),
                 Position = new Vector3(0, 0, -vr * 0.95f),   // sharp bright head at the front
                 MaterialOverride = Game.Emissive(Tint.Lerp(Colors.White, 0.35f), 3f),
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
@@ -379,7 +383,9 @@ public partial class Bolt : Node3D
                 if (dk > 0 && !_entRefunded) { _entRefunded = true; Src.RefundEnt(); }   // a charged detonation that scores a kill (incl. chain) refunds ONE ent
             }
             if (RadiantHeal && !_didHeal && Src != null && Game.I.NetMgr != null && Game.I.NetMgr.Active)   // (NEW) Radiant Ascension: mend allies this mote flies through, once each, then carry on to the foe behind
-                if (Game.I.NetMgr.HealAlliesNear(GlobalPosition, 1.7f, HealAmt)) _didHeal = true;
+                // A HEAL IS CONTACT: the mote mending an ally charges finishers exactly as if it had struck a foe,
+                // so a Divine flying support does not go hungry. Emission tier — one mote, one charge, once.
+                if (Game.I.NetMgr.HealAlliesNear(GlobalPosition, 1.7f, HealAmt)) { _didHeal = true; Src.ChargeFinishers(); }
             // (PERF) snapshot into a REUSED static buffer instead of allocating a fresh array every frame for every bolt
             // (a hit can kill/spawn and mutate the live list). Safe: _Process is single-threaded + non-reentrant.
             _scan.Clear(); _scan.AddRange(Game.I.Enemies);

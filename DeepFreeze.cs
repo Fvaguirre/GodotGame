@@ -20,6 +20,7 @@ public partial class DeepFreeze : Node3D
     public void Init(Player caster, Vector3 pos, float area, float dur, bool remote, bool mod = false,
                      int tier = 0, float thrustDmg = 0f, float coldDmg = 0f)
     {
+        VfxPlay.Add("fx_deep_freeze", pos, DamageTypes.Col(DamageType.Frost), area, dur);
         _caster = caster; _pos = pos; _area = area; _dur = dur; _remote = remote; _mod = mod;
         _tier = tier; _thrustDmg = thrustDmg; _coldDmg = coldDmg;
         _coldR = 3.2f + tier * 0.75f;                       // (REWORK) the cold aura each spear radiates — widens with tiers
@@ -179,7 +180,7 @@ public partial class IceSpire : Node3D
             if (d.Length() > hitR + e.Radius) continue;
             bool crit = _caster != null && _caster.RollCritPublic();
             float dmg = _thrustDmg * (crit && _caster != null ? _caster.CritMultPublic() : 1f);
-            e.Hurt(dmg, DamageType.Frost, true, crit);
+            Game.HurtCredit(e, dmg, DamageType.Frost, _caster, true, crit);
             if (!e.Dead) e.Fling(Vector3.Up * (11f + _tier * 1.2f) + d.Normalized() * 2.5f);   // punt them skyward
             if (_mod && !e.Dead)                              // Absolute Zero: the thrust flash-freezes
                 e.AddFreeze(e.FreezeThreshold * 2f, _caster != null ? _caster.FreezeThreshMul : 1f, _caster != null ? _caster.FrostDurBonus : 0f);
@@ -202,11 +203,11 @@ public partial class IceSpire : Node3D
                     if (e == null || e.Dead || !GodotObject.IsInstanceValid(e) || e.Remote) continue;
                     var d = e.GlobalPosition - GlobalPosition; d.Y = 0f;
                     if (d.Length() > _coldR + e.Radius) continue;
-                    e.Hurt(_coldDmg, DamageType.Frost, true);
+                    Game.HurtCredit(e, _coldDmg, DamageType.Frost, _caster, true);
                     e.AddFreeze((0.28f + _tier * 0.06f) * (_caster != null ? _caster.FrostDurBonus + 1f : 1f), _caster != null ? _caster.FreezeThreshMul : 1f, _caster != null ? _caster.FrostDurBonus : 0f);
                     if (_mod && e.Frozen)                        // Absolute Zero: the aura shatters frozen foes for extra tier-scaling damage
                     {
-                        e.Hurt(_coldDmg * (1.5f + _tier * 0.5f), DamageType.Frost, true);
+                        Game.HurtCredit(e, _coldDmg * (1.5f + _tier * 0.5f), DamageType.Frost, _caster, true);
                         e.ShatterInstant();
                     }
                 }

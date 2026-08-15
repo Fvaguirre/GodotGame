@@ -117,6 +117,7 @@ public partial class HauntBolt : Node3D
 
     private void Strike()
     {
+        VfxPlay.Add("fx_haunt_bolt", GlobalPosition, DamageTypes.Col(DamageType.Arcane), Radius);   // the BOLT, not the warning circle
         BuildArc();
         if (_light != null) { _light.LightColor = Arc; _light.LightEnergy = 10f; }
         if (_decal != null) _decal.Modulate = new Color(1f, 1f, 1f, 0.85f);   // flashes white on contact
@@ -139,7 +140,7 @@ public partial class HauntBolt : Node3D
             var d = e.GlobalPosition - GlobalPosition; d.Y = 0f;
             if (d.Length() > Radius + e.Radius) continue;
             e.Hurt(EnemyDmg, DamageType.Arcane, false, false);
-            if (!e.IsBoss && !e.Dead) e.Shock(EnemyStun);
+            if (!e.IsBoss && !e.Dead) e.Stun(EnemyStun);
         }
     }
 
@@ -173,7 +174,7 @@ public partial class HauntBolt : Node3D
             var up = Mathf.Abs((gb - ga).Normalized().Dot(Vector3.Up)) > 0.98f ? Vector3.Forward : Vector3.Up;
             foreach (var (t, m) in new[] { (thick * 3.2f, sheath), (thick, (Material)core) })
             {
-                var s = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(t, t, len) }, MaterialOverride = m, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+                var s = new MeshInstance3D { Mesh = Vis.Box(new Vector3(t, t, len)), MaterialOverride = m, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
                 _bolt.AddChild(s);
                 s.LookAtFromPosition(mid, gb, up);   // -Z spans a→b, so the box's Z length lies along the segment
             }

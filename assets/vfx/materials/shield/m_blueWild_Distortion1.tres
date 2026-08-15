@@ -1,0 +1,25 @@
+[gd_resource type="ShaderMaterial" load_steps=6 format=3 uid="uid://cw03qo7gvbc4d"]
+
+[ext_resource type="Shader" uid="uid://uims3i06gibv" path="res://assets/vfx/materials/shield/s_distortion_wLine.tres" id="1_0nbt5"]
+[ext_resource type="Texture2D" uid="uid://eey5buf441f7" path="res://assets/vfx/textures/shield/T_Noise_5f.png" id="2_spwo0"]
+[ext_resource type="Texture2D" uid="uid://bcow6xduxnq5m" path="res://assets/vfx/textures/shield/T_normal21_s.bmp" id="3_4h762"]
+
+[sub_resource type="Gradient" id="Gradient_tluns"]
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ebf6u"]
+gradient = SubResource("Gradient_tluns")
+fill_from = Vector2(1, 1)
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_0nbt5")
+shader_parameter/Size_Sphere = 0.25
+shader_parameter/details_scale = Vector2(1, 1)
+shader_parameter/details_velocity = Vector2(1, -0.5)
+shader_parameter/RefStrenght = 0.015
+shader_parameter/Disolver_Scale = Vector2(1, 3)
+shader_parameter/Line_Distortion_Divider = 3.0
+shader_parameter/Gradient_Line = 0.84
+shader_parameter/Normal_Distortion_Texture = ExtResource("3_4h762")
+shader_parameter/Disolver_Noise_Line = ExtResource("2_spwo0")
+shader_parameter/Gradient_Disappear = SubResource("GradientTexture2D_ebf6u")

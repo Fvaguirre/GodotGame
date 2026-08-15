@@ -19,6 +19,7 @@ public partial class Moonshard : Node3D
 
     public void Init(Vector3 pos, float size)
     {
+        VfxPlay.Add("fx_moonshard", pos, DamageTypes.Col(DamageType.Lunar), size);
         Size = size;
         _impactR   = 2.8f * size;
         _craterR   = 3.3f * size;
@@ -30,18 +31,18 @@ public partial class Moonshard : Node3D
         GlobalPosition = _ground;
         var ember = new Color(1f, 0.5f, 0.2f);
 
-        _tele = new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = _impactR * 0.88f, OuterRadius = _impactR } };
+        _tele = new MeshInstance3D { Mesh = Vis.Torus(_impactR * 0.88f, _impactR) };
         var tm = Game.Emissive(new Color(1f, 0.2f, 0.1f), 2.4f);
         tm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; tm.AlbedoColor = new Color(1f, 0.2f, 0.1f, 0.9f);
         _tele.MaterialOverride = tm; _tele.Position = new Vector3(0, 0.08f, 0); AddChild(_tele);
         // (NEW) a FILLED red danger disc under the ring so the landing zone reads clearly on the ground before impact
-        var disc = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = _impactR * 0.92f, BottomRadius = _impactR * 0.92f, Height = 0.05f } };
+        var disc = new MeshInstance3D { Mesh = Vis.Cylinder(_impactR * 0.92f, _impactR * 0.92f, 0.05f) };
         var dm = Game.Emissive(new Color(1f, 0.25f, 0.12f), 1.4f);
         dm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; dm.AlbedoColor = new Color(1f, 0.25f, 0.12f, 0.34f); dm.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
         disc.MaterialOverride = dm; disc.Position = new Vector3(0, -0.05f, 0); _tele.AddChild(disc);   // rides the ring's pulse
 
         float rs = 0.7f * size;
-        _rock = new MeshInstance3D { Mesh = new SphereMesh { Radius = rs, Height = rs * 2f, RadialSegments = 7, Rings = 5 }, MaterialOverride = Game.ToonEmissive(new Color(0.55f, 0.46f, 0.55f), 0.9f, 0.09f) };
+        _rock = new MeshInstance3D { Mesh = Vis.Sphere(rs, rs * 2f, 7, 5), MaterialOverride = Game.ToonEmissive(new Color(0.55f, 0.46f, 0.55f), 0.9f, 0.09f) };
         _rock.Position = new Vector3(0, 36f, 0); AddChild(_rock);
         _rock.AddChild(new OmniLight3D { OmniRange = 7f * size, LightColor = ember, LightEnergy = 2.6f });
         _light = new OmniLight3D { OmniRange = _impactR * 2.2f, LightColor = new Color(1f, 0.3f, 0.14f), LightEnergy = 0.6f, Position = new Vector3(0, 1f, 0) };
@@ -79,11 +80,11 @@ public partial class Moonshard : Node3D
         Game.I.SpawnPollen(_ground + Vector3.Up * 0.5f, _impactR, new Color(0.6f, 0.5f, 0.45f), 14, 1.2f, net: false);
         Game.I.Sfx?.Thunder();
 
-        _crater = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = _craterR, BottomRadius = _craterR, Height = 0.14f } };
+        _crater = new MeshInstance3D { Mesh = Vis.Cylinder(_craterR, _craterR, 0.14f) };
         var cm = Game.ToonEmissive(new Color(1f, 0.35f, 0.1f), 1.6f, 0f);
         cm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; cm.AlbedoColor = new Color(1f, 0.35f, 0.1f, 0.55f);
         _crater.MaterialOverride = cm; _crater.Position = new Vector3(0, 0.07f, 0); AddChild(_crater);
-        _crater.AddChild(new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = _craterR * 0.9f, OuterRadius = _craterR }, MaterialOverride = Game.Emissive(new Color(1f, 0.5f, 0.15f), 2.6f) });
+        _crater.AddChild(new MeshInstance3D { Mesh = Vis.Torus(_craterR * 0.9f, _craterR), MaterialOverride = Game.Emissive(new Color(1f, 0.5f, 0.15f), 2.6f) });
         var fade = _crater.CreateTween(); fade.TweenInterval(Mathf.Max(0.1f, _linger - 0.6f));
         fade.TweenProperty(cm, "albedo_color", new Color(1f, 0.35f, 0.1f, 0f), 0.6f);
         if (_light != null) _light.LightEnergy = 1.5f;

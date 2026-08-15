@@ -52,10 +52,18 @@ public partial class Pumpkin : Node3D
         _smashed = true;
         if (broadcast) Game.I?.NetMgr?.BroadcastSmashPumpkin(GlobalPosition);   // (NEW) shared prop — everyone loses this pumpkin
         Game.I?.Smashables.Remove(this);
+        // (OBJECTIVES) counted HERE because this is the one path every smash takes — a player's hit, an AoE, and an
+        // ally's break relayed through Game.SmashPumpkinAt all land on this method. The `_smashed` guard above means
+        // a pumpkin can never be counted twice.
+        if (Game.I != null) Game.I.PumpkinsSmashed++;
         Game.I?.Sfx?.CrunchAt(GlobalPosition);
 
         if (GodotObject.IsInstanceValid(_body)) _body.Visible = false;
         if (GodotObject.IsInstanceValid(_stem)) _stem.Visible = false;
+
+        // an authored composition may stand in for the whole shard shower — it is visual only, the loot and the
+        // Smashables bookkeeping above have already happened.
+        if (VfxPlay.Take("pumpkin_smash", GlobalPosition, _col, _size)) return;
 
         // pulp shards flung outward: a quick pop up-and-out, then they arc down (gravity-ish), spinning
         var pulpMat = Game.Toon(_col.Darkened(0.1f), 0.9f, 0.22f, 0f);

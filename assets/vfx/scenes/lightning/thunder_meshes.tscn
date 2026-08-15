@@ -1,0 +1,9 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://assets/vfx/meshes/lightning/thunder_meshes.glb" id="1_lfopv"]
+[ext_resource type="ArrayMesh" path="res://assets/vfx/materials/lightning/new_array_mesh.tres" id="2_0vwcx"]
+
+[node name="thunder_meshes" instance=ExtResource("1_lfopv")]
+
+[node name="Plane" parent="." index="0"]
+mesh = ExtResource("2_0vwcx")

@@ -34,6 +34,10 @@ public partial class Sfx : Node
         InitSpellSounds();
     }
 
+    // (UNWEAVING) Sfx had no _Process until the stone: SpiderSkitter's rate limit has to live in here, because a
+    // caller that can machine-gun it eventually will and no amount of mixing saves a typewriter.
+    public override void _Process(double delta) { if (_skitCd > 0f) _skitCd -= (float)delta; }
+
     public void Clink() { if (_clink != null) _clink.Play(); }
     public void Coins() { PlayOne(BuildCoins(), -3f); }   // (NEW) bright coin "ch-ching" when a chest pays out gold
     public void CritHit() { if (_crit != null) _crit.Play(); }   // (NEW) local-only crit ding (only the hitting player hears it)
@@ -93,6 +97,7 @@ public partial class Sfx : Node
     private AudioStreamWav _death, _discord, _riteWin, _riteFail;
     private AudioStreamWav _damageTick, _critPlink;              // (NEW) universal per-hit confirm; crit → satisfying plink
     private AudioStreamPlayer3D[] _hitPool; private int _hpi = 0; // dedicated spatial pool so hit ticks don't starve enemy ambience
+    private AudioStreamPlayer3D[] _stonePool; private int _spi = 0;   // (UNWEAVING) the stone's repeaters — skitter/rustle/chime fire fast enough to rotate _pool3d out from under enemy ambience
     public bool EventActive = false;     // a ritual is live → push the mix harder
 
     private void InitSpellSounds()
@@ -119,7 +124,9 @@ public partial class Sfx : Node
     {
         if (_pool == null || w == null) return;
         var p = _pool[_pi]; _pi = (_pi + 1) % _pool.Length;
-        p.Stream = w; p.VolumeDb = db; p.Play();
+        p.Stream = w; p.VolumeDb = db;
+        p.PitchScale = 1f;   // reset pitch each play — LevelReturn pitches the pool and the next Cast() would inherit it (same bug At() already fixed)
+        p.Play();
     }
 
     public void Cast(DamageType t)    { if (_cast != null) PlayOne(_cast[t], -10f); }
@@ -202,6 +209,11 @@ public partial class Sfx : Node
     // (L4D-STYLE SPAWN CUES) non-spatial stings so every warden clearly hears a special arrive — each unique
     public void TakerSpawnCue(bool net = true)  { PlayOne(BuildTakerSpawnCue(), -4f);  if (net) Game.I?.NetMgr?.BroadcastSfx((int)Snd.TakerSpawn, Vector3.Zero); }
     public void PhalanxSpawnCue(bool net = true){ PlayOne(BuildPhalanxSpawnCue(), -4f); if (net) Game.I?.NetMgr?.BroadcastSfx((int)Snd.PhalanxSpawn, Vector3.Zero); }
+    public void SorceressSpawnCue(bool net = true){ PlayOne(BuildSorceressSpawnCue(), -4f); if (net) Game.I?.NetMgr?.BroadcastSfx((int)Snd.SorceressSpawn, Vector3.Zero); }
+    public void SorceressRaise(Vector3 pos, bool net = true) { At(BuildSorceressRaise(), pos, -4f, 70f); if (net) Game.I?.NetMgr?.BroadcastSfx((int)Snd.SorceressRaise, pos); }
+    public void MarksmanSpawnCue(bool net = true){ PlayOne(BuildMarksmanSpawnCue(), -4f); if (net) Game.I?.NetMgr?.BroadcastSfx((int)Snd.MarksmanSpawn, Vector3.Zero); }
+    // his loose carries 60u+, so it gets a long MaxDistance — the twang arriving from off in the dark IS the "you were shot at" cue
+    public void BowLoose(Vector3 pos, bool net = true) { At(BuildBowLoose(), pos, -2f, 120f); if (net) Game.I?.NetMgr?.BroadcastSfx((int)Snd.BowLoose, pos); }
     public void Thud(Vector3 pos, bool net = true) { At(BuildThud(), pos, -1f, 70f); if (net) Game.I?.NetMgr?.BroadcastSfx((int)Snd.Thud, pos); }   // heavy body slamming a wall
     public void Freeze(Vector3 pos, bool net = true) { At(BuildFreeze(), pos, -5f, 55f); }        // (NEW) enemy encased in ice (crackle)
     public void IceShatter(Vector3 pos, bool net = true) { At(BuildIceShatter(), pos, -3f, 65f); }  // (NEW) ice block shatters
@@ -212,7 +224,7 @@ public partial class Sfx : Node
         p.Stream = BuildHordeScream(); p.VolumeDb = -2f; p.PitchScale = 1f; p.Play();
     }
 
-    public enum Snd { ModFrost, ModBramble, ModEmber, ModBlood, ModSpike, ModCurse, ModChime, ModHoly, ModSmite, ModPour, ModWind, ArcaneBlast, HolyLances, WindRushBy, WindSlash, RootRush, HolyRush, WitchCackle, GasHiss, ZombieGroan, ZombieDeath, ZombieAttack, ZombieExcited, ZombieScream, ZombieSnicker, TakerGrowl, TakerGrunt, TakerBone, TakerDeath, TakerLaugh, Thud, TakerSpawn, PhalanxSpawn }
+    public enum Snd { ModFrost, ModBramble, ModEmber, ModBlood, ModSpike, ModCurse, ModChime, ModHoly, ModSmite, ModPour, ModWind, ArcaneBlast, HolyLances, WindRushBy, WindSlash, RootRush, HolyRush, WitchCackle, GasHiss, ZombieGroan, ZombieDeath, ZombieAttack, ZombieExcited, ZombieScream, ZombieSnicker, TakerGrowl, TakerGrunt, TakerBone, TakerDeath, TakerLaugh, Thud, TakerSpawn, PhalanxSpawn, SorceressSpawn, SorceressRaise, MarksmanSpawn, BowLoose }
 
     // remote replay of an ally's ability sound (net:false → no re-broadcast)
     public void PlayNet(int id, Vector3 pos)
@@ -252,6 +264,10 @@ public partial class Sfx : Node
             case Snd.Thud: Thud(pos, false); break;
             case Snd.TakerSpawn: TakerSpawnCue(false); break;
             case Snd.PhalanxSpawn: PhalanxSpawnCue(false); break;
+            case Snd.SorceressSpawn: SorceressSpawnCue(false); break;
+            case Snd.SorceressRaise: SorceressRaise(pos, false); break;
+            case Snd.MarksmanSpawn: MarksmanSpawnCue(false); break;
+            case Snd.BowLoose: BowLoose(pos, false); break;
         }
     }
     private void At(AudioStreamWav w, Vector3 pos, float db, float maxDist, float pitch = 1f)
@@ -270,6 +286,260 @@ public partial class Sfx : Node
         if (w == null) return;
         var p = _hitPool[_hpi]; _hpi = (_hpi + 1) % _hitPool.Length;
         p.Stream = w; p.VolumeDb = crit ? -6f : -15f; p.MaxDistance = crit ? 62f : 46f; p.GlobalPosition = pos; p.Play();
+    }
+
+    // ================= (UNWEAVING) the Stone of Unweaving — seven sounds, all in F major =================
+    // One key for the whole prop: the four idle layers overlap constantly, and the game's ambient bed is already
+    // A-minor-ish (BuildHauntMusic), so free pitch choices WOULD beat. hum F2/C3/F3, sing A4/E5/A5 (the third and
+    // fifth above it), chime A-major pentatonic (= F6/9), pluck the F triad, motes an F pentatonic ladder.
+
+    // (UNWEAVING) Dedicated 3-voice spatial pool for the stone's repeaters, lazily built — the stone exists for 60s
+    // per boss kill, not at boot (same ??= reasoning as _stormThunder). UnitSize 3.5 (not the shared pool's 8) is
+    // the whole point: these are intimate sounds and must vanish at conversational distance.
+    private void AtStone(AudioStreamWav w, Vector3 pos, float db, float maxDist, float pitch)
+    {
+        if (w == null) return;
+        if (_stonePool == null)
+        {
+            _stonePool = new AudioStreamPlayer3D[3];
+            for (int i = 0; i < 3; i++) { _stonePool[i] = new AudioStreamPlayer3D { MaxDistance = 20f, UnitSize = 3.5f }; AddChild(_stonePool[i]); }
+        }
+        var p = _stonePool[_spi]; _spi = (_spi + 1) % _stonePool.Length;
+        p.Stream = w; p.VolumeDb = db; p.MaxDistance = maxDist; p.PitchScale = pitch; p.GlobalPosition = pos; p.Play();
+    }
+
+    // (UNWEAVING) The stone's presence — node-owned by RespecShrine at -24dB / 13u / UnitSize 2.5, so it is a
+    // property of standing AT the stone rather than of the stone existing. 4s loop; every partial and modulator
+    // completes WHOLE cycles over the loop so it wraps without a click. The noise bed is gated by an envelope that
+    // hits ZERO at both ends — noise cannot be made whole-cycle, so it has to be silent at the seam. The sines can
+    // carry a floor because whole-cycle sines are seamless at any amplitude; that split is what lets this breathe
+    // instead of drone. The thread's singing partials are FOLDED IN here rather than given their own loop: two
+    // overlapping loops on a 60s prop is exactly the drone this is built to avoid.
+    public static AudioStreamWav StoneHumStream()
+    {
+        int rate = 22050, n = (int)(rate * 4f); var s = new float[n]; var rng = new System.Random(511);
+        float a = 0f, b = 0f, lp = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)rate;
+            float env = 0.58f * (0.5f - 0.5f * Mathf.Cos(t * Tau * 0.25f))          // one slow breath per loop, zero at both seams
+                      + 0.28f * Mathf.Abs(Mathf.Sin(t * Tau * 0.75f))
+                      + 0.14f * Mathf.Abs(Mathf.Sin(t * Tau * 1.25f));              // 1:3:5 rates → the swell never repeats inside the loop
+            float shim = 0.5f + 0.5f * Mathf.Sin(t * Tau * 0.75f);
+            float tone = Mathf.Sin(t * Tau * 87f) * 0.34f + Mathf.Sin(t * Tau * 87.5f) * 0.30f   // 0.5Hz beat = the pitch wanders, so the ear never settles on it
+                       + Mathf.Sin(t * Tau * 130.5f) * 0.16f + Mathf.Sin(t * Tau * 174f) * 0.07f
+                       + Mathf.Sin(t * Tau * 1044f) * 0.02f * shim;
+            float white = (float)(rng.NextDouble() * 2 - 1);
+            a += (white - a) * 0.06f; b += (a - b) * 0.06f;                          // two poles → dull; stone breathing, not hiss
+            // the thread under tension, occasionally singing. Gates are exactly ZERO at t=0 and t=4, which is the only
+            // reason the vibrato is safe (vibrato breaks whole-cycle phase); give either gate a nonzero floor and this
+            // clicks once every four seconds. One long sing plus three short answering ones — the gaps are the point.
+            float g1 = Mathf.Max(0f, Mathf.Sin(t * Tau * 0.25f) * 1.6f - 0.75f);
+            float g2 = Mathf.Max(0f, Mathf.Sin(t * Tau * 0.75f) * 1.5f - 1.0f);
+            float vib = 1f + 0.0025f * Mathf.Sin(t * Tau * 1.5f);                     // a thread never holds a perfect pitch
+            float sing = (Mathf.Sin(t * Tau * 435f * vib) * 0.30f + Mathf.Sin(t * Tau * 652.4f) * 0.13f) * g1
+                       + Mathf.Sin(t * Tau * 870f * vib) * 0.12f * g2;
+            lp += (white - lp) * 0.30f;
+            float silk = (white - lp) * 0.03f * (g1 + g2);                            // high residue = the fibre, not a hiss
+            s[i] = (tone * (0.25f + 0.75f * env) + b * 0.22f * env + (sing + silk) * 0.72f) * 0.30f;   // 0.72 keeps the sing ~3dB under the stone, where its own loop used to sit
+        }
+        var w = Wav(s, rate); w.LoopMode = AudioStreamWav.LoopModeEnum.Forward; w.LoopBegin = 0; w.LoopEnd = n; return w;
+    }
+
+    // (UNWEAVING) The faint chime. No noise at all — at -21dB a clean partial stack stays readable where a noisy
+    // one just disappears. Long soft tail, no attack transient: it should arrive rather than strike.
+    private static AudioStreamWav BuildStoneChime()
+    {
+        int rate = 22050, n = (int)(rate * 0.75f); var s = new float[n];
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)rate;
+            float env = Mathf.Min(1f, t / 0.008f) * Mathf.Exp(-t * 3.6f);
+            float bell = Mathf.Sin(t * Tau * 659.25f) * 0.34f + Mathf.Sin(t * Tau * 1325f) * 0.14f * Mathf.Exp(-t * 5f)
+                       + Mathf.Sin(t * Tau * 1971f) * 0.06f * Mathf.Exp(-t * 8f);      // 2.01x and 2.99x — glassy, not a pure organ
+            float breath = Mathf.Sin(t * Tau * 329.6f) * 0.08f * Mathf.Exp(-t * 5f);
+            s[i] = (bell + breath) * env * 0.5f;
+        }
+        return Wav(s, rate);
+    }
+
+    private static readonly float[] ChimeSteps = { 0.6674f, 0.7492f, 0.8409f, 1f, 1.1225f };   // A-major pentatonic over the E5 build — no semitones, so no two chimes can land sour
+    private AudioStreamWav _stoneChime;
+    // (UNWEAVING) step 0..4 picks the note. Faint and rare by design: the stone stands for a full minute and a
+    // fixed cadence at a fixed pitch is what turns "magical" into "metronome". Caller randomises both.
+    public void StoneChime(Vector3 pos, int step)
+    {
+        _stoneChime ??= BuildStoneChime();
+        AtStone(_stoneChime, pos, -21f, 20f, ChimeSteps[Mathf.Clamp(step, 0, 4)]);
+    }
+
+    // (UNWEAVING) Worn felt shifting. Inverted BuildRustle: leaves want a high-pass and crackles, felt wants two
+    // low-pass poles and a body thump. Built fresh per call — it fires a few times a minute, and per-call noise
+    // variation is the whole point of a cloth sound.
+    private static AudioStreamWav BuildHatRustle()
+    {
+        int rate = 22050, n = (int)(rate * 0.30f); var s = new float[n]; var rng = new System.Random((int)GD.Randi());
+        float a = 0f, b = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)rate, k = t / 0.30f;
+            float env = Mathf.Sin(Mathf.Pi * Mathf.Clamp(k, 0f, 1f));                  // swell in/out — no attack click, cloth has no transient
+            float white = (float)(rng.NextDouble() * 2 - 1);
+            a += (white - a) * 0.16f; b += (a - b) * 0.16f;                            // dull, woolly
+            float flump = Mathf.Sin(t * Tau * Mathf.Lerp(180f, 110f, k)) * 0.16f * Mathf.Exp(-t * 9f);   // the brim's weight settling
+            s[i] = (b * 0.85f + flump) * env * 0.55f;
+        }
+        return Wav(s, rate);
+    }
+
+    // (UNWEAVING) strength 0 = an idle twitch under the brim, 1 = the hat lifting off. Louder AND lower with
+    // strength: a big movement of cloth is a deeper sound, and pitching the same wav is cheaper than two builds.
+    public void HatRustle(Vector3 pos, float strength = 1f)
+    {
+        strength = Mathf.Clamp(strength, 0f, 1f);
+        AtStone(BuildHatRustle(), pos, Mathf.Lerp(-20f, -13f, strength), 18f, Mathf.Lerp(1.14f, 0.90f, strength) + (GD.Randf() - 0.5f) * 0.08f);
+    }
+
+    // (UNWEAVING) A cluster of 2-3 tiny taps = one step of a many-legged thing. Deliberately UNPITCHED: a tap with
+    // a tone in it becomes a note, and repeated notes become a typewriter. Band-limited noise only, plus a sub-8ms
+    // thock that dies before the ear can call it a pitch.
+    private static AudioStreamWav BuildSkitter(int seed, int taps)
+    {
+        int rate = 22050, n = (int)(rate * 0.13f); var s = new float[n]; var rng = new System.Random(seed);
+        for (int k = 0; k < taps; k++)
+        {
+            float onset = k * (0.018f + (float)rng.NextDouble() * 0.022f);             // 18-40ms apart, uneven — legs are not a metronome
+            float amp = 0.55f + (float)rng.NextDouble() * 0.45f;                       // and they don't land equally hard
+            float lp = 0f;
+            for (int i = (int)(onset * rate); i < n; i++)
+            {
+                float lt = i / (float)rate - onset;
+                float env = Mathf.Exp(-lt * 260f);                                     // ~12ms: a click, never a tone
+                if (env < 0.001f) break;
+                float white = (float)(rng.NextDouble() * 2 - 1);
+                lp += (white - lp) * 0.5f;                                             // one pole — takes the glassy top off a chitin tap
+                float thock = lt < 0.008f ? Mathf.Sin(lt * Tau * 190f) * 0.12f : 0f;
+                s[i] += (lp * 0.5f + thock) * env * amp;
+            }
+        }
+        for (int i = 0; i < n; i++) s[i] = Mathf.Clamp(s[i] * 0.5f, -1f, 1f);
+        return Wav(s, rate);
+    }
+
+    private AudioStreamWav[] _skit; private int _lastSkit = -1; private float _skitCd = 0f;
+    // (UNWEAVING) Fires ~5x/sec during the descent, so every axis is randomised: which of five variants (never the
+    // same one twice), pitch over a third and a half, and volume over 4dB. The cooldown is IN HERE on purpose —
+    // a caller that machine-guns this makes it grate instantly and no amount of mixing saves it.
+    public void SpiderSkitter(Vector3 pos)
+    {
+        if (_skitCd > 0f) return;
+        _skitCd = 0.16f + GD.Randf() * 0.12f;                                          // 4-6 taps/sec, unevenly spaced
+        if (_skit == null) _skit = new[] { BuildSkitter(101, 2), BuildSkitter(202, 3), BuildSkitter(303, 2), BuildSkitter(404, 3), BuildSkitter(505, 2) };   // cached like the swarm wavs — a per-tap build is a GC storm
+        int v = (int)(GD.Randi() % 5); if (v == _lastSkit) v = (v + 1) % 5;
+        _lastSkit = v;
+        AtStone(_skit[v], pos, -26f + GD.Randf() * 4f, 12f, 0.82f + GD.Randf() * 0.46f);
+    }
+
+    // (UNWEAVING) Karplus-Strong: a delay line one period long, fed back through a two-point average. The average
+    // is a low-pass, so the highs die first and the fundamental rings on — which is what "soft pluck" means.
+    // Loop gain 0.9994 is not a fudge: at 126 samples/period that is -0.33dB per period → T60 ≈ 0.9s. At 0.99 the
+    // string would be gone in 60ms and read as a click.
+    private static AudioStreamWav BuildThreadPluck(float f)
+    {
+        int rate = 22050; float dur = 0.75f; int n = (int)(rate * dur); var s = new float[n];
+        var rng = new System.Random((int)GD.Randi());
+        int L = Mathf.Max(4, (int)(rate / f)); var d = new float[L];
+        float lp = 0f;
+        for (int k = 0; k < L; k++) { lp += ((float)(rng.NextDouble() * 2 - 1) - lp) * 0.22f; d[k] = lp; }   // low-passed excitation = a fingertip, not a plectrum
+        int p = 0;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)rate;
+            float v = (d[p] + d[(p + 1) % L]) * 0.5f * 0.9994f;
+            d[p] = v; p = (p + 1) % L;
+            float body = Mathf.Sin(t * Tau * f * 0.5f) * 0.10f * Mathf.Exp(-t * 4f);   // the stone answering under the string
+            float env = Mathf.Min(1f, t / 0.003f) * Mathf.Exp(-t * 3.2f);
+            s[i] = (v * 0.75f + body) * env * 0.7f;
+        }
+        return Wav(s, rate);
+    }
+
+    private static readonly float[] PluckNotes = { 174.61f, 220f, 261.63f };   // F3 A3 C4 — one note per slot, so an F major triad no matter which the player arms
+    // (UNWEAVING) The spider taking hold of the thread. Built fresh: it plays once per interaction, so caching
+    // buys nothing and a fresh excitation keeps two plucks in a row from being identical.
+    public void ThreadPluck(Vector3 pos, int slot) { At(BuildThreadPluck(PluckNotes[Mathf.Abs(slot) % 3]), pos, -14f, 26f); }
+
+    // (UNWEAVING) Two strands starting in unison and sliding out of tune — the growing beat IS the unravel. The
+    // shimmer RISES and thins (magic leaving); a falling shimmer is what a boss cue does, and that is the one
+    // reading this sound must not have. Nothing below 150Hz for the same reason.
+    private static AudioStreamWav BuildThreadUnravel(float f)
+    {
+        int rate = 22050; float dur = 1.25f; int n = (int)(rate * dur); var s = new float[n];
+        var rng = new System.Random((int)GD.Randi());
+        float fray = 0f, lp = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)rate, k = t / dur;
+            float slide = Mathf.Lerp(1f, 0.947f, k * k);                                // beat accelerates from 0 to ~9Hz
+            float twin = Mathf.Sin(t * Tau * f) * 0.30f + Mathf.Sin(t * Tau * f * slide) * 0.30f + Mathf.Sin(t * Tau * f * 2.01f) * 0.10f;
+            float tone = twin * Mathf.Pow(1f - k, 1.4f);                                // the tone dissolves BEFORE the tail ends — it comes apart, it doesn't stop
+            // ~9/sec rising to ~44/sec. Note this is FAR sparser than BuildRustle's 0.04/sample (880/sec): those are
+            // a hiss, these have to stay countable as individual threads snapping. Do not "correct" it upward.
+            if (rng.NextDouble() < 0.0004 + 0.0016 * k) fray = (float)(rng.NextDouble() * 2 - 1) * 0.30f;
+            fray *= 0.990f;                                                             // ~30ms per snap
+            float shim = Mathf.Sin(t * Tau * Mathf.Lerp(1900f, 3700f, k)) * 0.045f * Mathf.Max(0f, k - 0.25f) * (1f - k);
+            float white = (float)(rng.NextDouble() * 2 - 1); lp += (white - lp) * 0.09f;
+            float breath = lp * 0.12f * Mathf.Sin(Mathf.Pi * k);
+            float env = Mathf.Min(1f, t / 0.008f) * Mathf.Exp(-t * 1.5f);
+            s[i] = (tone + fray + shim + breath) * env * 0.62f;
+        }
+        return Wav(s, rate);
+    }
+
+    // (UNWEAVING) The commit. -12dB is still 9dB under the quietest combat modifier — the brief's "not bombastic"
+    // as a number. It replaced a -2dB Thunder(), which read as a boss cue on an intimate spider-and-thread beat.
+    public void ThreadUnravel(Vector3 pos, int slot) { At(BuildThreadUnravel(PluckNotes[Mathf.Abs(slot) % 3]), pos, -12f, 30f); }
+
+    // (UNWEAVING) F-major pentatonic — no semitones, so ANY prefix of the ladder lands on a consonance and a
+    // 3-level refund sounds as finished as an 8-level one.
+    private static readonly float[] LevelSteps = { 1f, 1.1225f, 1.2599f, 1.4983f, 1.6818f, 2f, 2.2449f, 2.5198f };
+    private AudioStreamWav _levelMote;
+
+    // (UNWEAVING) A refunded level flying home. Softer than BuildCritPlink (which decays at 19 and is a combat
+    // cue): this decays at 10 so consecutive motes overlap into a run instead of stuttering.
+    private static AudioStreamWav BuildLevelMote()
+    {
+        int rate = 22050, n = (int)(rate * 0.34f); var s = new float[n];
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)rate;
+            float env = Mathf.Min(1f, t / 0.004f) * Mathf.Exp(-t * 10f);
+            float bell = Mathf.Sin(t * Tau * 698.46f) * 0.42f + Mathf.Sin(t * Tau * 1396.9f) * 0.16f + Mathf.Sin(t * Tau * 2102f) * 0.07f;   // F5 + octave + a slightly sharp twelfth
+            float spark = t < 0.02f ? Mathf.Sin(t * Tau * 2793.8f) * 0.10f * (1f - t / 0.02f) : 0f;
+            s[i] = (bell + spark) * env * 0.55f;
+        }
+        return Wav(s, rate);
+    }
+
+    // (UNWEAVING) The whole ascending run, scheduled here rather than by the caller — one call site, and the
+    // 0.075s spacing against a 0.34s tail (≈4 motes ringing at once) is what makes a burst read as an arpeggio
+    // instead of a machine gun. EIGHT is a hard cap however many levels come back: past eight the run stops
+    // ascending musically, and the local pool is exactly eight voices deep so a ninth would steal the first.
+    // Rising pitch with FALLING volume = the motes read as flying away from the stone and into you. Local, not
+    // spatial: these are the player's own points coming home and a refund that fades because she strafed is broken.
+    public void LevelReturn(int count)
+    {
+        if (count <= 0) return;
+        _levelMote ??= BuildLevelMote();
+        int c = Mathf.Min(count, 8);
+        LevelMote(0);
+        for (int i = 1; i < c; i++) { int k = i; GetTree().CreateTimer(0.075f * k).Timeout += () => LevelMote(k); }
+    }
+    private void LevelMote(int k)
+    {
+        if (_pool == null || _levelMote == null) return;
+        var p = _pool[_pi]; _pi = (_pi + 1) % _pool.Length;
+        p.Stream = _levelMote; p.VolumeDb = -15f - k * 0.9f; p.PitchScale = LevelSteps[k]; p.Play();   // PlayOne is bypassed: it can't set pitch
     }
 
     private static AudioStreamWav BuildWade()
@@ -440,7 +710,9 @@ public partial class Sfx : Node
     {
         DamageType.Lunar => 523f, DamageType.Arcane => 698f, DamageType.Nature => 440f,
         DamageType.Frost => 784f, DamageType.Curse => 311f, DamageType.Holy => 880f,
-        DamageType.Ember => 392f, DamageType.Wind => 622f, _ => 466f
+        DamageType.Ember => 392f, DamageType.Wind => 622f,
+        DamageType.Fae => 1046f,   // an octave above Lunar — glassy and bright, so it never reads as the moon kit
+        _ => 466f
     };
 
     private static AudioStreamWav BuildCast(DamageType t)
@@ -1103,6 +1375,74 @@ public partial class Sfx : Node
         return Wav(s, rate);
     }
 
+    // (L4D-STYLE CUE) a sorceress arrives — a WITCHY one: a descending minor-third chime over a breathy swell, so it
+    // sits nowhere near the taker's low toll or the phalanx's brass. Airy, not heavy — she's a threat you chase, not one
+    // that runs you down.
+    private static AudioStreamWav BuildSorceressSpawnCue()
+    {
+        int rate = 22050, n = (int)(rate * 1.0f); var s = new float[n]; var rng = new System.Random(20260809);
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)rate, k = t / 1.0f;
+            float env = Mathf.Min(1f, t / 0.03f) * Mathf.Pow(1f - k, 1.3f);
+            float gliss = Mathf.Lerp(1174f, 988f, Mathf.Clamp(t / 0.55f, 0f, 1f));   // D6 falling to B5 — a small, cold sigh
+            float bell = Mathf.Sin(t * Tau * gliss) * 0.34f + Mathf.Sin(t * Tau * gliss * 2.01f) * 0.12f;
+            float breath = (float)(rng.NextDouble() * 2 - 1) * 0.10f * Mathf.Max(0f, 1f - k * 1.2f);
+            float low = Mathf.Sin(t * Tau * 146f) * 0.22f;                            // a body under it so it carries
+            s[i] = (bell + breath + low) * env * 0.72f;
+        }
+        return Wav(s, rate);
+    }
+
+    // her raise: a dry earthy knock (bone breaking soil) under a short rising shimmer
+    private static AudioStreamWav BuildSorceressRaise()
+    {
+        int rate = 22050, n = (int)(rate * 0.7f); var s = new float[n]; var rng = new System.Random((int)GD.Randi());
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)rate, k = t / 0.7f;
+            float env = Mathf.Min(1f, t / 0.01f) * Mathf.Pow(1f - k, 1.8f);
+            float thud = Mathf.Sin(t * Tau * (78f - 34f * t)) * 0.45f * Mathf.Exp(-t * 9f);
+            float grit = (float)(rng.NextDouble() * 2 - 1) * 0.30f * Mathf.Exp(-t * 12f);
+            float rise = Mathf.Sin(t * Tau * Mathf.Lerp(440f, 880f, Mathf.Clamp(t / 0.45f, 0f, 1f))) * 0.14f * Mathf.Max(0f, 1f - k);
+            s[i] = (thud + grit + rise) * env * 0.8f;
+        }
+        return Wav(s, rate);
+    }
+
+    // (L4D-STYLE CUE) a marksman takes the field — a single cold, distant BOWSTRING-tightening creak resolving into a
+    // high sustained ring, like a scope glint made audible. Thin and far-off, deliberately unlike the taker's low toll,
+    // the phalanx's brass, or the sorceress's chime.
+    private static AudioStreamWav BuildMarksmanSpawnCue()
+    {
+        int rate = 22050, n = (int)(rate * 1.0f); var s = new float[n]; var rng = new System.Random(20260810);
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)rate, k = t / 1.0f;
+            float creak = (float)(rng.NextDouble() * 2 - 1) * 0.22f * Mathf.Max(0f, 1f - t / 0.28f);   // the draw
+            float creakEnv = Mathf.Sin(t * Tau * (40f + 90f * t)) * 0.16f * Mathf.Max(0f, 1f - t / 0.3f);
+            float ringIn = Mathf.Clamp((t - 0.22f) / 0.12f, 0f, 1f);
+            float ring = (Mathf.Sin(t * Tau * 1568f) * 0.24f + Mathf.Sin(t * Tau * 2350f) * 0.09f) * ringIn * Mathf.Pow(1f - k, 1.5f);
+            s[i] = (creak + creakEnv + ring) * 0.78f;
+        }
+        return Wav(s, rate);
+    }
+
+    // the loose: a hard string SNAP with the arrow's departing hiss trailing off it
+    private static AudioStreamWav BuildBowLoose()
+    {
+        int rate = 22050, n = (int)(rate * 0.45f); var s = new float[n]; var rng = new System.Random((int)GD.Randi());
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)rate;
+            float snap = Mathf.Sin(t * Tau * (220f - 140f * t)) * 0.5f * Mathf.Exp(-t * 26f);
+            float thwack = (float)(rng.NextDouble() * 2 - 1) * 0.42f * Mathf.Exp(-t * 40f);
+            float hiss = (float)(rng.NextDouble() * 2 - 1) * 0.14f * Mathf.Max(0f, 1f - t / 0.45f) * Mathf.Min(1f, t / 0.02f);
+            s[i] = (snap + thwack + hiss) * 0.85f;
+        }
+        return Wav(s, rate);
+    }
+
     private static AudioStreamWav BuildTakerGrunt()   // short deep grunt
     {
         int rate = 22050, n = (int)(rate * 0.5f); var s = new float[n]; var rng = new System.Random((int)GD.Randi());
@@ -1191,6 +1531,7 @@ public partial class Sfx : Node
             DamageType.Holy => 1175f,
             DamageType.Ember => 440f,
             DamageType.Wind => 740f,
+            DamageType.Fae => 1319f,   // highest chime in the set — thin and glassy, like a struck faerie bell
             _ => 392f,
         };
         int rate = 22050, n = (int)(rate * 0.55f);

@@ -85,7 +85,7 @@ public partial class HolyGround : Node3D
                 if (Inside(e.GlobalPosition, e.Radius, rl))
                 {
                     _sweptHit.Add(e);
-                    e.Hurt(SweepDmg, DamageType.Holy, true, SweepCrit);
+                    Game.HurtCredit(e, SweepDmg, DamageType.Holy, Caster, true, SweepCrit);
                     if (Caster != null)
                     {
                         Caster.OnHitDirect(e, e.Dead, SweepDmg, DamageType.Holy);
@@ -118,14 +118,17 @@ public partial class HolyGround : Node3D
             foreach (var e in g.Enemies.ToArray())   // lingering light sear within the swept-so-far length
             {
                 if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) continue;
-                if (Inside(e.GlobalPosition, e.Radius, rl)) { e.Hurt(EnemyDmg * 0.25f, DamageType.Holy, true); touched = true; }
+                if (Inside(e.GlobalPosition, e.Radius, rl)) { Game.HurtCredit(e, EnemyDmg * 0.25f, DamageType.Holy, Caster, true); touched = true; }
             }
             g.DamageWorld(healMid, Mathf.Max(HalfW, rl * 0.5f), EnemyDmg * 0.25f);   // (NEW) the holy charge breaks props under its strip
             var p = g.Player;
             if (p != null && Inside(p.GlobalPosition, 0.5f, rl) && p.Hp < p.S.MaxHp) { p.Heal(HealPerSec * 0.25f); touched = true; }   // heal self only if hurt
             if (p != null && p.HealOwnMinions(HealPerSec * 0.25f)) touched = true;   // heal minions only if any were hurt
-            g.NetMgr?.HealAlliesNear(healMid, Mathf.Max(HalfW, rl * 0.5f), HealPerSec * 0.25f);   // this self-credits combo iff it heals an ally
-            if (touched) p?.ComboFromDot();   // (NEW) credit only on a real sear/self/minion heal — not for empty ground
+            if (g.NetMgr != null && g.NetMgr.HealAlliesNear(healMid, Mathf.Max(HalfW, rl * 0.5f), HealPerSec * 0.25f)) touched = true;   // this self-credits combo iff it heals an ally
+            // (NEW) credit only on a real sear/self/minion heal — not for empty ground. `touched` is set by the sear
+            // AND by every heal, so a Divine consecrating ground for a hurt ally charges exactly as if she'd hit
+            // something. The strip is a PLACED source, so it pays on the shared once-a-second budget.
+            if (touched) { p?.ComboFromDot(); p?.ChargePersistent(); }
         }
 
         if (!sweeping && Dur <= 0f) QueueFree();

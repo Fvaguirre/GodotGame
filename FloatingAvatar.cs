@@ -8,14 +8,78 @@ using Godot;
 public partial class FloatingAvatar : Node3D
 {
     private Node3D _rig, _hat, _head, _handL, _handR, _hairPivot;
+    private string _armKind = ""; private float _armT, _armDur;   // FP cast pose mirrored onto the tp3 hands
     private float _hairSwX, _hairSwZ, _hairVX, _hairVZ;   // lagged-spring state for the flowing hair (fake physics)
     private float _t, _fire, _charge;
     private Color _col;
-    private Node3D _orb;
     private float _handBaseY = 0.82f, _hatBaseY = 1.72f, _headBaseY = 1.63f;
     private float _headX = -0.05f;   // the robe's baked centre sits left of X=0, so the head read shifted RIGHT — nudge the head/hat/neck back to the robe's visual centre
 
     public void SetCast(float fire, float charge) { _fire = fire; _charge = charge; }
+
+    // (NEW) the FIRST-PERSON cast poses, mirrored onto the tp3 hands. Player.SetArm already names every cast pose and
+    // broadcasts it for MP; the floating avatar simply never listened, so in third person her hands idled through every
+    // spell she threw. Each kind maps to a hand offset + rotation; unknown kinds fall through to a generic forward push
+    // rather than doing nothing, so a new ability is never silently poseless.
+    // (GLAMOUR) turn this avatar into an ILLUSION of the witch: every surface becomes a translucent, self-lit wash of
+    // the element colour. Built as a post-pass over the finished body rather than a Build() variant, because the whole
+    // point is that it is the SAME avatar — an illusion that is modelled differently is just a different character.
+    // Without this the dust-copies rendered in the avatar's stock desaturated SLATE robe and read as physical bodies.
+    public void MakeIllusion(Color col)
+    {
+        var ghost = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(col.R, col.G, col.B, 0.30f),
+            EmissionEnabled = true, Emission = col, EmissionEnergyMultiplier = 0.9f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            DisableReceiveShadows = true,
+            RimEnabled = true, Rim = 1f, RimTint = 0.6f,
+        };
+        ghost.RenderPriority = 4;
+        Ghostify(this, ghost);
+    }
+
+    private static void Ghostify(Node n, StandardMaterial3D mat)
+    {
+        if (n is MeshInstance3D mi)
+        {
+            mi.MaterialOverride = mat;
+            mi.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;   // an illusion casts no shadow — that is the tell
+        }
+        foreach (var c in n.GetChildren()) Ghostify(c, mat);
+    }
+
+    public void PlayArm(string kind, float dur) { _armKind = kind; _armT = 0f; _armDur = Mathf.Max(0.05f, dur); }
+
+    // returns (offset, euler-degrees) for the RIGHT hand at progress p (0..1); left mirrors on X
+    private (Vector3, Vector3) ArmPose(string kind, float p)
+    {
+        // one shared arc: punch out fast, ease back. Every pose rides it so timing reads consistently across spells.
+        float k = p < 0.35f ? (p / 0.35f) : 1f - (p - 0.35f) / 0.65f;
+        k = Mathf.Clamp(k, 0f, 1f);
+        k = k * k * (3f - 2f * k);   // smoothstep
+        switch (kind)
+        {
+            case "thrust":   return (new Vector3(0, 0, 0.42f * k), new Vector3(-38f * k, 0, 0));
+            case "flick":    return (new Vector3(0.10f * k, 0.10f * k, 0.20f * k), new Vector3(-16f * k, -28f * k, 24f * k));
+            case "slam":
+            case "crush":    return (new Vector3(0, -0.34f * k, 0.16f * k), new Vector3(52f * k, 0, 0));
+            case "raise":
+            case "conjure":  return (new Vector3(0, 0.40f * k, -0.06f * k), new Vector3(-64f * k, 0, 0));
+            case "together":
+            case "channel":  return (new Vector3(-0.16f * k, 0.10f * k, 0.22f * k), new Vector3(-26f * k, 0, 0));
+            case "palmsup":  return (new Vector3(0.05f * k, 0.16f * k, 0.10f * k), new Vector3(-74f * k, 0, 0));
+            case "ward":     return (new Vector3(0, 0.12f * k, 0.30f * k), new Vector3(-84f * k, 0, 0));
+            case "draw":     return (new Vector3(0, 0.06f * k, -0.30f * k), new Vector3(16f * k, 22f * k, 0));
+            case "barrage":  return (new Vector3(0.06f * k, 0.04f * k, 0.34f * k), new Vector3(-30f * k, 0, 0));
+            case "flame":
+            case "flare":    return (new Vector3(0.04f * k, 0.06f * k, 0.36f * k), new Vector3(-44f * k, 0, 0));
+            case "grdpunch": return (new Vector3(0, -0.22f * k, 0.30f * k), new Vector3(30f * k, 0, 0));
+            default:         return (new Vector3(0, 0.04f * k, 0.28f * k), new Vector3(-30f * k, 0, 0));
+        }
+    }
 
     public void Build(int witchIdx)
     {
@@ -29,7 +93,6 @@ public partial class FloatingAvatar : Node3D
         var dressMat = Vis.Painterly(dressCol, rough: 0.96f, roughVar: 0.22f, macroValue: 0.2f, macroHue: 0.05f, macroScale: 0.7f, detailScale: 4.5f, detailValue: 0.18f);   // matte, cloth value-drift, low hue variation (grey)
         var feltMat = Vis.Painterly(felt, rough: 0.96f, roughVar: 0.14f, macroValue: 0.16f, macroHue: 0.03f, macroScale: 0.9f, detailScale: 5f, detailValue: 0.13f);
         var headMat = Vis.Painterly(headCol, rough: 0.7f, roughVar: 0.1f, macroValue: 0.06f, macroHue: 0.02f, macroScale: 1.0f, fresnel: 1.0f, fresnelCol: _col);   // faint element FRESNEL rim so the dark head still has a silhouette
-        var glowMat = Vis.Painterly(_col, rough: 0.55f, macroValue: 0.1f, emission: _col, emissionEnergy: 1.3f, emissionThreshold: 0.45f);   // held HERO orb — element hue survives the bloom
         // eyes: bright ELEMENT colour shining out of the black face
         Color eyeCol = _col.Lerp(Colors.White, 0.16f);   // luminous but clearly the DAMAGE hue, not blown white
         var eyeMat = Vis.Painterly(eyeCol, rough: 0.45f, macroValue: 0.04f, emission: eyeCol, emissionEnergy: 0.6f, emissionThreshold: 0.4f);   // soft teal almond glow (critic: was pure-white starburst)
@@ -99,9 +162,9 @@ public partial class FloatingAvatar : Node3D
         _handL = BuildHand(-1); _handL.Position = new Vector3(-handAnchorR.X, handAnchorR.Y, handAnchorR.Z); _rig.AddChild(_handL);
         _handR = BuildHand(1); _handR.Position = handAnchorR; _rig.AddChild(_handR);
 
-        // ---- held FOCUS ORB — the hero element beacon, gripped between the hands ----
-        _orb = new Node3D { Position = orbPos }; _rig.AddChild(_orb);
-        var orb = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.19f, Height = 0.38f }, MaterialOverride = glowMat }; _orb.AddChild(orb);
+        // (REMOVED) the held focus orb. It was a plain emissive UV-sphere floating in front of every witch — the exact
+        // "every effect is a glowing sphere" look VISUAL_DIRECTION.md rules out, and it read as a prop she was carrying
+        // rather than as magic. The hands now hold the pose themselves and the cast poses do the talking.
     }
 
     // A chunky gloved hand GRIPPING the orb from one side. `side` = -1 (left) / +1 (right) → mirror via node Scale.X.
@@ -218,8 +281,23 @@ public partial class FloatingAvatar : Node3D
             _hairVZ += (tgtRoll - _hairSwZ) * 55f * dt; _hairVZ *= Mathf.Exp(-7f * dt); _hairSwZ += _hairVZ * dt;
             _hairPivot.RotationDegrees = new Vector3(_hairSwX, 0, _hairSwZ);
         }
-        if (_handL != null) _handL.Position = new Vector3(-0.29f, _handBaseY + 0.08f + bob * 0.5f + stride * move * 0.05f, 0.45f + castFwd);
-        if (_handR != null) _handR.Position = new Vector3(0.29f, _handBaseY + 0.08f + bob * 0.5f - stride * move * 0.05f, 0.45f + castFwd);
-        if (_orb != null) { _orb.Position = new Vector3(0, _handBaseY + 0.10f + bob * 0.5f + Mathf.Sin(_t * 3f) * 0.02f, 0.42f + castFwd); _orb.Scale = Vector3.One * (0.85f + _charge * 0.35f + Mathf.Sin(_t * 4f) * 0.04f); }
+        // cast pose rides ON TOP of the idle/stride hand motion, so a spell never freezes the float
+        Vector3 po = Vector3.Zero, pr = Vector3.Zero;
+        if (_armDur > 0f)
+        {
+            _armT += dt;
+            if (_armT >= _armDur) { _armDur = 0f; _armKind = ""; }
+            else { var (o, r) = ArmPose(_armKind, _armT / _armDur); po = o; pr = r; }
+        }
+        if (_handL != null)
+        {
+            _handL.Position = new Vector3(-0.29f - po.X, _handBaseY + 0.08f + bob * 0.5f + stride * move * 0.05f + po.Y, 0.45f + castFwd + po.Z);
+            _handL.RotationDegrees = new Vector3(pr.X, -pr.Y, -pr.Z);
+        }
+        if (_handR != null)
+        {
+            _handR.Position = new Vector3(0.29f + po.X, _handBaseY + 0.08f + bob * 0.5f - stride * move * 0.05f + po.Y, 0.45f + castFwd + po.Z);
+            _handR.RotationDegrees = pr;
+        }
     }
 }

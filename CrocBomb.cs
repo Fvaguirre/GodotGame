@@ -16,7 +16,7 @@ public partial class CrocBomb : Node3D
     {
         _from = from; _to = to; _dmg = dmg; _radius = Mathf.Max(2f, radius); Remote = remote;
         GlobalPosition = from;
-        _bomb = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.42f, Height = 0.84f }, MaterialOverride = Game.ToonEmissive(new Color(0.32f, 0.8f, 0.28f), 0.9f) };
+        _bomb = new MeshInstance3D { Mesh = Vis.Sphere(0.42f, 0.84f), MaterialOverride = Game.ToonEmissive(new Color(0.32f, 0.8f, 0.28f), 0.9f) };
         AddChild(_bomb);
         AddChild(new OmniLight3D { OmniRange = 4.5f, LightColor = new Color(0.45f, 1f, 0.35f), LightEnergy = 1.4f });
     }
@@ -57,7 +57,7 @@ public partial class CrocBomb : Node3D
     {
         _landed = true; GlobalPosition = _to;
         var col = new Color(0.4f, 0.95f, 0.3f);   // green telegraph
-        _tele = new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = _radius * 0.85f, OuterRadius = _radius } };
+        _tele = new MeshInstance3D { Mesh = Vis.Torus(_radius * 0.85f, _radius) };
         var tm = Game.Emissive(col, 2f); tm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; tm.AlbedoColor = new Color(col.R, col.G, col.B, 0.8f);
         _tele.MaterialOverride = tm; _tele.Position = new Vector3(0, 0.1f, 0); AddChild(_tele);
     }
@@ -66,10 +66,11 @@ public partial class CrocBomb : Node3D
     {
         if (_blown) return;
         _blown = true; _landed = true;
+        VfxPlay.Add("fx_croc_bomb", GlobalPosition, DamageTypes.Col(DamageType.Nature), _radius);   // the blast belongs to the DETONATION, not to the moment this was created
         if (!Remote) Game.I.NetMgr?.HurtPlayersIn(GlobalPosition, _radius, _dmg);   // enemy attack — damages players (host-authoritative)
         var green = new Color(0.4f, 0.98f, 0.32f);
         Game.I.VfxRing(GlobalPosition, green, _radius * 1.4f, 0.45f);
-        var flash = new MeshInstance3D { Mesh = new SphereMesh { Radius = _radius * 0.5f, Height = _radius }, MaterialOverride = Game.Emissive(green, 3.2f) };
+        var flash = new MeshInstance3D { Mesh = Vis.Sphere(_radius * 0.5f, _radius), MaterialOverride = Game.Emissive(green, 3.2f) };
         Game.I.AddChild(flash); flash.GlobalPosition = GlobalPosition + Vector3.Up * 0.4f;
         if (flash.MaterialOverride is StandardMaterial3D fm)
         {

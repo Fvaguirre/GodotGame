@@ -5,7 +5,11 @@ using Godot;
 // Granted by a FinCard (Upgrade.cs), equipped via Player.EquipFinisher, and EXECUTED in the big
 // switch in Player.ExecuteFinisher (each case calls a Fin* method + an arm pose). To add one:
 // extend this enum + FinMeta, add the execution case in Player, add a FinCard Def in UpgradePool.
-public enum FinType { Wave, Beam, Volley, Fullmod, Heal, Root, Swarm, HexField, Crescendo, Halo, Lance, BloodNova, CrimsonRush, BloodCurse, PoisonField, SeedMine, ThornSkin, Updraft, WindRush, WindSlice, IceSpike, FrostVault, FrostWalls, SoulReap, HexChains, DoomSigil, FireWall, Fireball, EmberFervor, LunarNova, CrescentStorm, ArcaneBlink, ArcaneBlast, DanseMacabre, Rout, CurtainCall }   // ArcaneBlink/ArcaneBlast = Arcane; DanseMacabre/Rout/CurtainCall = the Doom kit (NEW)
+// RETIRED / UNOBTAINABLE members: Fullmod ("Witching Hour") and HexField ("Witch's Hollow"). Both survive here and in
+// Player.ExecuteFinisher ONLY for save/state compatibility — no roll path, vendor or card can grant either one. Treat
+// any code they touch as dead when reasoning about balance: e.g. FinFull is the sole remaining reader of S.Pierce
+// outside the bolt witches, and it can never actually fire.
+public enum FinType { Wave, Beam, Volley, Fullmod, Heal, Root, Swarm, HexField, Crescendo, Halo, Lance, BloodNova, CrimsonRush, BloodCurse, PoisonField, SeedMine, ThornSkin, Updraft, WindRush, WindSlice, IceSpike, FrostVault, FrostWalls, SoulReap, HexChains, DoomSigil, FireWall, Fireball, EmberFervor, LunarNova, CrescentStorm, ArcaneBlink, ArcaneBlast, DanseMacabre, Rout, CurtainCall, FaeSkip, FairyRing, WispRoad }   // ArcaneBlink/ArcaneBlast = Arcane; DanseMacabre/Rout/CurtainCall = the Doom kit; FaeSkip/FairyRing/WispRoad = the FAE school. APPEND ONLY — these are serialized by value.
 
 public static class FinMeta
 {
@@ -13,7 +17,7 @@ public static class FinMeta
         FinType.Wave => "Hex Pulse",
         FinType.Beam => "Spelllance",
         FinType.Volley => "Spellstorm",
-        FinType.Fullmod => "Witching Hour",
+        FinType.Fullmod => "Witching Hour",   // RETIRED — UNOBTAINABLE. Never converted to the stack-driven upgrade tree, so every roll path (gated on AbilityUpg.IsFin) skips it, UpgradePool.BuildScrollOffer excludes it, and its card def is gone. Kept only for save/state compat. Do NOT reason about it as a live ability.
         FinType.Heal => "Mending Grove",
         FinType.Root => "Snare Verse",
         FinType.Swarm => "Coven Swarm",
@@ -46,6 +50,9 @@ public static class FinMeta
         FinType.DanseMacabre => "Danse Macabre",
         FinType.Rout => "Rout",
         FinType.CurtainCall => "Curtain Call",
+        FinType.FaeSkip => "Fae Skip",
+        FinType.FairyRing => "Fairy Ring",
+        FinType.WispRoad => "Wisp Road",
         _ => "?" };
 
     public static bool Passive(FinType t) => t == FinType.Crescendo;   // no key-press, but still occupies a slot
@@ -55,7 +62,7 @@ public static class FinMeta
         FinType.Wave => "A ring of hexing force pulses outward, damaging and cursing everything around you.",
         FinType.Beam => "Channels a piercing lance of arcane energy straight ahead for a few seconds.",
         FinType.Volley => "Looses a storm of aimed bolts at the nearest foes.",
-        FinType.Fullmod => "Fires a full-power charged cast carrying every charge-modifier you own at once.",
+        FinType.Fullmod => "Fires a full-power charged cast carrying every charge-modifier you own at once.",   // (RETIRED — unobtainable, see FinMeta.Name)
         FinType.Heal => "Grows a mending grove at your feet — heals you over time and sears foes inside it.",
         FinType.Root => "Roots every nearby enemy in place and deals a burst of Nature damage.",
         FinType.Swarm => "Summons a swarm of homing spectral bolts that chase down foes.",
@@ -85,9 +92,15 @@ public static class FinMeta
         FinType.CrescentStorm => "Looses a storm of homing crescent blades that arc out and scythe through nearby foes.",
         FinType.ArcaneBlink => "Blink the way you're moving in a flash of raw arcane (reach grows with rarity, ~9→23u). An arcane rift erupts where you left AND where you land, detonating a moment later for area damage.",
         FinType.ArcaneBlast => "Unleash a wide torrent of raw arcane straight ahead — hits everything in a broad line and hurls them back.",
-        FinType.DanseMacabre => "Aimed where you're looking: everything in the area is doomed, and every doomed foe turns on whoever is nearest and beats it with its own attacks. The blows they land feed their victims' Doom.",
+        FinType.DanseMacabre => "Aimed where you're looking: everything in the area is doomed, and a FEW of them turn on whoever is nearest and beat it with their own attacks. The blows they land feed their victims' Doom. Ballroom widens it and takes one more dancer.",
         FinType.Rout => "Dooms everything around you and sends it fleeing in a panic. Little damage — you're buying room, and a fleeing foe detonates inside its own pack.",
         FinType.CurtainCall => "A cone of dread: the heaviest Doom load in the kit, and doomed foes drop to their knees, held in place and taking amplified damage.",
+        FinType.FairyRing => "Calls a circle of six fae guardians to orbit you. Each one strikes a single foe and winks out, and each carries a chance to leave an instance of Wild Magic behind. They are summoned spirits, not your own — the Fae witch's court keeps orbiting alongside them, untouched.",
+        // KEYWORDS: capitalised names matching StatusReg light up in card text and can be hovered for a definition.
+        // Only write one where the ability really applies it — Fae Skip's ring deals Fae damage over time, which is
+        // NOT the Ember "Burning" keyword, so that stays lowercase prose.
+        FinType.WispRoad => "A lantern-wisp wanders off ahead of you, laying a glowing road behind it. Wardens who run the road are Hasted and Warded, for a moment after they leave it too. Whatever the wisp brushes past pays a tithe of its own health and takes an instance of Wild Magic.",
+        FinType.FaeSkip => "Skips a faelight across the ground — it passes THROUGH foes, and each of its 2 bounces leaves a fae ring that leaves enemies badly Slowed, burns them slowly, and feeds allies mana. On the last bounce everything it struck is dragged in, then a pillar of fae light erupts.",
         _ => "" };
 
     public static DamageType DType(FinType t) => t switch {
@@ -127,6 +140,9 @@ public static class FinMeta
         FinType.CrescentStorm => DamageType.Lunar,
         FinType.ArcaneBlink => DamageType.Arcane,
         FinType.ArcaneBlast => DamageType.Arcane,
+        FinType.FaeSkip => DamageType.Fae,
+        FinType.FairyRing => DamageType.Fae,
+        FinType.WispRoad => DamageType.Fae,
         _ => DamageType.Arcane };
 
     public static Color Col(FinType t) => DamageTypes.Col(DType(t));
@@ -146,4 +162,11 @@ public class FinisherSlot
     public float NotReadyFlash = 0f;   // >0 briefly when you press its key while it's still charging
     public int[] Stat = new int[3];   // (OVERHAUL) per-ability upgrade tree: 3 stat paths, each stacks 0-4
     public int[] Evo = new int[2];    // 2 evolutions, each stacks 0-4 (unlock → amplify)
+    // (MASTERY) once all five paths are maxed the ability stops being offered — Mastery is what keeps it growing after
+    // that. It rides on top of the three STAT paths, so it automatically scales whatever THIS ability's stats govern
+    // (damage / radius / duration / Doom / fling / count …) with no per-ability table to author or keep in sync.
+    // Deliberately NOT applied to the evolutions: those are unlock-then-amplify gates, and pushing one past its cap
+    // could re-trigger a spawn rather than strengthen it.
+    public int Mastery = 0;
+    public int SVal(int i) => (i >= 0 && i < 3 ? Stat[i] : 0) + Mastery;
 }

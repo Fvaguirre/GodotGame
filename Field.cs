@@ -37,6 +37,11 @@ public partial class GroundField : Node3D
     public bool HealAllies = false;    // also heal nearby ally avatars over the network (rez beam)
     public bool Cleanse = false;       // (LUNAR LIGHT) purge negative statuses off any player standing inside (each machine, its own player)
     public bool SpeedBoost = false;    // (WIND RUSH) a wind area — any player standing inside gets ×3 move speed (each machine, its own player)
+    // (FAESKIP) >0 = mana/sec granted to any warden standing inside, on each machine for its own player. This is the
+    // FIRST time-based mana regen in the game — the economy is otherwise "S.ManaGain per hit" — so it is deliberately
+    // small (0.2 = exactly one normal hit's worth per second) and it does NOT STACK: three overlapping FaeSkip fields
+    // grant the strongest one, not the sum, or standing in the overlap would be worth 3x a whole build's mana income.
+    public float AllyMana = 0f;
     private bool _announced = false;
     private float _bloodTick = 0f;
     private float _poiTick = 0f;
@@ -52,6 +57,7 @@ public partial class GroundField : Node3D
     public override void _Ready()
     {
         if (!Remote) Radius *= Game.I?.Player?.S.SpellArea ?? 1f;   // owner scales; ghosts already receive the scaled radius
+        if (!Remote) Dur *= Game.I?.Player?.S.SpellDur ?? 1f;      // …and the same for how long it lingers
         var col = Tint;
         _baseCol = col;
         // (NEW) a decal projected straight down onto the terrain — conforms to hills, so it can't clip like the old flat disc.
@@ -69,9 +75,11 @@ public partial class GroundField : Node3D
         {
             // an actual shaft of moonlight beaming straight down into the circle
             var shaft = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = Radius * 0.55f, BottomRadius = Radius * 0.95f, Height = 16f } };
-            var sm = Game.Emissive(col, 0.9f);
+            // The shaft is atmosphere, not a light source: it must read as a volume you can SEE THROUGH. Was
+            // emission 0.9 / alpha 0.12, which stacked into a solid coloured cylinder over everything standing in it.
+            var sm = Game.Emissive(col, 0.45f);
             sm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
-            var scol = sm.AlbedoColor; scol.A = 0.12f; sm.AlbedoColor = scol;
+            var scol = sm.AlbedoColor; scol.A = 0.06f; sm.AlbedoColor = scol;
             sm.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
             shaft.MaterialOverride = sm;
             shaft.Position = new Vector3(0, 8f, 0);
@@ -79,12 +87,19 @@ public partial class GroundField : Node3D
 
             var down = new SpotLight3D
             {
-                SpotRange = 18f, SpotAngle = 32f, LightColor = col, LightEnergy = 3.0f,
+                SpotRange = 18f, SpotAngle = 32f, LightColor = col, LightEnergy = 1.0f,   // was 3.0 — THIS is what bathed everything inside in the colour
                 Position = new Vector3(0, 15f, 0), RotationDegrees = new Vector3(-90, 0, 0)
             };
             AddChild(down);
-            AddChild(new OmniLight3D { OmniRange = Radius * 2.5f, LightColor = col, LightEnergy = 1.2f, Position = new Vector3(0, 1.5f, 0) });
+            AddChild(new OmniLight3D { OmniRange = Radius * 2.5f, LightColor = col, LightEnergy = 0.45f, Position = new Vector3(0, 1.5f, 0) });   // was 1.2 — a tint on the ground, not a floodlight
         }
+
+        // (NEW) the authored per-ELEMENT field look. Every lingering field in the game is a GroundField with one of
+        // three shapes recoloured by TintColor, which is why they all read as the same puddle; this is the one hook
+        // that lets Ember/Nature/Blood/... each have their own body. ATTACHED, not fired: fields persist, and some of
+        // them move (Follow for Wellspring, Creep for Miasma), so a one-shot would be left behind. Parented to this
+        // node, so QueueFree at the end of Dur takes the VFX with it — no explicit teardown needed.
+        VfxPlay.Attach($"field_{DType}", this, col, Radius);
     }
 
     public override void _Process(double delta)
@@ -94,16 +109,22 @@ public partial class GroundField : Node3D
         _t += dt;
 
         // (LUNAR LIGHT / WIND RUSH) these run on EVERY machine for ITS OWN local player (before the Remote-visual return)
-        if (Cleanse || SpeedBoost)
+        if (Cleanse || SpeedBoost || AllyMana > 0f)
         {
             var lp = Game.I.Player;
             if (lp != null && !lp.Downed && Flat(lp.GlobalPosition) < Radius)
             {
                 if (Cleanse) lp.CleanseNegative();
                 if (SpeedBoost) lp.WindZoneT = 0.25f;   // refreshed while inside → ×3 speed; decays fast once you leave
+                // (FAESKIP) NOT AddMana here: overlapping fields would each pay out. Bid the rate into a per-frame
+                // high-water mark on the player and let HIM grant it once, so the overlap of all three is still 0.2/s.
+                if (AllyMana > 0f) lp.BidFieldMana(AllyMana);
             }
         }
 
+        // (MP) EVERYTHING BELOW THIS LINE IS OWNER-ONLY, and the credit calls further down rely on it: they credit
+        // Game.I.Player (the LOCAL witch) rather than Src, which is only correct because a ghost never gets here.
+        // If ghost fields are ever given damage, allies will start charging each other's finishers.
         if (Remote)   // client copy: just the visual + lifetime
         {
             float rfade = Mathf.Clamp(Dur - _t, 0, 1);
@@ -116,7 +137,7 @@ public partial class GroundField : Node3D
         {
             _announced = true;
             GlobalPosition = new Vector3(GlobalPosition.X, Game.I.SurfaceHeight(GlobalPosition, 1e9f) + 0.05f, GlobalPosition.Z);   // sit on the (now hilly) terrain instead of clipping through it (NEW)
-            Game.I.NetMgr?.BroadcastField((int)Type, GlobalPosition, Radius, Dur, Beam, Tint, (int)DType);
+            Game.I.NetMgr?.BroadcastField((int)Type, GlobalPosition, Radius, Dur, Beam, Tint, (int)DType, AllyMana, Cleanse);
         }
 
         if (Follow && Src != null && GodotObject.IsInstanceValid(Src))   // (OVERHAUL) Wellspring: the grove trails the caster
@@ -139,18 +160,23 @@ public partial class GroundField : Node3D
         if (Type == FieldType.Heal)
         {
             var p = Game.I.Player;
+            // A HEAL IS CONTACT. A support witch parked on a mending field is playing the game as hard as anyone
+            // shooting, so it charges finishers on the same persistent budget the damaging branch uses — but only on
+            // a tick that actually mended someone, never for a field sitting on untouched ground.
+            bool mended = false;
             if (p != null && Flat(p.GlobalPosition) < Radius)
-                p.Heal(Power * dt);
+            { if (p.Hp < p.S.MaxHp) mended = true; p.Heal(Power * dt); }
             if (Src != null && GodotObject.IsInstanceValid(Src) && Src.VerdantWitch)   // friendly heal mends the witch's ents
                 foreach (var t in Src.Ents)
-                    if (t != null && GodotObject.IsInstanceValid(t) && Flat(t.GlobalPosition) < Radius) t.Heal(Power * dt);
-            if (HealAllies) Game.I.NetMgr?.HealAlliesNear(GlobalPosition, Radius, Power * dt);
+                    if (t != null && GodotObject.IsInstanceValid(t) && Flat(t.GlobalPosition) < Radius) { t.Heal(Power * dt); mended = true; }
+            if (HealAllies && Game.I.NetMgr != null && Game.I.NetMgr.HealAlliesNear(GlobalPosition, Radius, Power * dt)) mended = true;
+            if (mended) Game.I.Player?.ChargePersistent();
             if (EnemyDmg > 0f)
             {
                 foreach (var e in Game.I.Enemies.ToArray())
                 {
                     if (e == null || e.Dead) continue;
-                    if (Flat(e.GlobalPosition) < Radius) { e.Hurt(EnemyDmg * dt, DType, FromCombo); if (FromCombo) Game.I.Player?.ComboFromDot(); if (DeathBurst > 0f && e.Dead) { var bp = e.GlobalPosition; Game.I.DamageWorld(bp, Radius * 0.5f, DeathBurst); foreach (var o in Game.I.Enemies.ToArray()) if (o != null && !o.Dead && new Vector2(o.GlobalPosition.X - bp.X, o.GlobalPosition.Z - bp.Z).Length() < Radius * 0.5f) o.Hurt(DeathBurst, DType, FromCombo); Game.I.VfxRing(bp, _baseCol, Radius * 0.5f, 0.35f); } }
+                    if (Flat(e.GlobalPosition) < Radius) { Game.HurtCredit(e, EnemyDmg * dt, DType, Src, FromCombo); if (FromCombo) { Game.I.Player?.ComboFromDot(); Game.I.Player?.ChargePersistent(); } if (DeathBurst > 0f && e.Dead) { var bp = e.GlobalPosition; Game.I.DamageWorld(bp, Radius * 0.5f, DeathBurst); foreach (var o in Game.I.Enemies.ToArray()) if (o != null && !o.Dead && new Vector2(o.GlobalPosition.X - bp.X, o.GlobalPosition.Z - bp.Z).Length() < Radius * 0.5f) o.Hurt(DeathBurst, DType, FromCombo); Game.I.VfxRing(bp, _baseCol, Radius * 0.5f, 0.35f); } }
                 }
                 Game.I.DamageWorld(GlobalPosition, Radius, EnemyDmg * dt);   // (NEW) fields break props too
             }
@@ -160,7 +186,7 @@ public partial class GroundField : Node3D
             foreach (var e in Game.I.Enemies.ToArray())
             {
                 if (e == null || e.Dead) continue;
-                if (Flat(e.GlobalPosition) < Radius) { e.Hurt(Power * dt, DType, FromCombo); if (FromCombo) Game.I.Player?.ComboFromDot(); if (SlowMul > 0f) e.Slow(0.6f, SlowMul); if (Pull > 0f) e.PullToward(GlobalPosition, Pull * dt); if (RotDps > 0f) e.Bleed(RotDps, 2.5f, true, 0, 1f, RotPersist); }
+                if (Flat(e.GlobalPosition) < Radius) { Game.HurtCredit(e, Power * dt, DType, Src, FromCombo); if (FromCombo) { Game.I.Player?.ComboFromDot(); Game.I.Player?.ChargePersistent(); } if (SlowMul > 0f) e.Slow(0.6f, SlowMul); if (Pull > 0f) e.PullToward(GlobalPosition, Pull * dt); if (RotDps > 0f) e.Bleed(RotDps, 2.5f, true, 0, 1f, RotPersist); }
             }
             Game.I.DamageWorld(GlobalPosition, Radius, Power * dt);   // (NEW) damaging fields break props too
         }

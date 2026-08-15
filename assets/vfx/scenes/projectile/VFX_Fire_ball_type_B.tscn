@@ -1,0 +1,219 @@
+[gd_scene load_steps=37 format=3]
+
+[ext_resource type="Material" path="res://assets/vfx/materials/projectile/m_FireBall_std.tres" id="1_mc6cl"]
+[ext_resource type="ArrayMesh" path="res://assets/vfx/meshes/projectile/m_fireb_blast.obj" id="2_2x4j5"]
+[ext_resource type="Shader" path="res://assets/vfx/shaders/projectile/s_FireTrail.tres" id="3_k3f04"]
+[ext_resource type="Gradient" path="res://assets/vfx/materials/projectile/g_traild.tres" id="4_rvgfi"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/projectile/T_FireTrail_Desat.PNG" id="5_ta03i"]
+[ext_resource type="Shader" path="res://assets/vfx/shaders/projectile/s_FireHeader.tres" id="6_mgijl"]
+[ext_resource type="Shader" path="res://assets/vfx/shaders/projectile/s_Trail_dynamic.tres" id="6_yrdj2"]
+[ext_resource type="Shader" path="res://assets/vfx/shaders/projectile/s_Disolver.tres" id="7_1jgur"]
+[ext_resource type="Script" path="res://assets/vfx/scenes/projectile/Trail3D.gd" id="7_bng1a"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/projectile/T_VFX_sparks112.jpg" id="8_66sj2"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/projectile/T_VFX_Noise21d_tiled.png" id="9_n507p"]
+[ext_resource type="ArrayMesh" path="res://assets/vfx/meshes/projectile/sm_ring_1.obj" id="10_6kda5"]
+
+[sub_resource type="Gradient" id="Gradient_gsxkp"]
+offsets = PackedFloat32Array(0, 0.934853, 0.983713)
+colors = PackedColorArray(0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_xj25x"]
+gradient = SubResource("Gradient_gsxkp")
+fill_from = Vector2(1, 0)
+fill_to = Vector2(0, 0)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_klrjt"]
+gradient = ExtResource("4_rvgfi")
+use_hdr = true
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_a4kce"]
+render_priority = 0
+shader = ExtResource("3_k3f04")
+shader_parameter/Trail_Scale = Vector2(1, 1)
+shader_parameter/Trail_Speed = Vector2(-3, 0)
+shader_parameter/Trail_Texture = ExtResource("5_ta03i")
+shader_parameter/Overlapping_Gradient = SubResource("GradientTexture1D_klrjt")
+shader_parameter/Gradient__Opacity = SubResource("GradientTexture2D_xj25x")
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_g0tek"]
+_surfaces = [{
+"aabb": AABB(-1.24019, 0, -8.08797, 2.48038, 1e-05, 9.03201),
+"attribute_data": PackedByteArray(249, 6, 255, 255, 8, 7, 0, 0, 243, 13, 255, 255, 16, 14, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0, 5, 29, 255, 255, 5, 29, 0, 0, 255, 255, 255, 255, 255, 255, 0, 0, 124, 21, 255, 255, 138, 21, 0, 0),
+"format": 34896613399,
+"index_count": 30,
+"index_data": PackedByteArray(0, 0, 1, 0, 2, 0, 2, 0, 1, 0, 3, 0, 4, 0, 5, 0, 0, 0, 0, 0, 5, 0, 1, 0, 6, 0, 7, 0, 8, 0, 8, 0, 7, 0, 9, 0, 10, 0, 11, 0, 6, 0, 6, 0, 11, 0, 7, 0, 2, 0, 3, 0, 10, 0, 10, 0, 3, 0, 11, 0),
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 12,
+"vertex_data": PackedByteArray(140, 193, 0, 0, 169, 246, 67, 205, 113, 62, 0, 0, 156, 246, 162, 226, 164, 215, 0, 0, 194, 235, 159, 205, 86, 40, 0, 0, 159, 235, 176, 222, 73, 142, 0, 0, 255, 255, 100, 195, 181, 113, 0, 0, 255, 255, 11, 234, 228, 246, 0, 0, 59, 212, 236, 210, 26, 9, 0, 0, 59, 212, 151, 216, 255, 255, 0, 0, 0, 0, 128, 213, 0, 0, 0, 0, 0, 0, 155, 213, 247, 232, 0, 0, 0, 224, 221, 206, 4, 23, 0, 0, 236, 223, 223, 220, 251, 218, 248, 53, 74, 206, 151, 28, 175, 218, 96, 53, 58, 208, 118, 32, 237, 231, 220, 79, 205, 202, 156, 21, 215, 214, 175, 45, 112, 211, 227, 38, 58, 213, 117, 42, 41, 213, 84, 42, 179, 217, 104, 51, 38, 209, 79, 34)
+}]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_spqlq"]
+render_priority = -1
+shader = ExtResource("6_yrdj2")
+shader_parameter/Scale = Vector2(0.3, 1)
+shader_parameter/Trail_Speed = Vector2(6, 0)
+shader_parameter/Texture2DParameter = ExtResource("5_ta03i")
+
+[sub_resource type="ImmediateMesh" id="ImmediateMesh_txm2j"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_jjp1b"]
+render_priority = 0
+shader = ExtResource("6_mgijl")
+shader_parameter/Color = Color(0.787834, 0.157377, 9.62615e-08, 1)
+shader_parameter/Fresnel = 5.0
+
+[sub_resource type="SphereMesh" id="SphereMesh_1d5gd"]
+height = 1.2
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_iqqra"]
+render_priority = 2
+shader = ExtResource("7_1jgur")
+shader_parameter/Scale = Vector2(1, 1)
+shader_parameter/Proximity_Fade = 0.1
+shader_parameter/Texture = ExtResource("8_66sj2")
+
+[sub_resource type="Curve" id="Curve_fcugr"]
+_data = [Vector2(0, 0.0668712), 0.0, 0.0, 0, 0, Vector2(0.464396, 0.194479), 0.0, 0.0, 0, 0, Vector2(1, 1), 0.0, 0.0, 0, 0]
+point_count = 3
+
+[sub_resource type="CurveTexture" id="CurveTexture_5jcdp"]
+texture_mode = 1
+curve = SubResource("Curve_fcugr")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_x53bk"]
+particle_flag_align_y = true
+emission_shape = 2
+emission_sphere_radius = 0.4
+direction = Vector3(0, 0, 1)
+spread = 0.0
+initial_velocity_min = 6.0
+initial_velocity_max = 9.0
+radial_velocity_min = 1.0
+radial_velocity_max = 3.0
+gravity = Vector3(0, 0, 0)
+attractor_interaction_enabled = false
+scale_min = 0.5
+scale_max = 1.2
+color = Color(3, 0.482, 0.2, 1)
+alpha_curve = SubResource("CurveTexture_5jcdp")
+
+[sub_resource type="QuadMesh" id="QuadMesh_ejcjs"]
+size = Vector2(0.5, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_e03al"]
+render_priority = -1
+shader = ExtResource("7_1jgur")
+shader_parameter/Scale = Vector2(0.5, 1)
+shader_parameter/Proximity_Fade = 0.5
+shader_parameter/Texture = ExtResource("9_n507p")
+
+[sub_resource type="Curve" id="Curve_vacf3"]
+_data = [Vector2(0, 0), 0.0, 0.0, 0, 0, Vector2(1, 1), 2.36999, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="CurveTexture" id="CurveTexture_a4sxd"]
+texture_mode = 1
+curve = SubResource("Curve_vacf3")
+
+[sub_resource type="Gradient" id="Gradient_ra8i1"]
+offsets = PackedFloat32Array(0, 0.328814)
+colors = PackedColorArray(1, 1, 1, 1, 0.255659, 0.255659, 0.255659, 1)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_mpn38"]
+gradient = SubResource("Gradient_ra8i1")
+
+[sub_resource type="Curve" id="Curve_bl7os"]
+_data = [Vector2(0, 1), 0.0, 0.0, 0, 0, Vector2(1, 1), 0.0, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="Curve" id="Curve_5fwo3"]
+max_value = 2.0
+_data = [Vector2(0, 0.43681), 0.0, 4.32116, 0, 0, Vector2(1, 2), 0.0, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="Curve" id="Curve_myim0"]
+max_value = 2.0
+_data = [Vector2(0, 0.484663), 0.0, 4.29346, 0, 0, Vector2(1, 2), 0.0, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="CurveXYZTexture" id="CurveXYZTexture_3fyeo"]
+curve_x = SubResource("Curve_bl7os")
+curve_y = SubResource("Curve_5fwo3")
+curve_z = SubResource("Curve_myim0")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_q7a8w"]
+direction = Vector3(-1, 0, 0)
+spread = 0.0
+initial_velocity_min = 5.0
+initial_velocity_max = 5.0
+gravity = Vector3(0, 0, 0)
+scale_min = 0.8
+scale_max = 1.2
+scale_curve = SubResource("CurveXYZTexture_3fyeo")
+color = Color(1, 0.486275, 0.541176, 1)
+color_ramp = SubResource("GradientTexture1D_mpn38")
+alpha_curve = SubResource("CurveTexture_a4sxd")
+
+[node name="VFX_FireBall_TypeB" type="Node3D"]
+
+[node name="FBHead" type="MeshInstance3D" parent="."]
+transform = Transform3D(-0.5, 0, -4.37114e-08, 0, 0.5, 0, 4.37114e-08, 0, -0.5, 0, 0, 0)
+sorting_offset = 1.0
+material_override = ExtResource("1_mc6cl")
+cast_shadow = 0
+mesh = ExtResource("2_2x4j5")
+skeleton = NodePath("../..")
+
+[node name="Trail1_static" type="MeshInstance3D" parent="."]
+transform = Transform3D(-1, 0, -4.37114e-08, 0, 1, 0, 8.74228e-08, 0, -0.5, 0, 0, 0.242106)
+material_override = SubResource("ShaderMaterial_a4kce")
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_g0tek")
+skeleton = NodePath("../..")
+
+[node name="Trail2_dynamic" type="MeshInstance3D" parent="."]
+transform = Transform3D(0.20197, 0, -0.979391, 0, 1, 0, 0.979391, 0, 0.20197, 0, 0.00146139, 0)
+visible = false
+material_override = SubResource("ShaderMaterial_spqlq")
+cast_shadow = 0
+mesh = SubResource("ImmediateMesh_txm2j")
+skeleton = NodePath("../..")
+script = ExtResource("7_bng1a")
+fromWidth = 1.2
+toWidth = 0.3
+scaleAcceleration = 0.5
+lifespan = 0.12
+startColor = Color(3.72941, 0.756863, 0.305882, 1)
+endColor = Color(0.823529, 0.0705882, 0.0784314, 1)
+colorInterpolationMode = 1
+
+[node name="MBall" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.0686047)
+material_override = SubResource("ShaderMaterial_jjp1b")
+cast_shadow = 0
+mesh = SubResource("SphereMesh_1d5gd")
+
+[node name="Sparkles" type="GPUParticles3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.164921)
+material_override = SubResource("ShaderMaterial_iqqra")
+cast_shadow = 0
+lifetime = 0.35
+explosiveness = 0.21
+randomness = 0.44
+fixed_fps = 60
+process_material = SubResource("ParticleProcessMaterial_x53bk")
+draw_pass_1 = SubResource("QuadMesh_ejcjs")
+
+[node name="OmniLight3D" type="OmniLight3D" parent="."]
+light_color = Color(1, 0.517647, 0, 1)
+light_energy = 0.6
+
+[node name="rings" type="GPUParticles3D" parent="."]
+transform = Transform3D(-4.37114e-08, 0, 1, 0, 1, 0, -1, 0, -4.37114e-08, 0, 0, -0.906265)
+material_override = SubResource("ShaderMaterial_e03al")
+cast_shadow = 0
+amount = 5
+fixed_fps = 60
+process_material = SubResource("ParticleProcessMaterial_q7a8w")
+draw_pass_1 = ExtResource("10_6kda5")

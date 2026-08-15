@@ -8,6 +8,9 @@ public partial class Chest : Node3D
     public int NetId = 0;
     public bool Remote = false;   // client-side ghost: never opens locally, host owns it
     public int SpecialGold = 0;   // >0 = a portal reward chest: gives this much gold to EVERY player on open (not normal loot)
+    // (BOSS CYCLE) a SOULS chest: costs souls to open and pays an instant level-up instead of loot. Rolled only on the
+    // restock after a boss falls, so souls stop being an effigy-only currency once the rematch loop starts.
+    public bool SoulChest = false;
     public bool Hidden = false;   // no skybeam beacon + not shown on the minimap (the secret portal gold chest)
     private float _bob;
     private MeshInstance3D _lid;
@@ -16,7 +19,10 @@ public partial class Chest : Node3D
 
     public override void _Ready()
     {
-        var gold = new Color(1f, 0.82f, 0.34f);
+        // a souls chest reads VIOLET head-to-toe (beacon, seam, light) so you can tell from across the field whether
+        // that skybeam is free loot or something that wants paying for
+        var gold = SoulChest ? new Color(0.62f, 0.34f, 0.98f) : new Color(1f, 0.82f, 0.34f);
+        VfxPlay.Attach("fx_chest", this, gold, 1.5f);   // reward beacon — gold, not an element
         var body = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(1.4f, 0.9f, 1.0f) } };
         body.MaterialOverride = Game.Toon(new Color(0.20f, 0.12f, 0.06f), 0.9f, 0.25f, 0.03f);
         body.Position = new Vector3(0, 0.45f, 0);
@@ -52,7 +58,8 @@ public partial class Chest : Node3D
         _lid.Position = new Vector3(0, 1.1f, -0.5f);
         if (_light != null) _light.LightEnergy = 0.4f;
         if (_beacon != null && GodotObject.IsInstanceValid(_beacon)) { _beacon.QueueFree(); _beacon = null; }
-        if (SpecialGold > 0) Game.I.RewardGoldAll(SpecialGold);   // portal reward chest → gold to every warden
+        if (SoulChest) Game.I.OpenSoulChestReward(GlobalPosition, openerPeer);   // souls paid → an instant level-up
+        else if (SpecialGold > 0) Game.I.RewardGoldAll(SpecialGold);   // portal reward chest → gold to every warden
         else Game.I.OpenChestReward(GlobalPosition, openerPeer);
     }
 }

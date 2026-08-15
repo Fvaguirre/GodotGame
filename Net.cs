@@ -26,6 +26,8 @@ public partial class Net : Node
     private readonly Dictionary<long, System.Collections.Generic.List<Thornling>> _ghostEnts = new();
     private readonly Dictionary<long, Guardian> _ghostGuardians = new();   // one Ancient Guardian per ally
     private int _minTick = 0;
+    private int _profTick = 0;                                   // (MP DAMAGE PROFILE) 20Hz send loop ÷ 5 → ~4Hz profile publish
+    private readonly CasterProfile _outProf = new CasterProfile();   // reused so the publish never allocates
     // (MP FIX) enemies that ACTUALLY died on the host since the last snapshot. Absence from a snapshot used to be the
     // only despawn signal, but the packet is capped at 30 foes — so every foe pushed out by the cap was destroyed and
     // rebuilt on each client, which is why the boss blinked out and why heavy fights churned proxies.
@@ -368,9 +370,24 @@ public partial class Net : Node
     public void BroadcastHaunt(Vector3 c, float radius) { if (Active && IsHost) Rpc(nameof(ReceiveHaunt), c, radius); }
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
     private void ReceiveHaunt(Vector3 c, float radius) { if (!IsHost) Game.I?.SetRemoteHaunt(c, radius); }
-    public void BroadcastHauntBreak(Vector3 c) { if (Active && IsHost) Rpc(nameof(ReceiveHauntBreak), c); }
+    public void BroadcastHauntBreak(Vector3 c, float lull) { if (Active && IsHost) Rpc(nameof(ReceiveHauntBreak), c, lull); }
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
-    private void ReceiveHauntBreak(Vector3 c) { if (!IsHost) Game.I?.ClientHauntBreak(c); }
+    private void ReceiveHauntBreak(Vector3 c, float lull) { if (!IsHost) Game.I?.ClientHauntBreak(c, lull); }
+    // (LULL) the host decides when the breath is over — a client only ever mirrors it, so nobody's world resumes early
+    public void BroadcastLullEnd() { if (Active && IsHost) Rpc(nameof(ReceiveLullEnd)); }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceiveLullEnd() { if (!IsHost) Game.I?.ClientLullEnd(); }
+    // (OBJECTIVE) clients don't simulate the ask — the host owns progress and completion, they just mirror the text
+    public void BroadcastObjective(int kind, float goal, string text, int souls, int gold)
+    { if (Active && IsHost) Rpc(nameof(ReceiveObjective), kind, goal, text, souls, gold); }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceiveObjective(int kind, float goal, string text, int souls, int gold)
+    { if (!IsHost) Game.I?.SetRemoteObjective(kind, goal, text, souls, gold); }
+    public void GrantAllObjective(int souls, int gold) { if (Active && IsHost) Rpc(nameof(ReceiveObjectiveReward), souls, gold); }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceiveObjectiveReward(int souls, int gold) { if (!IsHost) Game.I?.GrantObjectiveReward(souls, gold); }
+    // (LULL SKIP) no RPC of its own — the breath reuses the existing VoteSkip path (all-players, host-tallied, synced
+    // in BroadcastWaveState). See Game's vote-to-skip block.
     // (FIX) the break payout goes to EVERY player, not just the host — host grants each client the same souls + gold
     public void GrantAllHauntBreak(int souls, int gold) { if (Active && IsHost) Rpc(nameof(ReceiveHauntBreakReward), souls, gold); }
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
@@ -497,6 +514,68 @@ public partial class Net : Node
         if (!Active || !IsHost) return;
         RpcId(peer, nameof(ReceiveGrantEffigy), kind, cost);
     }
+
+    // (BOSS CYCLE) a client opened a souls chest — they pay + take the level on their own end, same shape as the effigy
+    // grant, because the level-up pick has to roll against THEIR witch, not the host's.
+    // (KILL CREDIT) the host simulated a kill on behalf of a client's placed field/summon — tell the owner so it lands
+    // on THEIR objectives. Reliable: a dropped one is a kill that silently never happened for that player.
+    public void CreditRemoteKill(long peer, string type, bool miniboss)
+    {
+        if (!Active || !IsHost || peer == 0) return;
+        RpcId(peer, nameof(ReceiveKillCredit), type, miniboss);
+    }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceiveKillCredit(string type, bool miniboss)
+    {
+        var g = Game.I; if (g == null) return;
+        g.NoteKillTyped(type, miniboss);
+        if (g.Player != null && g.Player.UltWorking) g.NoteUltKill();
+    }
+
+    // (END-RUN STATS) batched damage a warden's field dealt while the host was simulating it. Unreliable is fine: it
+    // flushes twice a second and a dropped packet costs a sliver of a total, never a desync.
+    public void CreditRemoteDamage(long peer, float dmg, float boss, float best)
+    {
+        if (!Active || !IsHost || peer == 0) return;
+        RpcId(peer, nameof(ReceiveDamageCredit), dmg, boss, best);
+    }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.UnreliableOrdered)]
+    private void ReceiveDamageCredit(float dmg, float boss, float best)
+    {
+        var st = Game.I?.MyStats; if (st == null) return;
+        st.DamageDealt += dmg; st.BossDamage += boss;
+        if (best > st.BiggestHit) st.BiggestHit = best;
+    }
+
+    // (NEW PICKUPS) one pair of RPCs for both kinds — 1 = winged potion, 2 = arcane bomb. Reliable: a missed spawn
+    // leaves a client unable to see a pickup that exists, and a missed "taken" leaves a ghost they can walk through.
+    public void BroadcastPickupSpawn(int kind, int netId, float x, float z)
+    { if (Active && IsHost) Rpc(nameof(ReceivePickupSpawn), kind, netId, x, z); }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceivePickupSpawn(int kind, int netId, float x, float z)
+    { if (!IsHost) Game.I?.SetRemotePickupSpawn(kind, netId, x, z); }
+
+    public void BroadcastPickupTaken(int kind, int netId, float x, float y, float z, long peer)
+    { if (Active && IsHost) Rpc(nameof(ReceivePickupTaken), kind, netId, x, y, z, peer); }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceivePickupTaken(int kind, int netId, float x, float y, float z, long peer)
+    {
+        if (IsHost || Game.I == null) return;
+        var at = new Vector3(x, y, z);
+        // the potion's boon belongs to whoever stepped on it; everyone else just watches it vanish
+        // a potion's boon belongs to whoever stepped on it; everyone else just watches it vanish
+        if (kind == 0) Game.I.ClientArcaneBombTaken(netId, at);
+        else if (peer == Game.I.LocalPeer) Game.I.ClientPotionTaken(kind, netId, at);
+        else Game.I.RemovePickupPublic(kind, netId);
+    }
+
+    public void GrantSoulChest(long peer, int cost)
+    {
+        if (!Active || !IsHost) return;
+        RpcId(peer, nameof(ReceiveGrantSoulChest), cost);
+    }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceiveGrantSoulChest(int cost) { Game.I?.ClientSoulChestGranted(cost); }
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false)]
     private void ReceiveGrantEffigy(int kind, int cost)
     {
@@ -870,6 +949,30 @@ public partial class Net : Node
         if (_renemies.TryGetValue(netId, out var e) && GodotObject.IsInstanceValid(e)) e.RemoteSwing(wind);
     }
 
+    // (RISEN) host → clients: this foe is clawing out of the ground, play the whole arrival.
+    //
+    // RELIABLE, and it needs a PENDING QUEUE, which is the non-obvious part: the host calls this the instant it spawns
+    // the skeleton, but a client has no proxy for it until the next enemy snapshot arrives. So this RPC almost always
+    // lands BEFORE the thing it refers to exists. Dropping it in that case would mean clients essentially never see an
+    // emerge; instead the id is parked and the snapshot that builds the proxy starts the animation.
+    private readonly System.Collections.Generic.Dictionary<int, ulong> _pendingEmerge = new();
+    public void BroadcastEnemyEmerge(int netId)
+    { if (!Active || !IsHost) return; Rpc(nameof(ReceiveEnemyEmerge), netId); }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceiveEnemyEmerge(int netId)
+    {
+        if (IsHost || Game.I == null) return;
+        if (_renemies.TryGetValue(netId, out var e) && GodotObject.IsInstanceValid(e)) { e.BeginEmerge(); return; }
+        ulong now = Time.GetTicksMsec();
+        _pendingEmerge[netId] = now;
+        if (_pendingEmerge.Count > 64)   // a proxy that never arrives must not park an id here forever
+        {
+            var stale = new System.Collections.Generic.List<int>();
+            foreach (var kv in _pendingEmerge) if (now - kv.Value > 4000) stale.Add(kv.Key);
+            foreach (int k in stale) _pendingEmerge.Remove(k);
+        }
+    }
+
     public void BroadcastEnemyCast(int netId, int clip, float dur, float cadence)
     {
         if (!Active || !IsHost) return;
@@ -880,6 +983,21 @@ public partial class Net : Node
     {
         if (IsHost || Game.I == null) return;
         if (_renemies.TryGetValue(netId, out var e) && GodotObject.IsInstanceValid(e)) e.RemoteCast(clip, dur, cadence);
+    }
+
+    // host -> clients: a marksman is drawing on a mark. The laser sight IS the counterplay, so unlike the cosmetic cast
+    // RPC this one is RELIABLE — a client who never sees the beam has no way to know a heavy piercing arrow is coming.
+    // It carries the aim POINT because a proxy has no idea who the host picked.
+    public void BroadcastSnipeAim(int netId, long mark, Vector3 at, float dur)
+    {
+        if (!Active || !IsHost) return;
+        Rpc(nameof(ReceiveSnipeAim), netId, mark, at.X, at.Y, at.Z, dur);
+    }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceiveSnipeAim(int netId, long mark, float x, float y, float z, float dur)
+    {
+        if (IsHost || Game.I == null) return;
+        if (_renemies.TryGetValue(netId, out var e) && GodotObject.IsInstanceValid(e)) e.RemoteSnipeAim(mark, new Vector3(x, y, z), dur);
     }
 
     // host -> clients: an enemy was flung — start the proxy tumbling to match (reliable: rare event) (NEW)
@@ -1091,6 +1209,10 @@ public partial class Net : Node
 
     // (NEW) Wildfire Rush: a burn tick lifesteals back to its remote caster.
     public void SendBurnHeal(int peer, float amt) { if (Active) RpcId(peer, nameof(ReceiveBurnHeal), amt); }
+    // (DOOM) a detonation's damage belongs to whoever built the bank, even across the wire — it feeds their ult meter
+    public void SendIndirectDamage(int peer, float dmg, bool killed) { if (Active) RpcId(peer, nameof(ReceiveIndirectDamage), dmg, killed); }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false)]
+    private void ReceiveIndirectDamage(float dmg, bool killed) { Game.I?.Player?.CreditIndirectDamage(dmg, killed); }
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false)]
     private void ReceiveBurnHeal(float amt) { Game.I?.Player?.TryBurnLifesteal(amt); }
 
@@ -1184,6 +1306,94 @@ public partial class Net : Node
         Rpc(nameof(ReceiveVfx), kind, o.X, o.Y, o.Z, dir.X, dir.Y, dir.Z, a, b, PackColor(col));
     }
 
+    // (FAESKIP) The faelight's SOLVED bounce path. This can't ride BroadcastVfx — it's a polyline, not an origin+dir,
+    // and the ghost has to fly the exact same arc or its nova erupts somewhere the real one didn't. Re-solving it on
+    // each machine is not an option: Blockers are streamed per-chunk around each player, so a distant ally may have
+    // no geometry loaded where the faelight is skipping. RELIABLE — dropping this drops the whole spell for that ally.
+    public void BroadcastFaeSkip(float[] px, float[] py, float[] pz, int[] bounce, float radius, float dur)
+    {
+        if (!Active) return;
+        Rpc(nameof(ReceiveFaeSkip), px, py, pz, bounce, radius, dur);
+    }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceiveFaeSkip(float[] px, float[] py, float[] pz, int[] bounce, float radius, float dur)
+    {
+        if (Game.I == null || px == null || px.Length < 2) return;
+        if (px.Length != py.Length || px.Length != pz.Length || px.Length != bounce.Length) return;
+        var pts = new Vector3[px.Length]; var bnc = new bool[px.Length];
+        for (int i = 0; i < px.Length; i++) { pts[i] = new Vector3(px[i], py[i], pz[i]); bnc[i] = bounce[i] != 0; }
+        var s = new FaeSkip { Remote = true, Pts = pts, Bounce = bnc, FieldRadius = radius, FieldDur = dur };
+        Game.I.AddChild(s);
+    }
+
+    // (WISP ROAD) the cast. RELIABLE — a dropped road is not a cosmetic loss: the ghost is what BUFFS the receiving
+    // player, because a continuous haste/shelter is evaluated per-machine rather than RPC'd per frame (see the header
+    // of WispRoad.cs). The polyline travels because the wander is random and cannot be re-derived.
+    public void BroadcastWispRoad(float[] px, float[] py, float[] pz, float halfW, float moteLife, float roadDur, float linger, float haste, float resist)
+    {
+        if (!Active) return;
+        Rpc(nameof(ReceiveWispRoad), px, py, pz, halfW, moteLife, roadDur, linger, haste, resist);
+    }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceiveWispRoad(float[] px, float[] py, float[] pz, float halfW, float moteLife, float roadDur, float linger, float haste, float resist)
+    {
+        if (Game.I == null || px == null || px.Length < 2) return;
+        if (px.Length != py.Length || px.Length != pz.Length) return;
+        var pts = new Vector3[px.Length];
+        for (int i = 0; i < px.Length; i++) pts[i] = new Vector3(px[i], py[i], pz[i]);
+        var wr = new WispRoad
+        {
+            Remote = true, OwnerPeer = Multiplayer.GetRemoteSenderId(), Pts = pts,
+            // Clamped, because these numbers are applied to the LOCAL player as a buff — the ghost is not decoration
+            // here, so a malformed packet must not be able to hand out an arbitrary haste.
+            HalfW = Mathf.Clamp(halfW, 0.4f, 6f),
+            MoteLife = Mathf.Clamp(moteLife, 0.5f, 12f),
+            RoadDur = Mathf.Clamp(roadDur, 0.5f, 30f),
+            Linger = Mathf.Clamp(linger, 0.1f, 4f),
+            Haste = Mathf.Clamp(haste, 1f, 2f),
+            Resist = Mathf.Clamp(resist, 0f, 0.5f),
+        };
+        Game.I.AddChild(wr);
+    }
+
+    // (FAIRY RING) the cast. RELIABLE: drop this and the ally never sees the circle at all, and every spend event that
+    // follows has nothing to act on. The ghost orbits the SENDER's avatar, so the row/radius travel with it — a Fae
+    // witch's circle sits outside her court on her own screen and must do the same on everyone else's.
+    public void BroadcastFairyRing(int count, int rings, int row, float radMul, float dur)
+    {
+        if (!Active) return;
+        Rpc(nameof(ReceiveFairyRing), count, rings, row, radMul, dur);
+    }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceiveFairyRing(int count, int rings, int row, float radMul, float dur)
+    {
+        if (Game.I == null) return;
+        long id = Multiplayer.GetRemoteSenderId();
+        if (!_remotes.TryGetValue(id, out var av) || !GodotObject.IsInstanceValid(av)) return;   // ally not spawned here yet
+        var fr = new FairyRing
+        {
+            Remote = true, Host = av, OwnerPeer = id,
+            Count = Mathf.Clamp(count, 1, 12), Rings = Mathf.Clamp(rings, 1, 2),
+            Row = Mathf.Clamp(row, 0, 6), RadiusMul = Mathf.Clamp(radMul, 0.5f, 3f),
+            Dur = Mathf.Clamp(dur, 0.5f, 30f),
+        };
+        Game.I.AddChild(fr);
+    }
+
+    // (FAIRY RING) one orb connected. UNRELIABLE by design — a dropped spend costs a ghost orb a few extra seconds of
+    // orbit and nothing else, since the circle's own clock frees it regardless. Never worth a retransmit mid-fight.
+    public void BroadcastFairyRingSpend(int slot, int row, bool reborn)
+    {
+        if (!Active) return;
+        Rpc(nameof(ReceiveFairyRingSpend), slot, row, reborn ? 1 : 0);
+    }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Unreliable)]
+    private void ReceiveFairyRingSpend(int slot, int row, int reborn)
+    {
+        long id = Multiplayer.GetRemoteSenderId();
+        FairyRing.GhostFor(id)?.GhostSpend(slot, row, reborn != 0);
+    }
+
     // ability sounds — allies hear each other's spells (id = Sfx.Snd)
     public void BroadcastSfx(int id, Vector3 pos)
     {
@@ -1194,13 +1404,20 @@ public partial class Net : Node
     private void ReceiveSfx(int id, float x, float y, float z) { Game.I?.Sfx?.PlayNet(id, new Vector3(x, y, z)); }
 
     // wave/intermission state + vote tally — so clients see the skip prompt and can vote
-    public void BroadcastWaveState(int wave, float gap, int votes, int mutator)
+    public void BroadcastWaveState(int wave, float gap, int votes, int mutator, int bossKills = 0)
     {
         if (!Active) return;
-        Rpc(nameof(ReceiveWaveState), wave, gap, votes, mutator);
+        Rpc(nameof(ReceiveWaveState), wave, gap, votes, mutator, bossKills);
     }
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.UnreliableOrdered)]
-    private void ReceiveWaveState(int wave, float gap, int votes, int mutator) { Game.I?.ApplyWaveState(wave, gap, votes, mutator); }
+    private void ReceiveWaveState(int wave, float gap, int votes, int mutator, int bossKills) { Game.I?.ApplyWaveState(wave, gap, votes, mutator, bossKills); }
+
+    // (BOSS CYCLE) the post-boss breath, mirrored on clients. The lull is host-authoritative for GAMEPLAY (only the host
+    // runs the spawn director), but a client with no lull state shows no banner and no breath — the beat simply doesn't
+    // exist for them. Reliable: it fires once per boss, and a dropped one costs a client the whole moment.
+    public void BroadcastLull(float dur, int cycle) { if (Active && IsHost) Rpc(nameof(ReceiveLull), dur, cycle); }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceiveLull(float dur, int cycle) { if (!IsHost) Game.I?.ClientBossLull(dur, cycle); }
 
     // cast-pose animation — allies see each other's arm animations (Player.SetArm broadcasts through here)
     public void BroadcastArm(string kind, float dur)
@@ -1309,7 +1526,7 @@ public partial class Net : Node
             case 26: Game.I.SpawnPollen(o, a, c, (int)dir.X, b, net: false); break;          // pollen motes (a=radius, dir.X=count, b=life)
             case 27: Game.I.SpawnMeadow(o, a, c, b, net: false); break;                      // holy meadow (a=radius, b=life)
             case 28: Game.I.SpawnBlightFlower(o, c, b, net: false); break;                   // grotesque blight flower (b=life)
-            case 29: Game.I.SpawnDowndraft(o, a, c); break;                                   // Gale slam downdraft funnel + gusts
+            case 29: Game.I.SpawnDowndraft(o, a, c, b); break;                                // Gale slam downdraft funnel + gusts (b>0 = Tempest Heart grind duration)
             case 30: Game.I.SpawnBloodColumn(o, c); break;                                    // Exsanguinate blood column
             case 31: Game.I.SpawnRotBubbles(o, a, c); break;                                  // BloodRot rot-bubbles (a=radius)
             case 32: Game.I.SpawnWindBullet(o, dir, a, b); break;                             // Wind Rush bullet (dir, a=dist, b=dur)
@@ -1371,6 +1588,17 @@ public partial class Net : Node
             case 70: Game.I.SpawnEmberBurst(o, Mathf.Max(3f, a), false); break;                                         // Phoenix aura pulse / activation / rebirth (a=radius)
             case 72: { var fw = new FireWall { Remote = true, Center = o, Radius = a, Dur = b }; Game.I.AddChild(fw); fw.GlobalPosition = o; break; }   // Ring of Fire ghost (a=radius, b=dur)
             case 73: { var fb = new Fireball { Remote = true, Dir = dir, Speed = a, BlastRadius = b }; Game.I.AddChild(fb); fb.GlobalPosition = o; break; }   // Fireball ghost (a=speed, b=blastR)
+            case 74: FaeSkip.SpawnNovaVfx(o, a); break;            // FaeSkip fae pillar (a=radius) — visual only; the caster owns the damage
+            case 83: Game.I.SpawnFaeMark(o, dir, a, b, false); break;   // Fae impact rosette (dir=surface normal, a=size, b=life). Boomerang only — guardian hits are local, they'd flood the wire
+            // (FAE) Heartbloom ghost. Anchored, so unlike Dance one spawn is enough. The ghost grants THIS machine's
+            // warden the mana + resist shelter while they stand in it; damage stays with the caster.
+            case 75:
+            {
+                var hb = new Heartbloom { Remote = true, Radius = a, Dur = b, Caster = null };
+                Game.I.AddChild(hb);
+                hb.GlobalPosition = o;
+                break;
+            }
             case 76: Game.I.SpawnCrocBombGhost(o, dir, a); break;   // croc bomb ghost (o=impact, dir=origin, a=radius)
             case 77: Game.I.SpawnMoltenEruption(o, a, false); break;   // Eruption molten VFX ghost (a=radius)
             case 78: Game.I.SpawnArcaneBeamSeg(o, dir, a); break;      // Arcane witch beam segment — chain legs + arcs (ally-visible ghost; a=length)
@@ -1378,6 +1606,9 @@ public partial class Net : Node
             case 80: Game.I.SpawnArcaneKamehameha(o, dir, a, b, c); break;   // Arcane Torrent finisher beam (a=length, b=width)
             case 81: { var fw = new FrostWall(); Game.I.AddChild(fw); fw.Init(null, o, dir, a, b, 0f, a + 3f, 0, true); break; }   // Frost Wall remote copy — obstacle (host enemies avoid it) + visual, self-expires
             case 82: FrostWall.ShatterNearestRemote(o); break;              // Frost Wall networked shatter (visual only; damage was dealt by the caster)
+            // (RESPEC) the host says the boss fell HERE — raise this peer's own Unweaving Stone. Nothing about the
+            // respec itself is networked: each warden edits only their own kit, and each owns their own stone.
+            case 84: Game.I.SpawnRespecStone(o); break;
         }
     }
 
@@ -1436,10 +1667,13 @@ public partial class Net : Node
     }
 
     // lingering fields (Lunar Light / Judgement / combos) — a visual copy for allies
-    public void BroadcastField(int type, Vector3 at, float radius, float dur, bool beam, Color tint, int dtype)
+    // `allyMana` / `cleanse` MUST ride along. GroundField runs its ally-facing branch on EVERY machine for ITS OWN
+    // local player (deliberately, above the Remote return) — but the client's copy was rebuilt with both defaulted,
+    // so a Fae Skip ring fed mana to nobody but the caster and Lunar Light cleansed nobody but the caster.
+    public void BroadcastField(int type, Vector3 at, float radius, float dur, bool beam, Color tint, int dtype, float allyMana = 0f, bool cleanse = false)
     {
         if (!Active) return;
-        Rpc(nameof(ReceiveField), type, at.X, at.Z, radius, dur, beam, PackColor(tint), dtype);
+        Rpc(nameof(ReceiveField), type, at.X, at.Z, radius, dur, beam, PackColor(tint), dtype, allyMana, cleanse);
     }
     // (WIND RUSH) a wind SPEED-ZONE — allies spawn a SpeedBoost field so THEY get the ×3 move boost standing in it too
     public void BroadcastWindZone(Vector3 at, float radius, float dur)
@@ -1455,13 +1689,14 @@ public partial class Net : Node
         Game.I.AddChild(f); f.GlobalPosition = new Vector3(x, 0.04f, z);
     }
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false)]
-    private void ReceiveField(int type, float x, float z, float radius, float dur, bool beam, int tint, int dtype)
+    private void ReceiveField(int type, float x, float z, float radius, float dur, bool beam, int tint, int dtype, float allyMana = 0f, bool cleanse = false)
     {
         if (Game.I == null) return;
         var f = new GroundField
         {
             Remote = true, Type = (FieldType)type, Radius = radius, Dur = dur, Beam = beam,
-            DType = (DamageType)dtype, TintColor = UnpackColor(tint)
+            DType = (DamageType)dtype, TintColor = UnpackColor(tint),
+            AllyMana = allyMana, Cleanse = cleanse   // a ghost still pays ITS OWN player — see BroadcastField
         };
         Game.I.AddChild(f);
         f.GlobalPosition = new Vector3(x, 0.04f, z);
@@ -2099,6 +2334,7 @@ public partial class Net : Node
         if (_remotes.TryGetValue(id, out var av) && GodotObject.IsInstanceValid(av)) av.QueueFree();
         _remotes.Remove(id);
         _peerCat.Remove(id);
+        Game.I?.PeerProfiles.Remove(id);   // (MP DAMAGE PROFILE) don't keep resolving a departed witch's stats
         if (_rcrescents.TryGetValue(id, out var cl)) { foreach (var o in cl) if (GodotObject.IsInstanceValid(o)) o.QueueFree(); _rcrescents.Remove(id); }
         if (_ghostEnts.TryGetValue(id, out var gl)) { foreach (var g in gl) if (GodotObject.IsInstanceValid(g)) g.QueueFree(); _ghostEnts.Remove(id); }
         if (_ghostGuardians.TryGetValue(id, out var gg)) { if (GodotObject.IsInstanceValid(gg)) gg.QueueFree(); _ghostGuardians.Remove(id); }
@@ -2126,6 +2362,16 @@ public partial class Net : Node
             {
                 var gp = p.GlobalPosition;
                 Rpc(nameof(NetState), gp.X, gp.Y, gp.Z, p.Rotation.Y, p.Floating);
+                // (MP DAMAGE PROFILE) ~4Hz, clients only. The host resolves every status tick, detonation and shatter,
+                // so it needs the CASTER's element/curse/Doom/frost numbers — without this it substitutes its own witch's.
+                // Cheap enough to send unconditionally: 20 floats every quarter second, and card pickups are the only
+                // thing that changes it, so there is no value in dirty-tracking a packet this small.
+                if (!IsHost && ++_profTick >= 5)
+                {
+                    _profTick = 0;
+                    _outProf.CaptureFrom(p);
+                    RpcId(1, nameof(ReceiveCasterProfile), _outProf.Pack());
+                }
                 int cn = p.CrescentOrbs.Count;   // (NEW) Lunar Crescent: sync exact orb positions (orbit/fling/rotate all replicate)
                 if (cn > 0 || _hadCrescents)
                 {
@@ -2147,6 +2393,13 @@ public partial class Net : Node
                         myaw[i] = t.BodyYaw; matk[i] = t.AtkPulse > 0f ? 1 : 0; mhp[i] = t.HpFrac;
                     }
                     Rpc(nameof(MinionSnapshot), mxs, mys, mzs, myaw, matk, mhp);
+                    // (FAE) Dance of the Butterfly SLIDES with WASD, so a one-shot spawn would leave the ally's ring
+                    // stranded where she cast. Same treatment as the Guardian: stream its centre each tick.
+                    if (p.Dance != null && GodotObject.IsInstanceValid(p.Dance))
+                    {
+                        var dp = p.Dance.GlobalPosition;
+                        Rpc(nameof(DanceState), dp.X, dp.Y, dp.Z, p.Dance.Radius);
+                    }
                     if (p.ActiveGuardian != null && GodotObject.IsInstanceValid(p.ActiveGuardian))   // sync the Ancient Guardian to allies
                     {
                         var g = p.ActiveGuardian; var ggp = g.GlobalPosition;
@@ -2233,7 +2486,11 @@ public partial class Net : Node
                     float NearW(Vector3 p) { float best = float.MaxValue; foreach (var w in wardens) { float d = p.DistanceSquaredTo(w); if (d < best) best = d; } return best; }
                     // (MP FIX) a BOSS never loses its slot. It was ranked on raw distance like any swarmer, so in a busy
                     // fight 30 closer trash mobs pushed it out of the packet and it blinked out on every client.
-                    float Rank(Enemy e) => e.IsBoss ? -1f : NearW(e.GlobalPosition);
+                    // (STATUS FIX) …and a foe that is CARRYING something — burning, frozen, doomed, cursed, marked — ranks
+                    // as if it were ~35% closer. Status only exists on clients via this packet, so a trimmed foe renders
+                    // completely clean while the host has it on fire; the states you spent a cast on are exactly the ones
+                    // worth the bytes. Distance still decides among equals, so nothing near a warden gets displaced.
+                    float Rank(Enemy e) => e.IsBoss ? -1f : NearW(e.GlobalPosition) * ((e.StatusMask() != 0 || e.PackDoom() != 0) ? 0.42f : 1f);
                     live.Sort((a, b) => Rank(a).CompareTo(Rank(b)));
                     live.RemoveRange(30, live.Count - 30);
                 }
@@ -2367,30 +2624,39 @@ public partial class Net : Node
     // Enemies are host-owned, so a client's Cyclone/Hurricane can't move them directly. It asks the host to
     // apply a radial effect to the real enemies in an area; host/solo apply it immediately, and the motion
     // syncs to everyone via the (Y-bearing) enemy snapshot. mode: 0 pull-in, 1 fling-up, 2 area damage. (NEW)
-    public void StormForce(Vector3 center, float radius, int mode, float power, float chance = 1f, float fallMul = 1f)
+    // `src` = whoever placed the thing doing this (a Cyclone, an air mine…), so a kill it lands can be credited to their
+    // objectives. Optional: most callers are flings with no damage at all. It is deliberately NOT sent over the RPC —
+    // a client's field is applied by the host, which cannot credit a warden it doesn't own (see Game.HurtCredit).
+    public void StormForce(Vector3 center, float radius, int mode, float power, float chance = 1f, float fallMul = 1f, Player src = null)
     {
-        if (NetConnected() && !IsHost) { RpcId(1, nameof(ReqStormForce), center.X, center.Z, radius, mode, power, chance, fallMul); return; }
-        ApplyStormForce(center, radius, mode, power, chance, fallMul);
+        // A placed field always lives on its owner's machine, so a non-null src means "mine". The peer travels WITH the
+        // request: the host simulates a client's tornado, and without the owner id the kill it lands belongs to nobody.
+        long owner = src != null && Game.I != null ? Game.I.LocalPeer : 0L;
+        if (NetConnected() && !IsHost) { RpcId(1, nameof(ReqStormForce), center.X, center.Z, radius, mode, power, chance, fallMul, owner); return; }
+        ApplyStormForce(center, radius, mode, power, chance, fallMul, owner);
     }
 
     // (PHOENIX) fire a phoenix dive. The HOST owns the enemy grab/carry/damage sim; every other machine flies a
     // deterministic visual bird. Mirrors StormForce's host-routing (client caster → RpcId(1) → host simulates + relays).
     public void FirePhoenixDive(Player caster, Vector3 origin, Vector3 dir, int tier, bool mod, float touchDmg, float grabDmg, float bossFrac, float baseUnit)
     {
-        if (!NetConnected()) { Game.I.SpawnPhoenixDive(caster, origin, dir, tier, mod, true, touchDmg, grabDmg, bossFrac, baseUnit); return; }   // solo: simulate locally
+        long owner = Game.I != null ? Game.I.LocalPeer : 0L;   // the caster's peer travels with the dive — see PhoenixDive._owner
+        if (!NetConnected()) { Game.I.SpawnPhoenixDive(caster, origin, dir, tier, mod, true, touchDmg, grabDmg, bossFrac, baseUnit, owner); return; }   // solo: simulate locally
         if (IsHost)
         {
-            Game.I.SpawnPhoenixDive(caster, origin, dir, tier, mod, true, touchDmg, grabDmg, bossFrac, baseUnit);   // host simulates
+            Game.I.SpawnPhoenixDive(caster, origin, dir, tier, mod, true, touchDmg, grabDmg, bossFrac, baseUnit, owner);   // host simulates
             Rpc(nameof(ReceivePhoenixDive), origin.X, origin.Y, origin.Z, dir.X, dir.Z, tier, mod, touchDmg, grabDmg, bossFrac, baseUnit);   // clients fly the visual
         }
-        else RpcId(1, nameof(ReqPhoenixDive), origin.X, origin.Y, origin.Z, dir.X, dir.Z, tier, mod, touchDmg, grabDmg, bossFrac, baseUnit);   // client caster asks the host to run it
+        else RpcId(1, nameof(ReqPhoenixDive), origin.X, origin.Y, origin.Z, dir.X, dir.Z, tier, mod, touchDmg, grabDmg, bossFrac, baseUnit, owner);   // client caster asks the host to run it
     }
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
-    private void ReqPhoenixDive(float ox, float oy, float oz, float dx, float dz, int tier, bool mod, float touchDmg, float grabDmg, float bossFrac, float baseUnit)
+    private void ReqPhoenixDive(float ox, float oy, float oz, float dx, float dz, int tier, bool mod, float touchDmg, float grabDmg, float bossFrac, float baseUnit, long owner)
     {
         if (!IsHost) return;
         var origin = new Vector3(ox, oy, oz); var dir = new Vector3(dx, 0f, dz);
-        Game.I.SpawnPhoenixDive(null, origin, dir, tier, mod, true, touchDmg, grabDmg, bossFrac, baseUnit);   // host simulates on behalf of the client caster
+        // caster stays null (the host has no Player object for them) but the OWNER rides through, so every kill,
+        // soul and burn-lifesteal tick this dive lands banks against the client who cast it, not the host.
+        Game.I.SpawnPhoenixDive(null, origin, dir, tier, mod, true, touchDmg, grabDmg, bossFrac, baseUnit, owner);
         Rpc(nameof(ReceivePhoenixDive), ox, oy, oz, dx, dz, tier, mod, touchDmg, grabDmg, bossFrac, baseUnit);   // relay the visual to all clients (incl. the caster)
     }
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
@@ -2425,12 +2691,48 @@ public partial class Net : Node
         Game.I.SpawnArcaneStorm(null, new Vector3(px, py, pz), radius, dur, true, mod, tier, baseDmg, hpScale, bossCapMul, critChance, critMul);   // visual-only storm
     }
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.UnreliableOrdered)]
-    private void ReqStormForce(float cx, float cz, float radius, int mode, float power, float chance, float fallMul)
+    // (FAESKIP) Reel a SPECIFIC set of foes toward a point. StormForce mode 0 already does a pull, but it's
+    // radius-based — FaeSkip must drag exactly the foes its faelight passed through and nothing else, so the target
+    // list travels as NetIds. Same host-routing shape as ReqStormForce, including carrying the owner peer so the
+    // kills it sets up still credit the client who cast it.
+    public void FaeSkipPull(int[] netIds, Vector3 center, float step, Player src)
+    {
+        if (netIds == null || netIds.Length == 0) return;
+        long owner = src != null && Game.I != null ? Game.I.LocalPeer : 0L;
+        if (NetConnected() && !IsHost) { RpcId(1, nameof(ReqFaeSkipPull), netIds, center.X, center.Y, center.Z, step, owner); return; }
+        ApplyFaeSkipPull(netIds, center, step);
+    }
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Unreliable)]
+    private void ReqFaeSkipPull(int[] netIds, float cx, float cy, float cz, float step, long owner)
     {
         if (!IsHost) return;
-        ApplyStormForce(new Vector3(cx, 0f, cz), radius, mode, power, chance, fallMul);
+        long prev = Game.I != null ? Game.I.AttackerPeer : 0L;
+        if (Game.I != null && owner != 0L) Game.I.AttackerPeer = owner;
+        ApplyFaeSkipPull(netIds, new Vector3(cx, cy, cz), step);
+        if (Game.I != null) Game.I.AttackerPeer = prev;
     }
-    private void ApplyStormForce(Vector3 center, float radius, int mode, float power, float chance = 1f, float fallMul = 1f)
+    private void ApplyFaeSkipPull(int[] netIds, Vector3 center, float step)
+    {
+        if (Game.I == null) return;
+        for (int i = 0; i < netIds.Length; i++)
+        {
+            var e = Game.I.EnemyByNetId(netIds[i]);
+            if (e == null || e.Dead || e.Remote || !GodotObject.IsInstanceValid(e)) continue;
+            if (e.IsBoss || e.IsMiniboss) continue;   // specials are draggable; the authored fights are not
+            e.PullToward(center, step);
+        }
+    }
+
+    private void ReqStormForce(float cx, float cz, float radius, int mode, float power, float chance, float fallMul, long owner)
+    {
+        if (!IsHost) return;
+        // the requesting client owns whatever this hits — souls, Doom and the kill tally all read AttackerPeer
+        long prev = Game.I != null ? Game.I.AttackerPeer : 0L;
+        if (Game.I != null && owner != 0L) Game.I.AttackerPeer = owner;
+        ApplyStormForce(new Vector3(cx, 0f, cz), radius, mode, power, chance, fallMul, owner);
+        if (Game.I != null) Game.I.AttackerPeer = prev;
+    }
+    private void ApplyStormForce(Vector3 center, float radius, int mode, float power, float chance = 1f, float fallMul = 1f, long owner = 0L)
     {
         if (Game.I == null) return;
         foreach (var e in Game.I.Enemies.ToArray())
@@ -2440,7 +2742,7 @@ public partial class Net : Node
             if (d > radius + e.Radius) continue;
             if (mode == 1 && chance < 1f && GD.Randf() >= chance) continue;   // (NEW) Eruption: per-enemy fling chance (scales with rarity)
             if (mode == 0) e.PullToward(center, power);                                          // Cyclone drag-in
-            else if (mode == 2) e.Hurt(power, DamageType.Wind, false);                           // area grind tick
+            else if (mode == 2) Game.HurtCredit(e, power, DamageType.Wind, owner);               // area grind tick (credited to whoever placed the field)
             else if (mode == 4) e.Fling(Vector3.Up * power, fallMul);                             // Updraft: lift straight up (mass-scaled → big foes barely rise); fallMul = Tempest
             else if (mode == 3)                                                                  // Wind Rush: fling outward/back + slight lift
             {
@@ -2484,45 +2786,68 @@ public partial class Net : Node
     }
 
     // ---- client debuff -> host applies it on the real enemy (kind: 0 bleed,1 slow,2 root,3 mark) ----
-    public void ReportStatus(int netId, int kind, float a, float b, float c)
+    // (MP) SIX float slots, not three. Three was the original shape and it silently truncated every status that needed
+    // more: a client's bleed lost its Rupture burst multiplier, its hex mark lost the Doombrand payload, its burn lost
+    // the duration bonus, its freeze lost the can't-re-spread flag, and its Rout had nowhere to put the caster's
+    // position so the host substituted its own. Anything that has to survive the trip now has a slot.
+    public void ReportStatus(int netId, int kind, float a, float b, float c, float d = 0f, float e = 0f, float f = 0f)
     {
         if (!Active || IsHost) return;
-        RpcId(1, nameof(ReceiveStatus), netId, kind, a, b, c);
+        RpcId(1, nameof(ReceiveStatus), netId, kind, a, b, c, d, e, f);
     }
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false)]
-    private void ReceiveStatus(int netId, int kind, float a, float b, float c)
+    private void ReceiveStatus(int netId, int kind, float p0, float p1, float p2, float p3, float p4, float p5)
     {
         if (!IsHost || Game.I == null) return;
+        long from = Multiplayer.GetRemoteSenderId();
         foreach (var e in Game.I.Enemies)
         {
             if (e == null || !GodotObject.IsInstanceValid(e) || e.Dead || e.Remote || e.NetId != netId) continue;
             switch (kind)
             {
-                case 0: { int fl = (int)(c + 0.01f); e.Bleed(a, b, (fl & 1) != 0, (int)Multiplayer.GetRemoteSenderId(), 1f, (fl & 2) != 0); break; }   // owner = the client who cast it; bit1 = rot, bit2 = persist (Blood Rot mod)
-                case 1: e.Slow(a, b); break;
-                case 2: e.Root(a); break;
-                case 3: e.Mark(a, b, (int)c); break;
-                case 4: e.Poison(a, b, (int)Multiplayer.GetRemoteSenderId()); break;   // (NEW) poison now routes to the host, attributed to its caster
-                case 5: e.AddFreeze(a, b, c); break;   // (NEW) frost witch freeze stacks + caster's frost profile (threshMul=b, durBonus=c) — best-of on the host
-                case 6: e.AddBurn(a, b, c, 0f, (int)Multiplayer.GetRemoteSenderId()); break;  // (NEW) Ember burn stacks (amt=a, perStackDps=b, bombFlat=c); owner = the client who cast it
-                case 7: e.ConsumeCurse(a, b, c); break;   // (NEW) Forsaken voodoo crush: a=frac of stacks, b=damage per stack, c=effective-stack cap
-                case 8: e.SetArcaneMark(a > 0.5f); break;   // (NEW) Arcane witch: a client caster's mark on/off on the host (a=1 on, 0 off)
-                case 9: e.MarkConduit(a); break;            // (NEW) a client's conduit producer (Conduit Swarm / Chain Reaction) → host applies the self-timed brand
-                case 10: e.AddDoom(a, (long)Multiplayer.GetRemoteSenderId()); break;   // (DOOM) a client banking Doom — the host owns the bank, fuse and detonation; owner = the caster so the kill credits them
-                case 11:   // (DOOM) a client turning a foe: a = the victim's NetId, b = leash, c = the Doom each landed blow feeds
+                case 0: { int fl = (int)(p2 + 0.01f); e.Bleed(p0, p1, (fl & 1) != 0, (int)from, p3 > 0.01f ? p3 : 1f, (fl & 2) != 0); break; }   // owner = the client who cast it; bit1 = rot, bit2 = persist (Blood Rot mod); p3 = Rupture burst multiplier (WAS DROPPED)
+                case 1: e.Slow(p0, p1); break;
+                case 2: e.Root(p0); break;
+                case 3: e.Mark(p0, p1, (int)p2, p3); break;   // p3 = Doombrand's on-death detonation payload (WAS DROPPED)
+                case 4: e.Poison(p0, p1, (int)from); break;   // (NEW) poison now routes to the host, attributed to its caster
+                case 5: e.AddFreeze(p0, p1, p2, p3 > 0.5f, from); break;   // frost stacks + the caster's profile (threshMul=p1, durBonus=p2) — best-of on the host; p3 = canRadiate (WAS DROPPED → ambient chill could wrongly re-spread)
+                case 6: e.AddBurn(p0, p1, p2, p3, (int)from); break;  // (NEW) Ember burn stacks (amt, perStackDps, bombFlat, durBonus=p3 — WAS DROPPED); owner = the client who cast it
+                case 7: e.ConsumeCurse(p0, p1, p2); break;   // (NEW) Forsaken voodoo crush: p0=frac of stacks, p1=damage per stack, p2=effective-stack cap
+                case 8: e.SetArcaneMark(p0 > 0.5f, from); break;   // (NEW) Arcane witch: a client caster's mark on/off on the host — PER CASTER, so two Arcane witches don't clear each other
+                case 9: e.MarkConduit(p0); break;            // (NEW) a client's conduit producer (Conduit Swarm / Chain Reaction) → host applies the self-timed brand
+                case 10: e.AddDoom(p0, from); break;   // (DOOM) a client banking Doom — the host owns the bank, fuse and detonation; owner = the caster so the kill credits them
+                case 11:   // (DOOM) a client turning a foe: p0 = the victim's NetId, p1 = leash, p2 = the Doom each landed blow feeds
                 {
-                    int vid = Mathf.RoundToInt(a);
+                    int vid = Mathf.RoundToInt(p0);
                     foreach (var v in Game.I.Enemies)
                         if (v != null && GodotObject.IsInstanceValid(v) && !v.Dead && !v.Remote && v.NetId == vid)
-                        { e.Puppet(v, b, (long)Multiplayer.GetRemoteSenderId(), c); break; }
+                        { e.Puppet(v, p1, from, p2); break; }
                     break;
                 }
-                // (DOOM) a client's Rout. The panic direction is "away from the fight"; the host's own witch is the best
-                // stand-in it has for that, since the caster's exact position isn't carried in these three float slots.
-                case 12: if (Game.I.Player != null) e.Flee(Game.I.Player.GlobalPosition, a, b > 0.5f); break;
+                // (DOOM) a client's Rout. The panic origin is the CASTER's position, which now rides in p3/p4 — it used
+                // to fall back to the host's own witch, so a client's Rout scattered foes away from the wrong player.
+                case 12: e.Flee(new Vector3(p3, e.GlobalPosition.Y, p4), p0, p1 > 0.5f); break;
+                // a client shattering a frozen foe. This used to run straight through on the client, mutating a proxy's
+                // Hp locally (the host never heard about it) — a silent desync every time a client popped a freeze.
+                case 13: e.ShatterInstant(from); break;
+                case 14: e.Stun(p0); break;   // STUNNED — used to mutate the client's own proxy, so a client's stun never reached the host
+                case 15: e.Heal(p0); break;   // Wild Magic's enemy-heal roll cast by a CLIENT — the host owns HP
             }
             return;
         }
+    }
+
+    // (MP DAMAGE PROFILE) a client's damage-relevant stats. The host resolves every enemy-side effect, so without this
+    // it has nothing to resolve an ally's element cards / curse profile / Doom spread / shatter power with, and it was
+    // quietly substituting its own witch's numbers for theirs.
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.UnreliableOrdered)]
+    private void ReceiveCasterProfile(float[] vals)
+    {
+        if (!IsHost || Game.I == null) return;
+        long from = Multiplayer.GetRemoteSenderId();
+        if (!Game.I.PeerProfiles.TryGetValue(from, out var prof) || prof == null)
+        { prof = new CasterProfile(); Game.I.PeerProfiles[from] = prof; }
+        prof.Unpack(vals);
     }
 
     // (NEW) Forsaken curse application (6 args, so it can't ride ReportStatus's 3 slots)
@@ -2594,6 +2919,8 @@ public partial class Net : Node
                 Game.I.AddChild(e);
                 Game.I.Enemies.Add(e);                          // so the client's own attacks can hit it
                 _renemies[id] = e;
+                // (RISEN) the emerge RPC for this foe almost certainly beat its proxy here — start it now
+                if (_pendingEmerge.Remove(id)) e.BeginEmerge();
             }
             e.SetRemoteTarget(new Vector3(xs[i], ys[i], zs[i]));   // (NEW) real height: fling arcs + flyers now show on clients
             e.Hp = hpf[i] * e.MaxHp;                            // reflect damage on the client health bar
@@ -2654,6 +2981,25 @@ public partial class Net : Node
                 float d = (t.GlobalPosition - from).LengthSquared();
                 if (d < bestSq) { bestSq = d; pos = t.GlobalPosition; found = true; }
             }
+    }
+
+    private readonly System.Collections.Generic.Dictionary<long, ButterflyDance> _ghostDances = new();
+
+    // (FAE) The ghost is not just decoration: it is what grants an ALLY the x1.5 dance haste, because a warden's speed
+    // is simulated on their own machine. It self-frees if the stream stops (owner died, ult ended, they disconnected).
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.UnreliableOrdered)]
+    private void DanceState(float x, float y, float z, float radius)
+    {
+        if (Game.I == null) return;
+        long id = Multiplayer.GetRemoteSenderId();
+        if (!_ghostDances.TryGetValue(id, out var d) || !GodotObject.IsInstanceValid(d))
+        {
+            d = new ButterflyDance { Remote = true, Radius = radius, Dur = 9999f };   // lifetime is the STREAM, not a clock
+            Game.I.AddChild(d);
+            d.GlobalPosition = new Vector3(x, y, z);
+            _ghostDances[id] = d;
+        }
+        d.SetGhost(new Vector3(x, y, z), radius);
     }
 
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.UnreliableOrdered)]

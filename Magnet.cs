@@ -13,6 +13,7 @@ public partial class Magnet : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_magnet", this, DamageTypes.Col(DamageType.Curse));
         _spin = new Node3D { Position = new Vector3(0, 1.0f, 0) }; AddChild(_spin);
         var iron = Game.Toon(new Color(0.14f, 0.13f, 0.16f), 0.5f, 0.7f, 0.04f);   // dark witch-iron
         float w = 0.34f, h = 1.05f, gap = 0.52f;

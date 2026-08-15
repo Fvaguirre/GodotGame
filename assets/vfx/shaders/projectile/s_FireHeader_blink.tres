@@ -1,0 +1,119 @@
+[gd_resource type="VisualShader" load_steps=10 format=3]
+
+[sub_resource type="VisualShaderNodeRemap" id="VisualShaderNodeRemap_hrajt"]
+default_input_values = [1, -1.0, 2, 1.0, 3, 0.0, 4, 1.0]
+
+[sub_resource type="VisualShaderNodeFloatOp" id="VisualShaderNodeFloatOp_foqhi"]
+operator = 2
+
+[sub_resource type="VisualShaderNodeFresnel" id="VisualShaderNodeFresnel_q55pl"]
+default_input_values = [2, true, 3, 8.0]
+
+[sub_resource type="VisualShaderNodeColorParameter" id="VisualShaderNodeColorParameter_hwtuf"]
+expanded_output_ports = [0]
+parameter_name = "Color"
+
+[sub_resource type="VisualShaderNodeFloatParameter" id="VisualShaderNodeFloatParameter_4i470"]
+parameter_name = "Fresnel"
+default_value_enabled = true
+default_value = 8.0
+
+[sub_resource type="VisualShaderNodeInput" id="VisualShaderNodeInput_mxxg5"]
+input_name = "time"
+
+[sub_resource type="VisualShaderNodeFloatOp" id="VisualShaderNodeFloatOp_2lvnm"]
+operator = 2
+
+[sub_resource type="VisualShaderNodeFloatParameter" id="VisualShaderNodeFloatParameter_tqpqt"]
+parameter_name = "Blinking_speed"
+default_value_enabled = true
+
+[sub_resource type="VisualShaderNodeFloatFunc" id="VisualShaderNodeFloatFunc_ik6yn"]
+function = 1
+
+[resource]
+code = "shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx, unshaded, shadows_disabled, fog_disabled;
+
+uniform vec4 Color : source_color;
+uniform float Fresnel = 8;
+uniform float Blinking_speed = 0;
+
+
+
+void fragment() {
+// ColorParameter:3
+	vec4 n_out3p0 = Color;
+
+
+// FloatParameter:4
+	float n_out4p0 = Fresnel;
+
+
+// Fresnel:2
+	float n_out2p0 = pow(clamp(dot(NORMAL, VIEW), 0.0, 1.0), n_out4p0);
+
+
+// Input:5
+	float n_out5p0 = TIME;
+
+
+// FloatParameter:7
+	float n_out7p0 = Blinking_speed;
+
+
+// FloatOp:6
+	float n_out6p0 = n_out5p0 * n_out7p0;
+
+
+// FloatFunc:9
+	float n_out9p0 = cos(n_out6p0);
+
+
+	float n_out10p0;
+// Remap:10
+	float n_in10p1 = -1.00000;
+	float n_in10p2 = 1.00000;
+	float n_in10p3 = 0.00000;
+	float n_in10p4 = 1.00000;
+	{
+		float __input_range = n_in10p2 - n_in10p1;
+		float __output_range = n_in10p4 - n_in10p3;
+		n_out10p0 = n_in10p3 + __output_range * ((n_out9p0 - n_in10p1) / __input_range);
+	}
+
+
+// FloatOp:11
+	float n_out11p0 = n_out2p0 * n_out10p0;
+
+
+// Output:0
+	ALBEDO = vec3(n_out3p0.xyz);
+	ALPHA = n_out11p0;
+
+
+}
+"
+flags/unshaded = true
+flags/shadows_disabled = true
+flags/fog_disabled = true
+nodes/fragment/0/position = Vector2(900, 80)
+nodes/fragment/2/node = SubResource("VisualShaderNodeFresnel_q55pl")
+nodes/fragment/2/position = Vector2(200, 520)
+nodes/fragment/3/node = SubResource("VisualShaderNodeColorParameter_hwtuf")
+nodes/fragment/3/position = Vector2(380, -80)
+nodes/fragment/4/node = SubResource("VisualShaderNodeFloatParameter_4i470")
+nodes/fragment/4/position = Vector2(-140, 600)
+nodes/fragment/5/node = SubResource("VisualShaderNodeInput_mxxg5")
+nodes/fragment/5/position = Vector2(-580, 160)
+nodes/fragment/6/node = SubResource("VisualShaderNodeFloatOp_2lvnm")
+nodes/fragment/6/position = Vector2(-60, 300)
+nodes/fragment/7/node = SubResource("VisualShaderNodeFloatParameter_tqpqt")
+nodes/fragment/7/position = Vector2(-400, 360)
+nodes/fragment/9/node = SubResource("VisualShaderNodeFloatFunc_ik6yn")
+nodes/fragment/9/position = Vector2(100, 160)
+nodes/fragment/10/node = SubResource("VisualShaderNodeRemap_hrajt")
+nodes/fragment/10/position = Vector2(340, 160)
+nodes/fragment/11/node = SubResource("VisualShaderNodeFloatOp_foqhi")
+nodes/fragment/11/position = Vector2(600, 340)
+nodes/fragment/connections = PackedInt32Array(4, 0, 2, 3, 3, 0, 0, 0, 7, 0, 6, 1, 9, 0, 10, 0, 5, 0, 6, 0, 6, 0, 9, 0, 2, 0, 11, 0, 10, 0, 11, 1, 11, 0, 0, 1)

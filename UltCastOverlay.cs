@@ -13,7 +13,7 @@ public partial class UltCastOverlay : CanvasLayer
     private const int MaxWindows = 4;
     private const float WindowLife = 2.0f;   // it's an image now → a quick flash, not a lingering cinematic
 
-    private static readonly string[] WitchNames = { "lunar", "divine", "crimson", "verdant", "gale", "frost", "forsaken", "ember", "arcane" };
+    private static readonly string[] WitchNames = { "lunar", "divine", "crimson", "verdant", "gale", "frost", "forsaken", "ember", "arcane", "fae" };   // keep in step with the roster — this array is CLAMPED, so a missing entry silently shows the wrong witch
 
     private class Win
     {

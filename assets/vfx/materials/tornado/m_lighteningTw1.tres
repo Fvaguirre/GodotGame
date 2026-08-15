@@ -1,0 +1,12 @@
+[gd_resource type="ShaderMaterial" load_steps=3 format=3]
+
+[ext_resource type="Shader" path="res://assets/vfx/shaders/tornado/s_multi_disolver_atlas.gdshader" id="1_niart"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/tornado/T_VFX_LighteningRand2.png" id="2_to00k"]
+
+[resource]
+render_priority = -1
+shader = ExtResource("1_niart")
+shader_parameter/atlas_dimensions = Vector2(2, 2)
+shader_parameter/Texture_Scale = Vector2(1, 1)
+shader_parameter/Color_parameter = Color(1, 1, 2.5, 1)
+shader_parameter/texture_atlas = ExtResource("2_to00k")

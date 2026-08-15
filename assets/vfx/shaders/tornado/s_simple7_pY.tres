@@ -1,0 +1,99 @@
+[gd_resource type="VisualShader" load_steps=7 format=3]
+
+[sub_resource type="VisualShaderNodeFloatParameter" id="VisualShaderNodeFloatParameter_5klcg"]
+parameter_name = "Opacity"
+hint = 1
+default_value_enabled = true
+default_value = 1.0
+
+[sub_resource type="VisualShaderNodeColorParameter" id="VisualShaderNodeColorParameter_56px5"]
+parameter_name = "ColorParameter"
+
+[sub_resource type="VisualShaderNodeTexture2DParameter" id="VisualShaderNodeTexture2DParameter_xvv27"]
+parameter_name = "Alpha_Texture"
+texture_type = 1
+texture_filter = 2
+
+[sub_resource type="VisualShaderNodeTexture" id="VisualShaderNodeTexture_wvhfo"]
+expanded_output_ports = [0]
+source = 5
+texture_type = 1
+
+[sub_resource type="VisualShaderNodeFloatOp" id="VisualShaderNodeFloatOp_xlk77"]
+operator = 2
+
+[sub_resource type="VisualShaderNodeBillboard" id="VisualShaderNodeBillboard_vwkct"]
+billboard_type = 2
+keep_scale = true
+
+[resource]
+code = "shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx, unshaded, shadows_disabled, ambient_light_disabled, fog_disabled;
+
+uniform vec4 ColorParameter : source_color;
+uniform sampler2D Alpha_Texture : source_color, filter_linear;
+uniform float Opacity : hint_range(0, 1) = 1;
+
+
+
+void vertex() {
+	mat4 n_out2p0;
+// GetBillboardMatrix:2
+	{
+		mat4 __mvm = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], MODEL_MATRIX[1], vec4(normalize(cross(INV_VIEW_MATRIX[0].xyz, MODEL_MATRIX[1].xyz)), 0.0), MODEL_MATRIX[3]);
+		__mvm = __mvm * mat4(vec4(length(MODEL_MATRIX[0].xyz), 0.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 0.0, length(MODEL_MATRIX[2].xyz), 0.0), vec4(0.0, 0.0, 0.0, 1.0));
+		n_out2p0 = __mvm;
+	}
+
+
+// Output:0
+	MODELVIEW_MATRIX = n_out2p0;
+
+
+}
+
+void fragment() {
+// ColorParameter:11
+	vec4 n_out11p0 = ColorParameter;
+
+
+	vec4 n_out3p0;
+// Texture2D:3
+	n_out3p0 = texture(Alpha_Texture, UV);
+	float n_out3p1 = n_out3p0.r;
+
+
+// FloatParameter:10
+	float n_out10p0 = Opacity;
+
+
+// FloatOp:9
+	float n_out9p0 = n_out3p1 * n_out10p0;
+
+
+// Output:0
+	ALBEDO = vec3(n_out11p0.xyz);
+	ALPHA = n_out9p0;
+
+
+}
+"
+flags/unshaded = true
+flags/shadows_disabled = true
+flags/ambient_light_disabled = true
+flags/fog_disabled = true
+nodes/vertex/2/node = SubResource("VisualShaderNodeBillboard_vwkct")
+nodes/vertex/2/position = Vector2(-20.0464, 308.174)
+nodes/vertex/connections = PackedInt32Array(2, 0, 0, 10)
+nodes/fragment/0/position = Vector2(820, 120)
+nodes/fragment/2/node = SubResource("VisualShaderNodeTexture2DParameter_xvv27")
+nodes/fragment/2/position = Vector2(-980, 520)
+nodes/fragment/3/node = SubResource("VisualShaderNodeTexture_wvhfo")
+nodes/fragment/3/position = Vector2(-580, 480)
+nodes/fragment/9/node = SubResource("VisualShaderNodeFloatOp_xlk77")
+nodes/fragment/9/position = Vector2(580, 440)
+nodes/fragment/10/node = SubResource("VisualShaderNodeFloatParameter_5klcg")
+nodes/fragment/10/position = Vector2(524.901, 707.21)
+nodes/fragment/11/node = SubResource("VisualShaderNodeColorParameter_56px5")
+nodes/fragment/11/position = Vector2(120, 60)
+nodes/fragment/connections = PackedInt32Array(2, 0, 3, 2, 10, 0, 9, 1, 9, 0, 0, 1, 11, 0, 0, 0, 3, 1, 9, 0)

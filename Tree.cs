@@ -480,6 +480,10 @@ public static class ProcTree
 
     private static ShaderMaterial BarkMat(Color c)
     {
+        // These shaders read `global uniform haunt_*`, and Godot resolves globals when the shader COMPILES — if they
+        // are not registered first the compile fails and the trees render untextured white with a clean build. World
+        // already owns that registration; reuse it rather than adding a second set under different names.
+        World.EnsureHauntWindGlobals();
         uint k = c.ToRgba32();
         if (_barkMats.TryGetValue(k, out var m)) return m;
         _barkShader ??= new Shader { Code = BarkCode };
@@ -490,6 +494,7 @@ public static class ProcTree
     }
     private static ShaderMaterial LeafMat(Color c)
     {
+        World.EnsureHauntWindGlobals();
         uint k = c.ToRgba32();
         if (_leafMats.TryGetValue(k, out var m)) return m;
         _leafShader ??= new Shader { Code = LeafCode };
@@ -518,6 +523,17 @@ float vn(vec3 p){ vec3 i=floor(p); vec3 f=fract(p); f=f*f*(3.0-2.0*f);
   return mix(mix(mix(h13(i),h13(i+vec3(1,0,0)),f.x),mix(h13(i+vec3(0,1,0)),h13(i+vec3(1,1,0)),f.x),f.y),
              mix(mix(h13(i+vec3(0,0,1)),h13(i+vec3(1,0,1)),f.x),mix(h13(i+vec3(0,1,1)),h13(i+vec3(1,1,1)),f.x),f.y),f.z); }
 float fbm(vec3 p){ float a=0.0; float m=0.5; a+=m*vn(p); p*=2.02; m*=0.5; a+=m*vn(p); p*=2.03; m*=0.5; a+=m*vn(p); return a; }
+// THE STORM. Tree materials are CACHED PER SPECIES COLOUR and shared by every tree of that species, so there is no
+// per-tree uniform to set — the global shader parameters World already registers and Haunt already drives are the only
+// channel. Same names, same falloff curve as World.WindMat, so grass and trees bend as ONE storm rather than two.
+global uniform vec3 haunt_pos;
+global uniform float haunt_rad;     // 0 = no active haunt
+global uniform float haunt_gust;    // pulsing storm strength
+float storm_infl(vec3 wp){
+    if (haunt_rad <= 0.5) return 0.0;
+    float hd = length(wp.xz - haunt_pos.xz);
+    return 1.0 - smoothstep(haunt_rad*0.35, haunt_rad*1.05, hd);
+}
 void vertex(){
     opos = VERTEX;
     vec3 wp = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
@@ -525,8 +541,14 @@ void vertex(){
     float w = smoothstep(0.6, 6.5, VERTEX.y);          // planted base -> swaying canopy (continuous -> no joint gaps)
     float g = sin(TIME*0.5 + wp.x*0.14 + wp.z*0.12);   // one coherent gust per tree, drifting across the world
     float amt = g * w * sway_strength;
-    VERTEX.x += amt * 0.9;
-    VERTEX.z += amt * 0.5;
+    // The storm's extra motion is ADDED as its own faster term rather than folded into the gust's frequency. Scaling
+    // the frequency by a position-dependent factor would shift the sine's PHASE as the zone roams, and every tree the
+    // edge crossed would visibly snap to a new pose.
+    // bend² so the crown whips far more than the lower trunk — matches World.WindMat's curve exactly
+    float infl = storm_infl(wp);
+    float whip = (sin(TIME*3.4 + wp.x*0.5 + wp.z*0.4) + 0.5*sin(TIME*6.1 + wp.z*0.7)) * w * w * infl * haunt_gust * sway_strength * 2.2;
+    VERTEX.x += amt * 0.9 + whip * 1.1;
+    VERTEX.z += amt * 0.5 + whip * 0.7;
 }
 void fragment(){
     float fade = 1.0 - smoothstep(fade_start, fade_end, distance(wpos, CAMERA_POSITION_WORLD));
@@ -562,6 +584,17 @@ float vn(vec3 p){ vec3 i=floor(p); vec3 f=fract(p); f=f*f*(3.0-2.0*f);
   return mix(mix(mix(h13(i),h13(i+vec3(1,0,0)),f.x),mix(h13(i+vec3(0,1,0)),h13(i+vec3(1,1,0)),f.x),f.y),
              mix(mix(h13(i+vec3(0,0,1)),h13(i+vec3(1,0,1)),f.x),mix(h13(i+vec3(0,1,1)),h13(i+vec3(1,1,1)),f.x),f.y),f.z); }
 float fbm(vec3 p){ float a=0.0; float m=0.5; a+=m*vn(p); p*=2.02; m*=0.5; a+=m*vn(p); p*=2.03; m*=0.5; a+=m*vn(p); return a; }
+// THE STORM. Tree materials are CACHED PER SPECIES COLOUR and shared by every tree of that species, so there is no
+// per-tree uniform to set — the global shader parameters World already registers and Haunt already drives are the only
+// channel. Same names, same falloff curve as World.WindMat, so grass and trees bend as ONE storm rather than two.
+global uniform vec3 haunt_pos;
+global uniform float haunt_rad;     // 0 = no active haunt
+global uniform float haunt_gust;    // pulsing storm strength
+float storm_infl(vec3 wp){
+    if (haunt_rad <= 0.5) return 0.0;
+    float hd = length(wp.xz - haunt_pos.xz);
+    return 1.0 - smoothstep(haunt_rad*0.35, haunt_rad*1.05, hd);
+}
 void vertex(){
     opos = VERTEX;
     icustom = INSTANCE_CUSTOM;
@@ -571,8 +604,10 @@ void vertex(){
     float g = sin(TIME*0.5 + wp.x*0.14 + wp.z*0.12);
     float fl = sin(TIME*2.4 + wp.x*0.6 + wp.z*0.55)*0.35;   // extra leaf flutter
     float amt = (g + fl) * w * sway_strength;
-    VERTEX.x += amt * 0.9;
-    VERTEX.z += amt * 0.5;
+    float infl = storm_infl(wp);
+    float whip = (sin(TIME*3.4 + wp.x*0.5 + wp.z*0.4) + 0.5*sin(TIME*6.1 + wp.z*0.7)) * w * w * infl * haunt_gust * sway_strength * 2.6;
+    VERTEX.x += amt * 0.9 + whip * 1.1;
+    VERTEX.z += amt * 0.5 + whip * 0.7;
     VERTEX.y += fl * w * sway_strength * 0.25;
 }
 void fragment(){

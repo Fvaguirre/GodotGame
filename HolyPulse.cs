@@ -17,6 +17,7 @@ public partial class HolyPulse : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_holy_pulse", this, DamageTypes.Col(DamageType.Holy));
         var col = DamageTypes.Col(DamageType.Holy);
         _disc = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = Radius, BottomRadius = Radius, Height = 0.1f } };
         _mat = new StandardMaterial3D
@@ -77,15 +78,20 @@ public partial class HolyPulse : Node3D
             {
                 if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) continue;
                 var off = new Vector2(e.GlobalPosition.X - GlobalPosition.X, e.GlobalPosition.Z - GlobalPosition.Z);
-                if (off.Length() < Radius + e.Radius) e.Hurt(PulseDmg, DamageType.Holy, true);
+                if (off.Length() < Radius + e.Radius) Game.HurtCredit(e, PulseDmg, DamageType.Holy, Game.I.Player, true);
             }
             var p = g.Player;
+            // A HEAL IS CONTACT. Each pulse is its own emission, so a Halo that only ever mends still charges at the
+            // same rate as one that only ever sears — but a pulse that mends nobody and hits nobody still pays zero.
+            bool mended = false;
             if (p != null)
             {
                 var off = new Vector2(p.GlobalPosition.X - GlobalPosition.X, p.GlobalPosition.Z - GlobalPosition.Z);
-                if (off.Length() < Radius) p.Heal(PulseHeal);
+                if (off.Length() < Radius && p.Hp < p.S.MaxHp) { p.Heal(PulseHeal); mended = true; }
+                else if (off.Length() < Radius) p.Heal(PulseHeal);
             }
-            g.NetMgr?.HealAlliesNear(GlobalPosition, Radius, PulseHeal);
+            if (g.NetMgr != null && g.NetMgr.HealAlliesNear(GlobalPosition, Radius, PulseHeal)) mended = true;
+            if (mended) p?.ChargeFinishers();
         }
 
         if (Dur <= 0f) QueueFree();

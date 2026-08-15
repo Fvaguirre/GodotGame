@@ -1,0 +1,58 @@
+[gd_resource type="ShaderMaterial" load_steps=13 format=3]
+
+[ext_resource type="Shader" path="res://assets/vfx/shaders/tornado/s_master_fire_treshold_fresnel_ds.tres" id="1_tq0wn"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/projectile/T_VFX_Noise_12.PNG" id="2_rep1u"]
+
+[sub_resource type="Gradient" id="Gradient_t5bb4"]
+offsets = PackedFloat32Array(0, 0.715953, 1)
+colors = PackedColorArray(0, 0, 0, 1, 0.650128, 0.650128, 0.650128, 1, 0.74558, 0.74558, 0.74558, 1)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_mriyc"]
+gradient = SubResource("Gradient_t5bb4")
+
+[sub_resource type="Gradient" id="Gradient_5l0ai"]
+offsets = PackedFloat32Array(0, 0.36965, 0.439689, 0.544747, 0.735409)
+colors = PackedColorArray(0, 0, 0, 0, 0.64, 0.00639999, 0.00639999, 1, 1, 0.36, 0.36, 1, 0.364575, 0.00214593, 0.00213359, 1, 1, 0.36, 0.36, 1)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_gwp3b"]
+gradient = SubResource("Gradient_5l0ai")
+
+[sub_resource type="Gradient" id="Gradient_lgrme"]
+offsets = PackedFloat32Array(0)
+colors = PackedColorArray(0, 0, 0, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_tyukn"]
+gradient = SubResource("Gradient_lgrme")
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Gradient" id="Gradient_gfhen"]
+offsets = PackedFloat32Array(0, 0.0544747, 0.88716, 1)
+colors = PackedColorArray(0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_l6wfq"]
+gradient = SubResource("Gradient_gfhen")
+fill_from = Vector2(1, 1)
+
+[sub_resource type="Gradient" id="Gradient_bocuy"]
+offsets = PackedFloat32Array(0, 0.789883, 1)
+colors = PackedColorArray(0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_btq7e"]
+gradient = SubResource("Gradient_bocuy")
+fill_from = Vector2(1, 1)
+
+[resource]
+render_priority = -1
+shader = ExtResource("1_tq0wn")
+shader_parameter/Speed_XY2 = Vector2(-1.5, 1.5)
+shader_parameter/Scale_XY2 = Vector2(1.5, 1)
+shader_parameter/Fresnel_Invert = false
+shader_parameter/Fresnel_power = 1.0
+shader_parameter/Color_Intensity2 = 4.0
+shader_parameter/AlphaTreshold = 0.057
+shader_parameter/Base_noise2 = ExtResource("2_rep1u")
+shader_parameter/Fresnel_Gradient_Color_1D = SubResource("GradientTexture1D_mriyc")
+shader_parameter/Texture_substract = SubResource("GradientTexture2D_l6wfq")
+shader_parameter/Texture_add = SubResource("GradientTexture2D_tyukn")
+shader_parameter/Gradient_Color_1D2 = SubResource("GradientTexture1D_gwp3b")
+shader_parameter/Texture_substract_end = SubResource("GradientTexture2D_btq7e")

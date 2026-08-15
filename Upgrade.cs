@@ -107,6 +107,12 @@ public static class AbilityUpg
         [FinType.Updraft]   = new[] { new Path("Squall", "+lift force"), new Path("Wide Gust", "+radius"), new Path("Ascend", "+self-launch height"), new Path("Cyclone Kick", "the launch deals damage", true), new Path("Tempest", "lifted foes take falling damage", true) },
         [FinType.WindRush]  = new[] { new Path("Buffet", "+damage"), new Path("Slipstream", "+dash distance"), new Path("Uplift", "+fling force"), new Path("Second Wind", "+dash refund chance", true), new Path("Gale Force", "leaves a damaging gust trail", true) },
         [FinType.WindSlice] = new[] { new Path("Edge", "+damage"), new Path("Broad Cut", "+width"), new Path("Far Throw", "+range & speed"), new Path("Cross Cut", "fires a full X-cross", true), new Path("Vortex Edge", "drags foes together in its wake", true) },
+        // (FAE) the first Fae ability — see FaeSkip.cs
+        // (RENAME) FaeSkip's radius path was called "Fairy Ring" — that name now belongs to a finisher of its own, and
+        // two different things called Fairy Ring in the same school is a UI riddle nobody needs. Effect unchanged.
+        [FinType.FaeSkip]  = new[] { new Path("Wild Hunt", "+faelight & nova damage"), new Path("Wide Glade", "+field radius"), new Path("Lost Hours", "+field duration & slow"), new Path("Merry Dance", "+1 bounce — another field, further out", true), new Path("Changeling", "the earlier fields erupt when they expire", true) },
+        [FinType.FairyRing] = new[] { new Path("Ringlead", "+damage per guardian"), new Path("Wider Ring", "+circle radius"), new Path("Long Night", "+duration & Wild Magic chance"), new Path("Second Circle", "a second ring of guardians, further out", true), new Path("Unending Revel", "a guardian that strikes is replaced — the circle keeps dancing", true) },
+        [FinType.WispRoad]  = new[] { new Path("Fair Wind", "+speed & shelter on the road"), new Path("Long Road", "the wisp wanders further"), new Path("Slow Fade", "+road duration & afterglow"), new Path("Wild Hunt", "the wisp's touch ALWAYS works Wild Magic", true), new Path("Trooping Ground", "the road itself works Wild Magic on whoever walks it", true) },
         // (DOOM kit) all three ADD Doom rather than spending it — the charged release is the only thing that sets it off.
         [FinType.DanseMacabre] = new[] { new Path("Fervor", "+Doom applied & +damage their blows bank"), new Path("Ballroom", "+radius"), new Path("Tempo", "+how long they fight each other"), new Path("Encore", "the dance lasts longer and spreads", true), new Path("Grand Finale", "when the music stops, every surviving dancer's Doom goes off at once", true) },
         [FinType.Rout]         = new[] { new Path("Terror", "+flee duration"), new Path("Stampede", "+radius"), new Path("Trample", "+Doom applied"), new Path("Contagious Panic", "+flee duration again — the panic spreads", true), new Path("Scattered", "fleeing foes lose you entirely, not just their nerve", true) },
@@ -127,6 +133,57 @@ public static class UpgradePool
 {
     private static List<UpgradeDef> _defs;
     public static readonly System.Collections.Generic.HashSet<string> Banned = new();   // (NEW) card Titles disabled for this run (whole rarity hierarchy)
+
+    // ===== PITY / NOVELTY BIAS ===================================================================================
+    // The complaint this solves: you want to build a witch around her signature abilities and the pool can simply
+    // refuse to show them for a whole run, no matter how much gold you burn on rerolls.
+    //
+    // WHERE THE BIAS LIVES IS THE WHOLE DESIGN. Every roll path does the same two steps:
+    //     var r    = Rarities.Roll(rng, luck);        // 1. WHICH RARITY  — untouched, luck-driven
+    //     var pool = defs matching r;                 // 2. WHICH CARD of that rarity — was uniform
+    // The bias applies ONLY to step 2. Rarity odds and Luck are never consulted here and never modified, so a
+    // legendary stays exactly as rare after fifty rerolls as it was on the first roll — you are only steering WHICH
+    // legendary, not HOW OFTEN one appears. That is the property that makes this safe to turn on in general.
+    //
+    // A card's weight decays the more times it has already been SHOWN this run (shown, not taken — being teased and
+    // passed over is exactly the case the player is complaining about). Decay is deliberately gentle at rest and
+    // steepens with consecutive rerolls, so a normal level-up is barely nudged while someone deliberately fishing
+    // gets real movement toward what they have not seen.
+    private static readonly System.Collections.Generic.Dictionary<string, int> _shown = new();
+    public static int RerollStreak = 0;              // consecutive rerolls on THIS offer; reset when one is taken
+    private const float BaseDecay = 0.13f;           // at rest: a card seen once is ~88% as likely as an unseen one
+    private const float StreakDecay = 0.09f;         // per consecutive reroll
+    private const float MaxDecay = 0.55f;            // ceiling — a much-seen card NEVER drops out of the pool entirely
+    private const float MinWeight = 0.18f;           // …and never below this share of an unseen card
+
+    public static bool NoveltyBias = true;   // (HARNESS) off = the old uniform pick, so a scenario can A/B the two
+    public static void ResetNovelty() { _shown.Clear(); RerollStreak = 0; }
+    public static void NoteShown(System.Collections.Generic.List<UpgradeCard> cards)
+    {
+        if (cards == null) return;
+        foreach (var c in cards)
+        {
+            if (c == null || string.IsNullOrEmpty(c.Title)) continue;
+            _shown.TryGetValue(c.Title, out int n);
+            _shown[c.Title] = n + 1;
+        }
+    }
+    public static int ShownCount(string title) => (title != null && _shown.TryGetValue(title, out int n)) ? n : 0;
+
+    // How many ALTERNATE candidates to draw at the same rarity when hunting for something less-seen. Grows with
+    // the reroll streak: a normal level-up gets one extra look, someone deliberately fishing gets several.
+    public static int NoveltyTries => NoveltyBias ? Mathf.Clamp(1 + RerollStreak, 1, 7) : 0;
+
+    // Is `alt` a fresher offer than `cur`? Ties keep `cur`, so the bias never churns for churn sake.
+    //
+    // THE RARITY EQUALITY CHECK IS LOAD-BEARING, and it is not the same thing as fixing the ROLLED rarity. A found
+    // mod/finisher gets re-stamped `card.Rarity = Common` after selection (found abilities all show one Common frame,
+    // power lives in their upgrade tree). Unseen mods are precisely what a novelty pass prefers, so without this a
+    // substitution could swap an Uncommon blessing for a Common-stamped mod and quietly drag the whole distribution
+    // toward Common — measured at +7.6pp Common at reroll-streak 6. Comparing FINAL rarity makes the pass rarity-neutral
+    // by construction: it can only ever exchange a card for another card that presents identically.
+    private static bool Fresher(UpgradeCard alt, UpgradeCard cur)
+        => alt != null && cur != null && alt.Rarity == cur.Rarity && ShownCount(alt.Title) < ShownCount(cur.Title);
     // roulette: full pool (anything — stats, combos, modifiers, ult-mods), with a boosted legendary chance
     public static List<UpgradeCard> RollRoulette(Player p, RandomNumberGenerator rng, float legChance)
     {
@@ -272,6 +329,7 @@ public static class UpgradePool
         Player.UltKind.HexCircle => "Hex Circle", Player.UltKind.LifeDrain => "Life Drain", Player.UltKind.LifeCurse => "Specter",
         Player.UltKind.MeteorDescent => "Meteor Descent", Player.UltKind.WildfireRush => "Wildfire Rush", Player.UltKind.PhoenixAscend => "Phoenix Ascendant",
         Player.UltKind.ArcaneAscend => "Arcane Ascension", Player.UltKind.ArcaneEruption => "Arcane Eruption", Player.UltKind.ArcaneOvercharge => "Arcane Storm",
+        Player.UltKind.ButterflyDanceUlt => "Dance of the Butterfly", Player.UltKind.Glamour => "Glamour", Player.UltKind.Heartbloom => "Heartbloom",
         _ => "Ultimate" };
     public static string UltPitch(Player.UltKind k) => k switch {
         Player.UltKind.Eclipse => "become the void — +crit, arcane-blink, every hit detonates a nova",
@@ -292,7 +350,7 @@ public static class UpgradePool
         Player.UltKind.Blizzard => "a freezing storm that grinds and freezes",
         Player.UltKind.FrostElemental => "a roaming ice titan",
         Player.UltKind.DeepFreeze => "erupt giant icicles — hit hard, fling foes, then radiate cold",
-        Player.UltKind.HexCircle => "a curse ring that fuses their fates into one cascade",
+        Player.UltKind.HexCircle => "a curse ring that possesses the crowd, then sets off every Doom at once",
         Player.UltKind.LifeDrain => "fly and siphon the crowd dry, then burst it back",
         Player.UltKind.LifeCurse => "phase out untouchable — heal, then release a soul-nova",
         Player.UltKind.MeteorDescent => "rise, aim, and come down as a meteor",
@@ -301,6 +359,9 @@ public static class UpgradePool
         Player.UltKind.ArcaneAscend => "ascend and chain raw lightning through the crowd",
         Player.UltKind.ArcaneEruption => "an unstable rupture that heaves foes skyward",
         Player.UltKind.ArcaneOvercharge => "a storm that rains arcane bolts — worse for the tough",
+        Player.UltKind.ButterflyDanceUlt => "become a streak of light and carve a ring of fae slashes",
+        Player.UltKind.Glamour => "illusions of you run the field, flinging Fae Skips",
+        Player.UltKind.Heartbloom => "a flower whose mist feeds allies mana and curses the horde",
         _ => "your ultimate" };
 
     // (ULT CARDS) a LEGENDARY "equip this ult" card. Picking it binds the ult, restoring its saved tier if you'd had it.
@@ -410,6 +471,20 @@ public static class UpgradePool
     }
 
     private static UpgradeCard Card(Rarity r, string t, string d, Action<Player> a) => new UpgradeCard { Rarity = r, Title = t, Desc = d, Apply = a };
+
+    // A single-stat card that STOPS BEING OFFERED once that stat is at its ceiling. Court of Wings has always done
+    // this (`MaxFaeGuardians >= GameMax` → Hidden); the generic stat cards never did, so a long run filled its pick-3
+    // with cards that printed "+8% spell area" and did nothing at all. In a survive-as-long-as-you-can game that gets
+    // monotonically worse — the further you get, the larger the share of every offer that is placebo.
+    // `gain` is what this card would ACTUALLY add at the player's current value, so the check survives the switch from
+    // hard caps to soft curves: the card disappears when its real contribution has decayed below a tenth of its face
+    // value, not when some constant was reached.
+    private static UpgradeCard CapCard(Rarity r, Func<Stats, float> read, StatCurve curve, Func<Stats, float> gain, string t, string d, Action<Player> a)
+    {
+        var pl = Game.I?.Player;
+        if (pl != null && pl.S != null && curve.Spent(read(pl.S), gain(pl.S))) return new UpgradeCard { Rarity = r, Hidden = true };
+        return Card(r, t, d, a);
+    }
     private static bool Bw() => Game.I?.Player?.CrimsonWitch ?? false;   // is the current witch Crimson (the only one with Blood Stacks)?
     // a stat card that is one of the active witch's SIGNATURE cards — tagged so the affinity roll surfaces it more often
     private static UpgradeCard WitchCard(Rarity r, string t, string d, Action<Player> a) => new UpgradeCard { Rarity = r, Title = t, Desc = d, Apply = a, Affinity = true };
@@ -471,24 +546,31 @@ public static class UpgradePool
         {
             // ---- core stats ----
             Def(AllR,  (r,m)=>Card(r,"Witchfire",       $"+{Mathf.RoundToInt(6*m)}% spell damage",        p=>p.S.Atk *= 1+0.06f*m)),
-            Def(AllR,  (r,m)=>Card(r,"Quicksilver",     $"+{Mathf.RoundToInt(3*m)}% movement speed",      p=>p.S.Speed = Mathf.Min(16.5f, p.S.Speed*(1+0.03f*m)))),
+            Def(AllR,  (r,m)=>CapCard(r,s=>s.Speed,StatCap.Speed,s=>s.Speed*0.03f*m,"Quicksilver",     $"+{Mathf.RoundToInt(3*m)}% movement speed",      p=>p.S.Speed = StatCap.Speed.Add(p.S.Speed, p.S.Speed*0.03f*m))),
             Def(AllR,  (r,m)=>Card(r,"Hex Tempo",       $"{Mathf.RoundToInt(4.5f*m)}% faster casting",       p=>p.S.FireCd *= 1-Mathf.Min(0.45f,0.045f*m))),
-            Def(AllR,  (r,m)=>Card(r,"Swift Conjury",   $"+{Mathf.RoundToInt(8*m)}% projectile speed",       p=>p.S.ProjSpeed = Mathf.Min(2.4f, p.S.ProjSpeed*(1+0.08f*m)))),
+            Def(AllR,  (r,m)=>CapCard(r,s=>s.ProjSpeed,StatCap.ProjSpeed,s=>s.ProjSpeed*0.08f*m,"Swift Conjury",   $"+{Mathf.RoundToInt(8*m)}% projectile speed",       p=>p.S.ProjSpeed = StatCap.ProjSpeed.Add(p.S.ProjSpeed, p.S.ProjSpeed*0.08f*m))),
             Def(ComEpic,(r,m)=>Card(r,"Focus",          $"{Mathf.RoundToInt(6*m)}% faster charge",        p=>p.S.ChargeSpeed *= 1+0.06f*m)),
             Def(UncP,  (r,m)=>Card(r,"Overcharge",      $"+{(0.4f*m):0.0}x max charged damage",           p=>p.S.MaxCharge += 0.4f*m)),
             Def(AllR,  (r,m)=>Card(r,"Heartwood",       $"+{Mathf.RoundToInt(10*m)}% max health (+heal)", p=>{p.S.MaxHp *= 1+0.10f*m; p.Hp = Mathf.Min(p.S.MaxHp, p.Hp + p.S.MaxHp*0.12f*m);})),
             Def(RareP, (r,m)=>Card(r,"Old Blood",       $"+{Mathf.RoundToInt(14*m)} raw max health",      p=>{p.S.MaxHp += 14*m; p.Hp += 14*m;})),
-            Def(UncP,  (r,m)=>Card(r,"Full Heal",       "instantly restore ALL health",                   p=>p.Hp = p.S.MaxHp)),   // (EFFIGY) new survival card — binary, rarity is cosmetic
+            Def(AllR,  (r,m)=>{ float pct=r switch{Rarity.Common=>0.25f,Rarity.Uncommon=>0.50f,Rarity.Rare=>0.80f,_=>1f};
+                                bool full=r==Rarity.Legendary;
+                                return Card(r,"Full Heal", full ? "restore ALL health, shields and armor" : $"instantly restore {Mathf.RoundToInt(pct*100)}% of your health",
+                                            p=>{ p.Hp = Mathf.Min(p.S.MaxHp, p.Hp + p.S.MaxHp*pct);
+                                                 if (full) { p.Shield = p.MaxShield; p.FillArmorRandom(); } }); }),   // rarity now MEANS something: 25/50/80/100%, legendary also refills wards
             Def(AllR,  (r,m)=>Card(r,"Moonglass Aegis", $"+{Mathf.RoundToInt(8*m)}% shield capacity",     p=>{p.S.ShieldPct += 0.08f*m; p.Shield = p.MaxShield;})),
             Def(AllR,  (r,m)=>Card(r,"Swift Mending",   $"shield recovers {Mathf.RoundToInt(12*m)}% sooner", p=>p.S.ShieldDelay *= 1-Mathf.Min(0.7f,0.12f*m))),
             Def(AllR,  (r,m)=>{ float b=r switch{Rarity.Common=>0.1f,Rarity.Uncommon=>0.3f,Rarity.Rare=>0.5f,Rarity.Epic=>0.7f,_=>1.0f}; return Card(r,"Quickening Ward", $"+{b:0.0} shield regen / sec", p=>p.S.ShieldRegen += b); }),
-            Def(AllR,  (r,m)=>{ int add=r switch{Rarity.Common=>1,Rarity.Uncommon=>1,Rarity.Rare=>2,Rarity.Epic=>2,_=>3}; return Card(r,"Wind Step", $"+{add} dash distance", p=>p.S.DashDist = Mathf.Min(16f, p.S.DashDist + add)); }),
+            Def(AllR,  (r,m)=>{ int add=r switch{Rarity.Common=>1,Rarity.Uncommon=>2,Rarity.Rare=>3,Rarity.Epic=>4,_=>5}; return CapCard(r,s=>s.DashDist,StatCap.DashDist,s=>add,"Wind Step", $"+{add} dash distance", p=>p.S.DashDist = StatCap.DashDist.Add(p.S.DashDist, add)); }),   // was 1,1,2,2,3 — common/uncommon and rare/epic were the same card
             Def(UncP,  (r,m)=>Card(r,"Fleet Step",      $"dash recharges {Mathf.RoundToInt(7*m)}% faster", p=>p.S.DashCd = Mathf.Max(0.9f, p.S.DashCd*(1-Mathf.Min(0.4f,0.07f*m))))),
-            Def(LegP,  (r,m)=>Card(r,"Twin Step",       "+1 dash charge (max 3)",                          p=>{ if(p.S.DashCharges<3){p.S.DashCharges++; p.DashStock++;} })),
+            // (DEAD-CARD) these three were the worst of the class: LEGENDARIES that silently did nothing at cap and
+            // kept rolling. The rarest, most exciting offer in the game, applying an `if` that was already false.
+            // They now hide the way Bulwark always has.
+            Def(LegP,  (r,m)=>{ var pl=Game.I?.Player; if (pl!=null && pl.S.DashCharges>=3) return new UpgradeCard { Rarity=r, Hidden=true }; return Card(r,"Twin Step",       "+1 dash charge (max 3)",                          p=>{ if(p.S.DashCharges<3){p.S.DashCharges++; p.DashStock++;} }); }),
             Def(AllR,  (r,m)=>{ var pl=Game.I?.Player; if (pl!=null && pl.CrimsonWitch){ float red=r switch{Rarity.Common=>0.004f,Rarity.Uncommon=>0.008f,Rarity.Rare=>0.012f,Rarity.Epic=>0.016f,_=>0.022f}; return WitchCard(r,"Blood Efficiency", $"finishers cost {red*100:0.0}% less health", p=>p.FinHpCost=Mathf.Max(0.04f,p.FinHpCost-red)); } float add=r switch{Rarity.Common=>0.01f,Rarity.Uncommon=>0.03f,Rarity.Rare=>0.05f,Rarity.Epic=>0.07f,_=>0.1f}; return Card(r,"Mana Wellspring", $"+{add:0.00} mana per normal hit", p=>p.S.ManaGain += add); }),
-            Def(EpicP, (r,m)=>{ var pl=Game.I?.Player; if (pl!=null && pl.CrimsonWitch) return WitchCard(r,"Bloodrush","+16% damage while your combo sits at its cap", p=>p.SitComboCap+=0.16f); float add=r==Rarity.Legendary?1f:0.5f; return Card(r,"Deep Reserve",$"+{add:0.0} max mana (max 5)", p=>{ if(p.S.ManaMax<5f){p.S.ManaMax=Mathf.Min(5f,p.S.ManaMax+add); p.Mana=Mathf.Min(p.S.ManaMax,p.Mana+add);} }); }),
+            Def(EpicP, (r,m)=>{ var pl=Game.I?.Player; if (pl!=null && pl.CrimsonWitch) return WitchCard(r,"Bloodrush","+16% damage while your combo sits at its cap", p=>p.SitComboCap+=0.16f); float add=r==Rarity.Legendary?1f:0.5f; return CapCard(r,s=>s.ManaMax,StatCap.ManaMax,s=>add,"Deep Reserve",$"+{add:0.0} max mana", p=>{ p.S.ManaMax=StatCap.ManaMax.Add(p.S.ManaMax,add); p.Mana=Mathf.Min(p.S.ManaMax,p.Mana+add); }); }),
             Def(UncP,  (r,m)=>Card(r,"Siphon",          $"heal {(0.6f*m):0.0}% of damage dealt",           p=>p.S.Lifesteal += 0.006f*m)),
-            Def(RareP, (r,m)=>{ var pl=Game.I?.Player; if (pl!=null && !pl.FiresBolts) return new UpgradeCard { Rarity=r, Hidden=true }; return Card(r,"Piercing Sigil", $"your bolts pierce +{(r==Rarity.Legendary?2:1)} more foes", p=>p.S.Pierce += (r==Rarity.Legendary?2:1)); }),   // (NEW) hidden for beam/cone/missile witches — bolt-pierce does nothing for them
+            Def(RareP, (r,m)=>{ var pl=Game.I?.Player; if (pl!=null && !pl.FiresBolts) return new UpgradeCard { Rarity=r, Hidden=true }; int pc=r switch{Rarity.Rare=>1,Rarity.Epic=>2,_=>3}; return Card(r,"Piercing Sigil", $"your bolts pierce +{pc} more foes", p=>p.S.Pierce += pc); }),   // was 1/1/2 - rare and epic were the same card   // (NEW) hidden for beam/cone/missile witches — bolt-pierce does nothing for them
             Def(RareP, (r,m)=>Card(r,"Cadence",         $"+{(2*m):0.0}% dmg per combo & +combo cap",        p=>{p.S.ComboPow += 0.02f*m; p.S.ComboCap += 2 + (r==Rarity.Legendary?2:0);})),
             Def(UncRareEpic,(r,m)=>Card(r,"Witch's Rhythm", $"combo window +{(0.25f*m):0.00}s",             p=>{p.S.ComboWindow += 0.25f*m; p.S.ComboPow += 0.008f*m;})),
             // (REMOVED) Crescendo — its passive-split design is outdated, especially for beam/channel witches; no longer offered
@@ -509,11 +591,11 @@ public static class UpgradePool
             // Game.BuildScrollOffer. Their FinType cases in Player.ExecuteFinisher stay for save/state compat.
             Def(UncRareEpic,(r,m)=>FinCard(r,FinType.LunarNova, r==Rarity.Uncommon?7:(r==Rarity.Rare?6:5), 0.9f+m*0.22f, "erupt a Lunar nova + slow")),      // (NEW Lunar)
             Def(UncRareEpic,(r,m)=>FinCard(r,FinType.CrescentStorm, r==Rarity.Uncommon?7:(r==Rarity.Rare?6:5), 0.9f+m*0.22f, "loose homing crescent blades")),   // (NEW Lunar)
-            Def(LegP,       (r,m)=>Card(r,"Coven Bond",  "+1 finisher slot (max 5)",                        p=>{ if(p.S.FinSlots<5) p.S.FinSlots++; })),
+            Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl!=null && pl.S.FinSlots>=5) return new UpgradeCard { Rarity=r, Hidden=true }; return Card(r,"Coven Bond",  "+1 finisher slot (max 5)",                        p=>{ if(p.S.FinSlots<5) p.S.FinSlots++; }); }),
             Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.VerdantWitch) return new UpgradeCard { Rarity=r, Hidden=true }; if (pl.MinionChain) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Wildfire Bloom", "your tree-ents chain-detonate — each ent explosion sets off nearby ents", p=>p.MinionChain=true); }),
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.VerdantWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Deepening Grove", $"+{Mathf.RoundToInt(16*m)}% damage while 3 or more tree-ents stand with you", p=>p.SitGrove+=0.16f*m); }),
             Def(EpicP,      (r,m)=>{ var pl=Game.I?.Player; if (pl==null || pl.MaxArmor >= Player.ArmorCeil) return new UpgradeCard { Rarity=r, Hidden=true }; return Card(r,"Bulwark", "+1 max armor charge (toughen your shared shield pool)", p=>{ if (p.MaxArmor < Player.ArmorCeil) p.MaxArmor++; }); }),
-            Def(AllR,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.VerdantWitch || pl.KillRefreshCombo) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Quick Roots", "every kill re-opens your combo window — and your Grove grows on combo, so the forest never stops", p=>p.KillRefreshCombo=true); }),
+            Def(AllR,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.VerdantWitch || pl.KillRefreshCombo) return new UpgradeCard { Rarity=r, Hidden=true }; int qrCap=r switch{Rarity.Common=>5,Rarity.Uncommon=>10,Rarity.Rare=>15,Rarity.Epic=>22,_=>30}; return WitchCard(r,"Quick Roots", $"every kill re-opens your combo window (+{qrCap} combo cap) — and your Grove grows on combo, so the forest never stops", p=>{p.KillRefreshCombo=true; p.S.ComboCap+=qrCap;}); }),
             // --- Gale affinity (wind / mobility / knockback) (NEW) ---
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.GaleWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Slipstream",$"+{Mathf.RoundToInt(18*m)}% damage for 4s after you dash — never stop moving", p=>p.SitPostDash+=0.18f*m); }),
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.GaleWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Crosswind",$"+{Mathf.RoundToInt(16*m)}% damage while your feet are off the ground", p=>p.SitAirborne+=0.16f*m); }),
@@ -543,7 +625,7 @@ public static class UpgradePool
             // --- Lunar affinity (moon / night / crescent) ---
             // (CARD REWORK) These used to hand out crescent pierce / Lunar damage / ult charge — the exact fields her perk
             // tree already feeds, so the two just stacked. Cards now pay out on a CONDITION instead; see Player.SitMul.
-            Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || pl.WitchIndex!=0 || pl.KillRefreshCombo) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Reaper's Rhythm","every kill re-opens your combo window — keep the chain alive by killing, not by hurrying", p=>p.KillRefreshCombo=true); }),
+            Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || pl.WitchIndex!=0 || pl.KillRefreshCombo) return new UpgradeCard { Rarity=r, Hidden=true }; int rrCap=r switch{Rarity.Uncommon=>10,Rarity.Rare=>18,_=>28}; return WitchCard(r,"Reaper's Rhythm",$"every kill re-opens your combo window (+{rrCap} combo cap) — keep the chain alive by killing, not by hurrying", p=>{p.KillRefreshCombo=true; p.S.ComboCap+=rrCap;}); }),
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || pl.WitchIndex!=0) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Nightfall's Gift",$"+{Mathf.RoundToInt(14*m)}% damage while it is NIGHT", p=>p.SitNight+=0.14f*m); }),
             Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || pl.WitchIndex!=0) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Lunar Eclipse","+30% damage at night, and your kills re-open the combo window", p=>{ p.SitNight+=0.3f; p.KillRefreshCombo=true; }); }),
             // --- Divine affinity (holy support / smite) ---
@@ -551,40 +633,52 @@ public static class UpgradePool
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.DivineWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Steadfast Light",$"+{Mathf.RoundToInt(16*m)}% damage while you hold your ground (1s after you stop moving)", p=>p.SitStill+=0.16f*m); }),
             Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.DivineWitch || pl.MartyrGrace) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Martyr's Grace","Divine Intervention erupts with light: full shield, heals allies, blasts foes back", p=>p.MartyrGrace=true); }),
             // --- Crimson affinity (blood / glass cannon) ---
-            Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.CrimsonWitch || pl.SanguineFrenzy) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Sanguine Frenzy","deal up to +25% damage the lower your health falls", p=>p.SanguineFrenzy=true); }),
+            Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.CrimsonWitch || pl.SanguineFrenzy) return new UpgradeCard { Rarity=r, Hidden=true }; int sfPct=r switch{Rarity.Uncommon=>25,Rarity.Rare=>35,_=>50}; return WitchCard(r,"Sanguine Frenzy",$"deal up to +{sfPct}% damage the lower your health falls", p=>{p.SanguineFrenzy=true; p.FrenzyPeak=sfPct/100f;}); }),
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.CrimsonWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Crimson Communion",$"every kill mends you for {Mathf.RoundToInt(3*m)}% of your max health", p=>p.KillHeal+=0.03f*m); }),
             Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.CrimsonWitch || pl.Hemoclast) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Hemoclast","spending Blood Stacks also erupts a blood nova (scales with stacks spent)", p=>p.Hemoclast=true); }),
             // --- NEW legendaries: topping up the older witches to 3 each (fun + a little OP) ---
             Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || pl.WitchIndex!=0 || pl.S.ComboCap>=20) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Lunar Resonance","your combo climbs far higher and hits much harder (+15 combo cap, +combo power)", p=>{ p.S.ComboCap+=15; p.S.ComboPow+=0.03f; }); }),   // Lunar
             Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || pl.WitchIndex!=0 || pl.GravityWell) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Gravity Well","a slain foe collapses into a moonlit singularity, dragging nearby enemies together", p=>p.GravityWell=true); }),   // Lunar
             Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.DivineWitch || pl.RadiantMote) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Radiant Ascension","while AIRBORNE your motes lock onto & mend allies (more with combo), passing THROUGH them to strike the foe behind", p=>p.RadiantMote=true); }),   // Divine
-            Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.DivineWitch || pl.GuardianAegis) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Guardian's Aegis","+2 Divine Interventions (cheat death) and +15% damage resistance", p=>{ p.GuardianAegis=true; p.Interventions=Mathf.Min(4,p.Interventions+2); p.S.DmgResist=Mathf.Min(0.75f,p.S.DmgResist+0.15f); }); }),   // Divine
-            Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.CrimsonWitch || pl.CrimsonFrenzy) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Crimson Frenzy","+15% lifesteal, +15% move speed, +10% crit — a relentless bloodthirsty rush", p=>{ p.CrimsonFrenzy=true; p.S.Lifesteal+=0.15f; p.S.Speed=Mathf.Min(16.5f,p.S.Speed*1.15f); p.S.CritChance=Mathf.Min(1f,p.S.CritChance+0.10f); }); }),   // Crimson
+            Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.DivineWitch || pl.GuardianAegis) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Guardian's Aegis","+2 Divine Interventions (cheat death) and +15% damage resistance", p=>{ p.GuardianAegis=true; p.Interventions=Mathf.Min(StatCap.Interventions,p.Interventions+2); p.S.DmgResist=StatCap.DmgResist.Add(p.S.DmgResist,0.15f); }); }),   // Divine
+            Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.CrimsonWitch || pl.CrimsonFrenzy) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Crimson Frenzy","+15% lifesteal, +15% move speed, +10% crit — a relentless bloodthirsty rush", p=>{ p.CrimsonFrenzy=true; p.S.Lifesteal+=0.15f; p.S.Speed=StatCap.Speed.Add(p.S.Speed,p.S.Speed*0.15f); p.S.CritChance=StatCap.CritChance.Add(p.S.CritChance,0.10f); }); }),   // Crimson
             Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.CrimsonWitch || pl.Bloodbath) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Bloodbath","every kill bursts blood — mending you and savaging nearby foes", p=>p.Bloodbath=true); }),   // Crimson
-            Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.VerdantWitch || pl.AncientGrove) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Ancient Grove","+2 max tree-ents and they grow far faster — command a towering forest", p=>{ p.AncientGrove=true; p.GroveBonusEnts=Mathf.Min(6,p.GroveBonusEnts+2); p.GroveEvery=Mathf.Max(6,p.GroveEvery-4); }); }),   // Verdant
-            Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.VerdantWitch || pl.VerdantVitality) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Verdant Vitality","+80 max health and +15% damage resistance — as enduring as the old wood", p=>{ p.VerdantVitality=true; p.S.MaxHp+=80f; p.Hp+=80f; p.S.DmgResist=Mathf.Min(0.75f,p.S.DmgResist+0.15f); }); }),   // Verdant
+            Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.VerdantWitch || pl.AncientGrove) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Ancient Grove","+2 max tree-ents and they grow far faster — command a towering forest", p=>{ p.AncientGrove=true; p.GroveBonusEnts+=2; p.GroveEvery=Mathf.Max(6,p.GroveEvery-4); }); }),   // Verdant (raw grant — Player.MaxEnts curves it)
+            Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.VerdantWitch || pl.VerdantVitality) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Verdant Vitality","+80 max health and +15% damage resistance — as enduring as the old wood", p=>{ p.VerdantVitality=true; p.S.MaxHp+=80f; p.Hp+=80f; p.S.DmgResist=StatCap.DmgResist.Add(p.S.DmgResist,0.15f); }); }),   // Verdant
             Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.VerdantWitch || pl.EntElementChosen) return new UpgradeCard { Rarity=r, Hidden=true }; return AttuneCard(r, 3, "Grafted Element", "choose a damage type — your tree-ents' explosions deal it (with a fitting effect), and they take on its look for the rest of the run"); }),   // (NEW Verdant legendary: opens the element chooser)
             // --- Ember affinity (fire / burn / Living Bomb) (NEW) — Ember had ZERO signature cards ---
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.EmberWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Kindling",$"+{Mathf.RoundToInt(16*m)}% damage while your combo sits at its cap", p=>p.SitComboCap+=0.16f*m); }),
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.EmberWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Cinderreach",$"+{Mathf.RoundToInt(17*m)}% damage while your health is below 40% — burn brightest at the end", p=>p.SitLowHp+=0.17f*m); }),
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.EmberWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Detonator",$"+{Mathf.RoundToInt(18*m)}% damage for 4s after you dash", p=>p.SitPostDash+=0.18f*m); }),
-            Def(RareP,      (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.EmberWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Pyre Heart","every kill mends you for 4% of your max health — the fire feeds you", p=>p.KillHeal+=0.04f); }),
+            Def(RareP,      (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.EmberWitch) return new UpgradeCard { Rarity=r, Hidden=true }; float kh=r switch{Rarity.Rare=>0.04f,Rarity.Epic=>0.07f,_=>0.11f}; return WitchCard(r,"Pyre Heart",$"every kill mends you for {Mathf.RoundToInt(kh*100)}% of your max health — the fire feeds you", p=>p.KillHeal+=kh); }),
             Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.EmberWitch || pl.EmberInferno) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Living Inferno","the fire never gutters: +30% damage at a capped combo, and every kill re-opens the combo window", p=>{ p.EmberInferno=true; p.SitComboCap+=0.3f; p.KillRefreshCombo=true; }); }),
             // --- Arcane affinity + legendaries (NEW) ---
-            Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.ArcaneWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Amplifier",$"+{Mathf.RoundToInt(18*m)}% damage for 4s after you blink — strike out of the step", p=>p.SitPostDash+=0.18f*m); }),
+            Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.ArcaneWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Amplifier",$"+{Mathf.RoundToInt(18*m)}% damage for 4s after you dash — strike out of the step", p=>p.SitPostDash+=0.18f*m); }),   // (FIX) said "after you blink", which read as requiring the Arcane Blink finisher — it's the plain dash, same as Gale's Slipstream and Ember's Detonator
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.ArcaneWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Feedback Loop",$"every critical hit returns {(0.12f*m):0.00} mana", p=>p.CritMana+=0.12f*m); }),
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.ArcaneWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Overcharged Core",$"+{Mathf.RoundToInt(15*m)}% damage while your mana is full", p=>p.SitFullMana+=0.15f*m); }),
-            Def(RareP,      (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.ArcaneWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Arcane Focus","+16% damage while your combo sits at its cap", p=>p.SitComboCap+=0.16f); }),
+            Def(RareP,      (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.ArcaneWitch) return new UpgradeCard { Rarity=r, Hidden=true }; float af=r switch{Rarity.Rare=>0.16f,Rarity.Epic=>0.26f,_=>0.40f}; return WitchCard(r,"Arcane Focus",$"+{Mathf.RoundToInt(af*100)}% damage while your combo sits at its cap", p=>p.SitComboCap+=af); }),
             Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.ArcaneWitch || pl.ArcaneLiving) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Living Current","raw power courses through you: +35% damage at full mana, and every crit returns 0.25 mana — keep the reservoir brimming", p=>{ p.ArcaneLiving=true; p.SitFullMana+=0.35f; p.CritMana+=0.25f; }); }),
             Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.ArcaneWitch || pl.ArcaneChainReaction) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Chain Reaction","a foe slain by your arcane bursts in a violent nova, ripping through everything nearby", p=>p.ArcaneChainReaction=true); }),
             Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.ArcaneWitch || pl.ArcanePersistMarks) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Unstable Mind","your Conduit marks no longer burn off when the chain fires — they last until the foe dies, so you can chain the same targets again and again", p=>p.ArcanePersistMarks=true); }),
             Def(new[]{Rarity.Common,Rarity.Uncommon,Rarity.Rare,Rarity.Epic}, (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.ArcaneWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Lingering Sigils",$"+{Mathf.RoundToInt(15*m)}% damage while your health is above 85%", p=>p.SitHighHp+=0.15f*m); }),
+            // --- Fae affinity + legendaries (NEW) ---
+            // COUNT is the one axis of her ring nothing else feeds: Overcharge already routes into guardian DAMAGE
+            // (CastFaeGuardians) and Lingering Weave into their LIFETIME (FaeGuardianDur). It ladders at every rarity and
+            // hides itself at the ring cap, the same shape as Bulwark at ArmorCeil. Her perk tree will feed the SAME
+            // clamped field later — FaeGuardian.GameMax is what makes that double-dip safe.
+            Def(AllR,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.FaeWitch || pl.MaxFaeGuardians>=FaeGuardian.GameMax) return new UpgradeCard { Rarity=r, Hidden=true }; int add=r switch{Rarity.Common=>1,Rarity.Uncommon=>1,Rarity.Rare=>2,Rarity.Epic=>2,_=>2}; return WitchCard(r,"Court of Wings",$"+{add} max fae guardian{(add>1?"s":"")} — a wider court orbits you (ring cap {FaeGuardian.GameMax})", p=>p.MaxFaeGuardians=Mathf.Min(FaeGuardian.GameMax, p.MaxFaeGuardians+add)); }),
+            Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.FaeWitch || pl.EndlessRevel) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Endless Revel","your guardians feed their own summoning — every foe they touch winds their timer back up, so the court never tires while you keep dancing through the horde", p=>p.EndlessRevel=true); }),
+            Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.FaeWitch || pl.Wyrd) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Wyrd","Wild Magic takes hold twice as often and far sooner on the same foe — and the wyrd never turns on you: it can no longer mend what it strikes", p=>{ p.Wyrd=true; p.WildMagicBonus+=0.15f; p.WildMagicIcdMul*=0.7f; }); }),
+            // (CRIMSON) the growth path her signature never had. Blood stacks are what her whole kit spends and the
+            // ceiling was a `const` — no card, no perk, no legendary could move it. Shaped exactly like Court of
+            // Wings: a raw grant, tapered by WitchCap.BloodStacks, hidden once a further point stops being worth a slot.
+            Def(AllR,       (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.CrimsonWitch || WitchCap.BloodStacks.Spent(12f + pl.BloodStackBonus, 1f)) return new UpgradeCard { Rarity=r, Hidden=true }; int add=r switch{Rarity.Common=>1,Rarity.Uncommon=>1,Rarity.Rare=>2,Rarity.Epic=>2,_=>3}; return WitchCard(r,"Sanguine Vessel",$"+{add} max blood stack{(add>1?"s":"")} — your veins hold more before they spill", p=>p.BloodStackBonus+=add); }),
             // --- more Lunar affinity (it only had 2 non-legendary picks) ---
-            Def(RareP,      (r,m)=>{ var pl=Game.I?.Player; if (pl==null || pl.WitchIndex!=0) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Waxing Gibbous","+20% damage for 4s after you dash — step through, then strike", p=>p.SitPostDash+=0.2f); }),
+            Def(RareP,      (r,m)=>{ var pl=Game.I?.Player; if (pl==null || pl.WitchIndex!=0) return new UpgradeCard { Rarity=r, Hidden=true }; float wg=r switch{Rarity.Rare=>0.20f,Rarity.Epic=>0.32f,_=>0.48f}; return WitchCard(r,"Waxing Gibbous",$"+{Mathf.RoundToInt(wg*100)}% damage for 4s after you dash — step through, then strike", p=>p.SitPostDash+=wg); }),
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || pl.WitchIndex!=0) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Moonglow",$"+{Mathf.RoundToInt(15*m)}% damage while your health is above 85%", p=>p.SitHighHp+=0.15f*m); }),
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || pl.WitchIndex!=0) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Silver Crescent",$"every critical hit returns {(0.12f*m):0.00} mana", p=>p.CritMana+=0.12f*m); }),
             // --- more Divine affinity (it only had 2 non-legendary picks) ---
-            Def(RareP,      (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.DivineWitch || pl.Interventions>=4) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Guiding Light","+1 Divine Intervention (an extra cheat-death)", p=>p.Interventions=Mathf.Min(4,p.Interventions+1)); }),
+            Def(RareP,      (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.DivineWitch || pl.Interventions>=4) return new UpgradeCard { Rarity=r, Hidden=true }; int gi=r switch{Rarity.Rare=>1,Rarity.Epic=>2,_=>3}; return WitchCard(r,"Guiding Light",$"+{gi} Divine Intervention{(gi>1?"s":"")} (extra cheat-deaths)", p=>p.Interventions=Mathf.Min(4,p.Interventions+gi)); }),
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.DivineWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Martyr's Resolve",$"+{Mathf.RoundToInt(17*m)}% damage while your health is below 40% — the light burns hottest in extremis", p=>p.SitLowHp+=0.17f*m); }),
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.DivineWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Seraph's Grace",$"every kill mends you for {Mathf.RoundToInt(3*m)}% of your max health", p=>p.KillHeal+=0.03f*m); }),
             // (removed: Primary/Secondary Attunement + the Mystic vendor — re-typing a witch's attacks muddied her identity.
@@ -641,18 +735,23 @@ public static class UpgradePool
             // --- Arcane finishers + modifiers (NEW) — universal ---
             Def(AllR, (r,m)=>FinCard(r,FinType.ArcaneBlink, r==Rarity.Common?8:(r==Rarity.Uncommon?7:(r==Rarity.Rare?6:(r==Rarity.Epic?5:4))), 0.9f+m*0.22f, $"blink to your reticle (~{Mathf.RoundToInt(6+(int)r*3.5f)}u) — an arcane rift erupts where you left AND where you land, blasting a moment later")),
             Def(AllR, (r,m)=>FinCard(r,FinType.ArcaneBlast, r==Rarity.Common?8:(r==Rarity.Uncommon?7:(r==Rarity.Rare?6:(r==Rarity.Epic?5:4))), 0.9f+m*0.22f, "unleash a wide torrent of raw arcane in a broad line — hits everything in front and hurls them back")),
+            // --- Fae finisher (NEW) — universal, the first ability of a brand-new school ---
+            Def(AllR, (r,m)=>FinCard(r,FinType.FaeSkip,    r==Rarity.Common?8:(r==Rarity.Uncommon?7:(r==Rarity.Rare?6:(r==Rarity.Epic?5:4))), 0.9f+m*0.22f, "skip a faelight across the ground — it passes THROUGH foes and leaves a slowing fae ring at each bounce, then drags everything it hit into a pillar of fae light")),
+            Def(AllR, (r,m)=>FinCard(r,FinType.FairyRing,  r==Rarity.Common?8:(r==Rarity.Uncommon?7:(r==Rarity.Rare?6:(r==Rarity.Epic?5:4))), 0.9f+m*0.22f, "call a circle of six fae guardians to orbit you — each strikes one foe and winks out, and each may leave an instance of Wild Magic behind")),
+            Def(AllR, (r,m)=>FinCard(r,FinType.WispRoad,   r==Rarity.Common?8:(r==Rarity.Uncommon?7:(r==Rarity.Rare?6:(r==Rarity.Epic?5:4))), 0.9f+m*0.22f, "send a lantern-wisp wandering ahead — the road it lays makes every warden who runs it faster and far harder to kill, and takes a tithe from whatever it brushes past")),
             Def(AllR, (r,m)=>ModCard(r,ModType.ArcaneVortex, m, $"tear open a swirling arcane vortex ({Mathf.RoundToInt(5+m)}-unit) that slows + grinds foes inside")),
             Def(AllR, (r,m)=>ModCard(r,ModType.ArcStorm,    m, $"loose arcane chain-lightning at a random foe in sight — forks {2+(int)r/2}x")),
-            Def(LegP,       (r,m)=>Card(r,"Coven's Reach", "+1 charged-modifier slot (max 3)",               p=>{ if(p.S.ModSlots<3) p.S.ModSlots++; })),
+            Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl!=null && pl.S.ModSlots>=3) return new UpgradeCard { Rarity=r, Hidden=true }; return Card(r,"Coven's Reach", "+1 charged-modifier slot (max 3)",               p=>{ if(p.S.ModSlots<3) p.S.ModSlots++; }); }),
             // ---- blessings ----
             Def(AllR,       (r,m)=>Card(r,"Featherfall",   $"+{Mathf.RoundToInt(8*m)}% jump height",          p=>p.S.JumpMul += 0.08f*m)),
             Def(AllR,       (r,m)=>Card(r,"Lodestone Heart", $"+{(0.9f*m):0.0}u XP-orb pickup range",          p=>p.S.PickupRange += 0.9f*m)),
-            Def(AllR,       (r,m)=>Card(r,"Warded Skin",   $"+{Mathf.RoundToInt(4*m)}% damage resistance",     p=>p.S.DmgResist = Mathf.Min(0.75f, p.S.DmgResist + 0.04f*m))),
+            Def(AllR,       (r,m)=>CapCard(r,s=>s.DmgResist,StatCap.DmgResist,s=>0.04f*m,"Warded Skin",   $"+{Mathf.RoundToInt(4*m)}% damage resistance",     p=>p.S.DmgResist = StatCap.DmgResist.Add(p.S.DmgResist, 0.04f*m))),
             // ---- crit / spell sizing / luck (small, gradual) ----
-            Def(AllR,       (r,m)=>Card(r,"Keen Eye",      $"+{Mathf.RoundToInt(1*m)}% crit chance (direct hits)", p=>p.S.CritChance = Mathf.Min(0.6f, p.S.CritChance + 0.01f*m))),
+            Def(AllR,       (r,m)=>CapCard(r,s=>s.CritChance,StatCap.CritChance,s=>0.01f*m,"Keen Eye",      $"+{Mathf.RoundToInt(1*m)}% crit chance (direct hits)", p=>p.S.CritChance = StatCap.CritChance.Add(p.S.CritChance, 0.01f*m))),
             Def(AllR,       (r,m)=>Card(r,"Cruel Edge",    $"+{Mathf.RoundToInt(8*m)}% crit damage",            p=>p.S.CritDamage += 0.08f*m)),
-            Def(AllR,       (r,m)=>Card(r,"Far Sight",     $"+{Mathf.RoundToInt(4*m)}% spell range",            p=>p.S.SpellRange = Mathf.Min(2.5f, p.S.SpellRange + 0.04f*m))),
-            Def(AllR,       (r,m)=>Card(r,"Widening Hex",  $"+{Mathf.RoundToInt(4*m)}% spell area",             p=>p.S.SpellArea = Mathf.Min(2.5f, p.S.SpellArea + 0.04f*m))),
+            Def(AllR,       (r,m)=>CapCard(r,s=>s.SpellRange,StatCap.SpellRange,s=>0.04f*m,"Far Sight",     $"+{Mathf.RoundToInt(4*m)}% spell range",            p=>p.S.SpellRange = StatCap.SpellRange.Add(p.S.SpellRange, 0.04f*m))),
+            Def(AllR,       (r,m)=>CapCard(r,s=>s.SpellArea,StatCap.SpellArea,s=>0.04f*m,"Widening Hex",  $"+{Mathf.RoundToInt(4*m)}% spell area",             p=>p.S.SpellArea = StatCap.SpellArea.Add(p.S.SpellArea, 0.04f*m))),
+            Def(AllR,       (r,m)=>CapCard(r,s=>s.SpellDur,StatCap.SpellDur,s=>0.05f*m,"Lingering Weave",$"+{Mathf.RoundToInt(5*m)}% spell duration",         p=>p.S.SpellDur  = StatCap.SpellDur.Add(p.S.SpellDur, 0.05f*m))),
             Def(AllR,       (r,m)=>Card(r,"Black Cat",     $"+{Mathf.RoundToInt(3*m)}% luck — rarer cards AND better chest odds (more gold/armor/lodestones, fewer ambushes)", p=>p.S.Luck += 0.03f*m)),
             // ---- minor passive auto-finishers (no slot, stack infinitely) ----
             Def(AllR,       (r,m)=>MinorCard(r, (MinorType)(int)(GD.Randi() % 18))),
@@ -675,24 +774,31 @@ public static class UpgradePool
     private static List<UpgradeDef> WitchLadder()
     {
         var l = new List<UpgradeDef>();
-        void Witch(Func<Player, bool> w, string el, string n1, string n2, string n3, string sigDesc, Action<Player, float> sig)
+        void Witch(Func<Player, bool> w, string el, string n1, string n2, string n3, Func<float, string> sigDesc, Action<Player, float> sig)
         {
-            l.Add(WCard(w, n1, m => $"+{Mathf.RoundToInt(6 * m)}% {el} damage", (p, m) => p.S.Atk *= 1 + 0.06f * m));
-            l.Add(WCard(w, n2, m => $"+{Mathf.RoundToInt(4 * m)}% {el} damage & +{Mathf.RoundToInt(2 * m)}% crit", (p, m) => { p.S.Atk *= 1 + 0.04f * m; p.S.CritChance += 0.02f * m; }));
-            l.Add(WCard(w, n3, m => $"+{Mathf.RoundToInt(4 * m)}% {el} damage & {sigDesc}", (p, m) => { p.S.Atk *= 1 + 0.04f * m; sig(p, m); }));
+            // These say "<element> damage" and now MEAN it: ElementBonus multiplies only damage of the witch's own type,
+            // applied at Enemy.Hurt so it reaches primary, secondary, finishers, mods and auto-finishers alike. They used
+            // to raise S.Atk, which is global — the label was a lie, and an off-element finisher got the buff too.
+            l.Add(WCard(w, n1, m => $"+{Mathf.RoundToInt(6 * m)}% {el} damage", (p, m) => p.ElementBonus += 0.06f * m));
+            l.Add(WCard(w, n2, m => $"+{Mathf.RoundToInt(4 * m)}% {el} damage & +{Mathf.RoundToInt(2 * m)}% crit", (p, m) => { p.ElementBonus += 0.04f * m; p.S.CritChance += 0.02f * m; }));
+            l.Add(WCard(w, n3, m => $"+{Mathf.RoundToInt(4 * m)}% {el} damage & {sigDesc(m)}", (p, m) => { p.ElementBonus += 0.04f * m; sig(p, m); }));
         }
         void Hp(Player p, float m) { p.S.MaxHp *= 1 + 0.06f * m; p.Hp = Mathf.Min(p.S.MaxHp, p.Hp + p.S.MaxHp * 0.06f * m); }
         void Area(Player p, float m) => p.S.SpellArea *= 1 + 0.05f * m;
-        void Range(Player p, float m) => p.S.SpellRange = Mathf.Min(2.4f, p.S.SpellRange * (1 + 0.06f * m));
-        Witch(p => p.WitchIndex == 0,   "Lunar",  "Moonfire",       "Waxing Moon",    "Moonwell",         "+area",       Area);
-        Witch(p => p.DivineWitch,       "Holy",   "Radiance",       "Zeal",           "Sanctuary",        "+max health", Hp);
-        Witch(p => p.CrimsonWitch,      "Blood",  "Bloodlust",      "Sanguine Edge",  "Hemophage",        "+lifesteal",  (p, m) => p.S.Lifesteal += 0.005f * m);
-        Witch(p => p.VerdantWitch,      "Nature", "Overgrowth",     "Bramble",        "Deeproot",         "+max health", Hp);
-        Witch(p => p.GaleWitch,         "Wind",   "Gathering Gale", "Cutting Gust",   "Windward",         "+move speed", (p, m) => p.S.Speed = Mathf.Min(16.5f, p.S.Speed * (1 + 0.03f * m)));   // NOT "Slipstream" — that title belongs to her affinity card, and Banned keys on Title
-        Witch(p => p.FrostWitch,        "Frost",  "Deepchill",      "Frostbite",      "Long Winter",      "+range",      Range);
-        Witch(p => p.ForsakenWitch,     "Curse",  "Malediction",    "Wasting Hex",    "Spreading Blight", "+area",       Area);
-        Witch(p => p.EmberWitch,        "Ember",  "Emberglow",      "Scorch",         "Wildfire Spread",  "+area",       Area);   // NOT "Kindling" — that title belongs to her affinity card
-        Witch(p => p.ArcaneWitch,       "Arcane", "Arcane Might",   "Focused Bolt",   "Farcast",          "+range",      Range);
+        void Range(Player p, float m) => p.S.SpellRange = StatCap.SpellRange.Add(p.S.SpellRange, p.S.SpellRange * 0.06f * m);
+        Witch(p => p.WitchIndex == 0,   "Lunar",  "Moonfire",       "Waxing Moon",    "Moonwell",         m => $"+{Mathf.RoundToInt(5 * m)}% area", Area);
+        Witch(p => p.DivineWitch,       "Holy",   "Radiance",       "Zeal",           "Sanctuary",        m => $"+{Mathf.RoundToInt(6 * m)}% max health", Hp);
+        Witch(p => p.CrimsonWitch,      "Blood",  "Bloodlust",      "Sanguine Edge",  "Hemophage",        m => $"+{(0.5f * m):0.#}% lifesteal", (p, m) => p.S.Lifesteal += 0.005f * m);
+        Witch(p => p.VerdantWitch,      "Nature", "Overgrowth",     "Bramble",        "Deeproot",         m => $"+{Mathf.RoundToInt(6 * m)}% max health", Hp);
+        Witch(p => p.GaleWitch,         "Wind",   "Gathering Gale", "Cutting Gust",   "Windward",         m => $"+{Mathf.RoundToInt(3 * m)}% move speed", (p, m) => p.S.Speed = StatCap.Speed.Add(p.S.Speed, p.S.Speed * 0.03f * m));   // NOT "Slipstream" — that title belongs to her affinity card, and Banned keys on Title
+        Witch(p => p.FrostWitch,        "Frost",  "Deepchill",      "Frostbite",      "Long Winter",      m => $"+{Mathf.RoundToInt(6 * m)}% range", Range);
+        Witch(p => p.ForsakenWitch,     "Curse",  "Malediction",    "Wasting Hex",    "Spreading Blight", m => $"+{Mathf.RoundToInt(5 * m)}% area", Area);
+        Witch(p => p.EmberWitch,        "Ember",  "Emberglow",      "Scorch",         "Wildfire Spread",  m => $"+{Mathf.RoundToInt(5 * m)}% area", Area);   // NOT "Kindling" — that title belongs to her affinity card
+        Witch(p => p.ArcaneWitch,       "Arcane", "Arcane Might",   "Focused Bolt",   "Farcast",          m => $"+{Mathf.RoundToInt(6 * m)}% range", Range);
+        // Fae's signature stat is AREA, not speed: Area scales her WHOLE guardian ring (orbit radius, orb size and hit
+        // pad together — see FaeGuardian.Area), so it is the one stat that reads as "more fae" on her secondary. Speed
+        // belongs to Gale. Titles avoid "Glamour" (an ult name) and "Wyrd" (her legendary) — Banned keys on Title.
+        Witch(p => p.FaeWitch,          "Fae",    "Faelight",       "Fickle Edge",    "Wyrdweave",        m => $"+{Mathf.RoundToInt(5 * m)}% area", Area);
         return l;
     }
 
@@ -713,20 +819,65 @@ public static class UpgradePool
     }
     private static float UpgWeight(int path) => path < 3 ? 1f : (path == 3 ? 0.30f : 0.15f);   // stat paths common; Epic evo rarer; Legendary evo rarest
     // every upgrade card the player's equipped converted abilities can still take (path with room). Evolutions weighted rarer.
+    // (MASTERY) how much a mastery card grants, by rarity — this is the "scales with tiers" dial. It rolls at EVERY
+    // rarity so a maxed ability always has something to offer, but a Legendary mastery is worth three Commons.
+    private static int MasteryAmount(Rarity r) => r switch
+    {
+        Rarity.Legendary => 3, Rarity.Epic => 2, Rarity.Rare => 2, _ => 1,
+    };
+    private static readonly Rarity[] MasteryRarities = { Rarity.Common, Rarity.Uncommon, Rarity.Rare, Rarity.Epic, Rarity.Legendary };
+
+    private static UpgradeCard ModMasteryCard(Player p, ModType t, Rarity r)
+    {
+        int amt = MasteryAmount(r);
+        return new UpgradeCard { Rarity = r, AbilityUp = true, Title = $"{ModMeta.Name(t)}: Mastery",
+            Desc = $"MASTERY +{amt} · every stat of {ModMeta.Name(t)} grows again · now {p.ModMastery(t)} → {p.ModMastery(t) + amt}",
+            Apply = pl => pl.MasterMod(t, amt) };
+    }
+    private static UpgradeCard FinMasteryCard(Player p, FinType t, Rarity r)
+    {
+        int amt = MasteryAmount(r);
+        return new UpgradeCard { Rarity = r, AbilityUp = true, Title = $"{FinMeta.Name(t)}: Mastery",
+            Desc = $"MASTERY +{amt} · every stat of {FinMeta.Name(t)} grows again · now {p.FinMastery(t)} → {p.FinMastery(t) + amt}",
+            Apply = pl => pl.MasterFin(t, amt) };
+    }
+
     private static List<(UpgradeCard card, float w)> AvailableAbilityUpgrades(Player p)
     {
         var list = new List<(UpgradeCard, float)>();
         if (p == null) return list;
         foreach (var mod in p.Mods)
             if (AbilityUpg.IsMod(mod.Type))
+            {
                 for (int path = 0; path < 5; path++)
                     if (p.ModUpg(mod.Type, path) < Player.UpgCap) list.Add((ModUpgCard(p, mod.Type, path), UpgWeight(path)));
+                // fully upgraded → it would otherwise vanish from the pool for the rest of the run
+                if (p.ModMaxed(mod.Type))
+                    foreach (var r in MasteryRarities) list.Add((ModMasteryCard(p, mod.Type, r), MasteryWeight(r)));
+            }
         foreach (var fin in p.Fin)
             if (AbilityUpg.IsFin(fin.Type))
+            {
                 for (int path = 0; path < 5; path++)
                     if (p.FinUpg(fin.Type, path) < Player.UpgCap) list.Add((FinUpgCard(p, fin.Type, path), UpgWeight(path)));
+                if (p.FinMaxed(fin.Type))
+                    foreach (var r in MasteryRarities) list.Add((FinMasteryCard(p, fin.Type, r), MasteryWeight(r)));
+            }
         return list;
     }
+    // (HARNESS) the ability-offer pool as plain titles — lets a scenario prove a fully-maxed build still has offers
+    // (and that they're mastery ones) without reaching into the weighted roll.
+    public static List<string> DebugAbilityOffers(Player p)
+    {
+        var outp = new List<string>();
+        foreach (var (card, _) in AvailableAbilityUpgrades(p)) outp.Add(card.Title);
+        return outp;
+    }
+    // Rarer masteries are rarer offers, so the big ones stay a find rather than the default.
+    private static float MasteryWeight(Rarity r) => r switch
+    {
+        Rarity.Legendary => 0.25f, Rarity.Epic => 0.6f, Rarity.Rare => 1.1f, Rarity.Uncommon => 1.6f, _ => 2f,
+    };
     private static UpgradeCard WeightedPick(List<(UpgradeCard card, float w)> list, RandomNumberGenerator rng)
     {
         float tot = 0f; foreach (var e in list) tot += e.w;
@@ -777,27 +928,45 @@ public static class UpgradePool
         float luck = p?.S?.Luck ?? 0f;
         var outl = new List<UpgradeCard>();
         int guard = 0;
-        while (outl.Count < 3 && guard++ < 120)
+        // ONE attempt at a GIVEN rarity. Extracted so the novelty pass below can retry WITHOUT re-rolling the rarity.
+        // The original inline loop re-rolled it on every rejection, which is exactly how a naive bias leaked into the
+        // rarity mix: unseen defs are disproportionately ones that get REJECTED (hidden / blocked / wrong witch), so
+        // biasing which def is attempted raised the rejection rate, and every extra retry re-drew a rarity that is
+        // overwhelmingly Common. Measured at +4.5pp Common before this restructure.
+        UpgradeCard TryMake(Rarity r)
         {
-            var r = Rarities.Roll(rng, luck);
             var pool = _defs.FindAll(d => System.Array.IndexOf(d.Rars, r) >= 0);
-            if (pool.Count == 0) continue;
-            var d = pool[rng.RandiRange(0, pool.Count - 1)];
+            if (pool.Count == 0) return null;
+            var d = pool[rng.RandiRange(0, pool.Count - 1)];                // UNIFORM — see above
             var card = d.Make(r, Rarities.Mag(r));
             card.Unique = d.Rars.Length == 1;                              // (NEW) single-rarity cards are unique → unbannable
-            if (Banned.Contains(card.Title)) continue;                     // (NEW) run-disabled family
-            if (card.Hidden) continue;
-            if (card.FinKind.HasValue) continue;   // finishers handled by the injection below
-            if (BlockedRarity(p, card)) continue;  // (NEW) never offer a modifier at ≤ the rarity you already own
-            if (card.ModKind.HasValue && (!AbilityUpg.IsMod(card.ModKind.Value) || p.OwnsModifier(card.ModKind.Value))) continue;   // only CONVERTED, unowned mods surface as new abilities
+            if (Banned.Contains(card.Title)) return null;                     // (NEW) run-disabled family
+            if (card.Hidden) return null;
+            if (card.FinKind.HasValue) return null;   // finishers handled by the injection below
+            if (BlockedRarity(p, card)) return null;  // (NEW) never offer a modifier at ≤ the rarity you already own
+            if (card.ModKind.HasValue && (!AbilityUpg.IsMod(card.ModKind.Value) || p.OwnsModifier(card.ModKind.Value))) return null;   // only CONVERTED, unowned mods surface as new abilities
             if (card.ModKind.HasValue)   // (OVERHAUL) new-ability taper: fewer new mods as your mod slots fill, none when full — then it's all "deepen what you have"
             {
                 int modFree = p.S.ModSlots - p.Mods.Count;
-                if (modFree <= 0 || rng.Randf() >= Mathf.Clamp(0.32f + 0.22f * modFree, 0f, 0.85f)) continue;   // (TUNE) offer new mods more readily while you still have open slots to fill
-                if (modFree <= 1 && !ElemPass(p, ModMeta.DType(card.ModKind.Value), rng)) continue;   // element-lean ONLY once you're nearly full; while filling slots, let any ability fit
+                if (modFree <= 0 || rng.Randf() >= Mathf.Clamp(0.32f + 0.22f * modFree, 0f, 0.85f)) return null;   // (TUNE) offer new mods more readily while you still have open slots to fill
+                if (modFree <= 1 && !ElemPass(p, ModMeta.DType(card.ModKind.Value), rng)) return null;   // element-lean ONLY once you're nearly full; while filling slots, let any ability fit
                 card.Rarity = Rarity.Common;   // a FOUND ability always shows one consistent Common frame — power comes from the upgrade tree
             }
-            if (outl.Exists(c => c.Title == card.Title)) continue;
+            if (outl.Exists(c => c.Title == card.Title)) return null;
+            return card;
+        }
+        while (outl.Count < 3 && guard++ < 120)
+        {
+            var r = Rarities.Roll(rng, luck);          // RARITY IS DECIDED HERE, ONCE, AND NOVELTY NEVER TOUCHES IT
+            var card = TryMake(r);
+            if (card == null) continue;
+            // NOVELTY PASS - same rarity only, and it can only SUBSTITUTE, never reject. Because it neither re-rolls
+            // the rarity nor refuses the slot, the rarity distribution stays identical to the uniform baseline.
+            for (int k = 0; k < NoveltyTries && ShownCount(card.Title) > 0; k++)
+            {
+                var alt = TryMake(r);
+                if (Fresher(alt, card)) card = alt;
+            }
             outl.Add(card);
         }
         // spell combos can still surface during normal upgrades — boosted until you own a usable one
@@ -870,18 +1039,29 @@ public static class UpgradePool
 
     private static UpgradeCard RollFinisher(Player p, RandomNumberGenerator rng, float luck)
     {
+        UpgradeCard TryFin(Rarity r)
+        {
+            var pool = _defs.FindAll(d => System.Array.IndexOf(d.Rars, r) >= 0);
+            if (pool.Count == 0) return null;
+            var d = pool[rng.RandiRange(0, pool.Count - 1)];
+            var card = d.Make(r, Rarities.Mag(r));
+            if (card.Hidden) return null;
+            if (!card.FinKind.HasValue) return null;
+            if (FinMeta.Passive(card.FinKind.Value)) return null;
+            if (BlockedRarity(p, card)) return null;
+            return card;
+        }
         int guard = 0;
         while (guard++ < 160)
         {
             var r = Rarities.Roll(rng, luck);
-            var pool = _defs.FindAll(d => System.Array.IndexOf(d.Rars, r) >= 0);
-            if (pool.Count == 0) continue;
-            var d = pool[rng.RandiRange(0, pool.Count - 1)];
-            var card = d.Make(r, Rarities.Mag(r));
-            if (card.Hidden) continue;
-            if (!card.FinKind.HasValue) continue;
-            if (FinMeta.Passive(card.FinKind.Value)) continue;   // don't hand out passive Crescendo here
-            if (BlockedRarity(p, card)) continue;                // (NEW) never offer a finisher at ≤ the rarity you already own
+            var card = TryFin(r);
+            if (card == null) continue;
+            for (int k = 0; k < NoveltyTries && ShownCount(card.Title) > 0; k++)   // same-rarity substitution only
+            {
+                var alt = TryFin(r);
+                if (Fresher(alt, card)) card = alt;
+            }
             return card;
         }
         return null;
@@ -899,7 +1079,7 @@ public static class UpgradePool
 
     // (EFFIGY) the universal-blessing themes each effigy guarantees, matched by card Title.
     public static readonly System.Collections.Generic.HashSet<string> ThemeSurvival = new() { "Heartwood", "Old Blood", "Full Heal", "Moonglass Aegis", "Swift Mending", "Quickening Ward", "Siphon", "Warded Skin", "Bulwark" };
-    public static readonly System.Collections.Generic.HashSet<string> ThemePower    = new() { "Witchfire", "Cruel Edge", "Far Sight", "Widening Hex", "Piercing Sigil", "Swift Conjury", "Focus", "Overcharge", "Hex Tempo" };
+    public static readonly System.Collections.Generic.HashSet<string> ThemePower    = new() { "Witchfire", "Cruel Edge", "Far Sight", "Widening Hex", "Lingering Weave", "Piercing Sigil", "Swift Conjury", "Focus", "Overcharge", "Hex Tempo" };
     public static readonly System.Collections.Generic.HashSet<string> ThemeChance    = new() { "Keen Eye", "Black Cat" };
     public static readonly System.Collections.Generic.HashSet<string> ThemeMovement  = new() { "Quicksilver", "Featherfall", "Wind Step", "Fleet Step", "Twin Step", "Lodestone Heart" };
 

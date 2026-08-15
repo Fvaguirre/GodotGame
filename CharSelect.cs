@@ -13,7 +13,7 @@ public partial class CharSelect : Control
         public int Hp; public float Speed, Resist, DmgMul;   // real numbers, shown as chips
     }
 
-    // roster order matches ConfigureWitch indices 0..8; numbers match the per-witch stat spread
+    // roster order matches ConfigureWitch indices 0..9 (9 = Fae); numbers match the per-witch stat spread
     private static readonly W[] Witches =
     {
         new W { Name = "The Lunar Witch", Elem = DamageType.Lunar, Role = "Moon-tank Caster",
@@ -49,9 +49,13 @@ public partial class CharSelect : Control
                 Passives = new[]{ "Cinder Skin — retaliatory heat singes attackers; her burns mend her", "Living Bomb — foes detonate at max burn & on death, chaining fire", "Innate burn power — no longer reliant on cards" },
                 Dmg = 4, Move = 3, Resil = 2, Sustain = 2, Hp = 100, Speed = 9.2f, Resist = 0.12f, DmgMul = 0.92f },
         new W { Name = "The Arcane Witch", Elem = DamageType.Arcane, Role = "Precision Battlemage",
-                Desc = "She channels raw arcane — a homing-missile marksman who brands foes into Conduits, then chains plasma through them all at once, healing off every crit.",
-                Passives = new[]{ "Arcane Feedback — crits heal her; her missiles shoot down incoming bolts", "Conduits & Chain Lightning — marks that a charged bolt arcs through", "Crits on Conduits land twice as often" },
-                Dmg = 3, Move = 3, Resil = 3, Sustain = 4, Hp = 105, Speed = 9.0f, Resist = 0.14f, DmgMul = 0.95f },
+                Desc = "She channels raw arcane — a homing-missile marksman who brands foes into Conduits, then chains plasma through every one of them. Her crits feed mana straight back into the next charge, so the loop pays for itself.",
+                Passives = new[]{ "Arcane Feedback — every critical hit returns mana, fuelling the next charge", "Conduits & Chain Lightning — marks that a charged bolt arcs through", "Crits on Conduits land twice as often" },
+                Dmg = 3, Move = 3, Resil = 3, Sustain = 2, Hp = 105, Speed = 9.0f, Resist = 0.14f, DmgMul = 0.95f },   // (BALANCE) 4 -> 2: her crit-HEAL passive became crit-MANA, so she has no innate healing left
+        new W { Name = "The Fae Witch", Elem = DamageType.Fae, Role = "Wild-Magic Speedster",
+                Desc = "The swiftest of the coven, and the least predictable. Her faelight flies out and sweeps back through everything it passed, while a ring of spirit guardians orbits her — so the faster she dances through the horde, the more of them connect.",
+                Passives = new[]{ "Wild Magic — every fae hit can inflict a random curse from any school", "Fae Guardians — orbiting spirits that damage what they touch, and carry her charged magic into the horde", "Fleetfoot — fastest on foot, with an extra jump" },
+                Dmg = 3, Move = 5, Resil = 2, Sustain = 2, Hp = 95, Speed = 10.4f, Resist = 0.10f, DmgMul = 0.95f },
     };
 
     private static readonly Color Ink = new Color(0.93f, 0.88f, 0.72f);

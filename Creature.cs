@@ -5,7 +5,7 @@ using System.Collections.Generic;
 // maps each enemy type string to a kind (e.g. brute/boss -> Orc, flyer/diver -> Mosquito). Add a new
 // kind here only if a new enemy needs a distinct body; otherwise reuse an existing one. Handles the
 // mesh build + walk/attack animation for the enemy.
-public enum CreatureKind { Goblin, Orc, Spider, Mosquito, Bomber, Zapper, Zombie, HollowBoss, Crocodile, Troll, Pigmy, Pterodactyl, Bat, Snake, Taker, Withered }   // Crocodile + jungle set (NEW); Taker = authored kidnapper w/ full action-clip set (NEW); Withered = authored spellcaster (caster/stunner/healer/empowerer) (NEW)
+public enum CreatureKind { Goblin, Orc, Spider, Mosquito, Bomber, Zapper, Zombie, HollowBoss, Crocodile, Troll, Pigmy, Pterodactyl, Bat, Snake, Taker, Withered, Sorceress, Skeleton, Marksman, Ent }   // Ent = the Verdant witch's ALLY minion, same authored biped rig (NEW); Crocodile + jungle set (NEW); Taker = authored kidnapper w/ full action-clip set (NEW); Withered = authored spellcaster (caster/stunner/healer/empowerer) (NEW); Sorceress = authored summoner special + Skeleton = the adds she raises (NEW)
 
 // Procedurally-built, procedurally-animated enemy models (primitive-based, but layered limbs with a
 // walk/flap cycle and knee-bend so they read as creatures). Each instance is randomly varied so no
@@ -40,9 +40,14 @@ public partial class Creature : Node3D
     private bool _gobAuthored;
     private AnimationPlayer _gobAp; private string _gobWalkKey;
     private Skeleton3D _gobSkel; private GoblinSlashMod _gobSlash, _gobSlash2;   // _gobSlash2 = the second arm for the two-hand zombie chop
+
     private int _gobArmL = -1, _gobArmR = -1, _gobForeL = -1, _gobForeR = -1;
     private bool _gobSlashLeft;   // which arm the CURRENT strike uses (randomized per Strike, single-arm goblin)
     private bool _gobBothArms;    // (NEW) zombie: chop with BOTH arms at once (no random pick), doubled hit
+    private bool _gobAlternate;   // (ENT) strictly alternate L/R per strike instead of rolling for it
+    private EntIdleMod _idleMod;  // (ENT) pins hips+legs at rest while standing, so only the arms keep swinging
+    // 0 = moving (the skip plays whole), 1 = standing (lower body held, arms still swing). Eased by the caller.
+    public void SetIdlePin(float amt) { if (_idleMod != null) _idleMod.Idle = amt; }
     private MeshInstance3D _slashVfx, _slashVfx2; private float _slashVfxT; private const float SlashVfxDur = 0.32f;
     // ---- biped action-clip state machine (authored goblin/zombie/ogre/taker share the SAME rig, so one clip library drives all) ----
     private readonly System.Collections.Generic.Dictionary<string, string> _bClip = new();   // canonical name → playable AnimationPlayer key
@@ -51,6 +56,7 @@ public partial class Creature : Node3D
     private enum BState { Loco, Climb, Airborne, WallDown, StandUp, Attack }   // Attack = the boss's one-shot attack/death clips
     private BState _bState = BState.Loco;
     private bool _bRun;                 // Loco uses the run clip (taker dash) instead of walk
+    private bool _bIdle;                // (NEW) Loco is standing still and this body owns an idle clip (sorceress)
     private string _bPlaying = "";      // canonical key currently playing (so we only Play() on a change)
     private string _bStandKey = "standup4";   // which get-up clip the pending StandUp will use
     private int _bAirPhase = 0;         // Airborne: 0 = climb-slip lead-in (climbfall), 1 = free-fall loop (fall1)
@@ -100,7 +106,9 @@ public partial class Creature : Node3D
             }
             else   // (GOBLIN) pick + mirror + RANDOMIZE which single arm chops this strike
             {
-                _gobSlashLeft = R(0f, 1f) < 0.5f;
+                // The ENT alternates strictly instead of rolling: a random pick reads as a stutter when the same arm
+                // comes up three times running, and on a slow heavy swinger that misreads as a missed swing.
+                _gobSlashLeft = _gobAlternate ? !_gobSlashLeft : R(0f, 1f) < 0.5f;
                 _gobSlash.Arm = _gobSlashLeft ? _gobArmL : _gobArmR;
                 _gobSlash.Fore = _gobSlashLeft ? _gobForeL : _gobForeR;
                 _gobSlash.Side = _gobSlashLeft ? -1f : 1f;
@@ -110,6 +118,10 @@ public partial class Creature : Node3D
     }
 
     public bool IsAuthoredGoblin => _gobAuthored;
+    // (HARNESS) length of the clip that actually got picked as the walk. This is the ONLY way to catch the Meshy
+    // two-clip trap from outside: an empty 0.07s `clip0` stub and the real 3s animation both canonicalise to "walk",
+    // and a frozen body looks like an animation bug rather than a clip-selection bug.
+    public float DebugWalkLen => _gobAp != null && !string.IsNullOrEmpty(_gobWalkKey) ? (float)(_gobAp.GetAnimation(_gobWalkKey)?.Length ?? 0.0) : 0f;
     // (harness) deterministically chop so a scenario can capture it: the zombie fires BOTH arms, the goblin the chosen side.
     public void DebugSlash(bool left)
     {
@@ -136,6 +148,16 @@ public partial class Creature : Node3D
     private const string TakerGlb = "res://assets/models/enemies/taker.glb";      // (NEW) the kidnapper taker — ALSO the shared source of run/fall/climb/stand-up action clips for every biped
     private const string HollowGlb = "res://assets/models/enemies/hollow_man.glb";   // (NEW) THE HOLLOW MOON — same Meshy biped rig, 13 clips merged into one GLB (walk/cast1/cast6/gripthrow/stomp/charge/death/…)
     private const string WitheredGlb = "res://assets/models/enemies/withered_king.glb";   // (NEW) THE WITHERED KING — the grove's spellcaster body; ALSO the shared source of the mage cast clips
+    private const string SorceressGlb = "res://assets/models/enemies/sorceress.glb";      // (NEW) THE PURPLE SORCERESS — summoner special; ships idle/walk/run + her own summon + cast4
+    private const string SkeletonGlb = "res://assets/models/enemies/skeleton.glb";        // (NEW) the skeletons she raises — walk/run only, melee is the procedural single-arm chop
+    private const string MarksmanGlb = "res://assets/models/enemies/marksman.glb";        // (NEW) the goblin-rogue sniper — bow-aimed walk + the long lateral-scan draw he looses on the LAST frame
+    // (VERDANT) her tree-ent — an ALLY on the same Meshy biped rig as the goblin line, so it needs no new machinery.
+    // Its only baked clip is the chibi SKIP, which is its walk; every hit is the procedural single-arm chop, strictly
+    // ALTERNATING left/right. `vary: false` because a summoned grove of twenty should read as one species, not a
+    // jumble of sizes, and graftShared is off — an ent is never flung, never climbs and never gets back up.
+    private const string EntGlb = "res://assets/models/ent.glb";
+    private bool AuthoredEnt(float s, Material accent)
+        => AuthoredBiped(EntGlb, s, accent, false, heightMul: 2.6f, vary: false, graftShared: false, alternateArms: true);
     private bool AuthoredGoblin(float s, Material accent) => AuthoredBiped(GoblinGlb, s, accent, false);
     private bool AuthoredZombie(float s, Material accent) => AuthoredBiped(ZombieGlb, s, accent, true);
     // The ogre carries the mini-boss and the sieger, both of which throw projectiles — graft the withered king's mage cast
@@ -145,6 +167,63 @@ public partial class Creature : Node3D
     // The caster family (caster/stunner/healer/empowerer): slighter than a goblin and never size-varied into a giant, and it
     // ships its own cast clips so there's nothing to graft.
     private bool AuthoredWithered(float s, Material accent) => AuthoredBiped(WitheredGlb, s, accent, false, heightMul: 3.0f);
+    // The sorceress never closes to melee, so she gets no slash — but she does own an IDLE, which is what sells
+    // "stands back and works" while she holds her ground between casts. Slighter than a goblin, like the other casters.
+    private bool AuthoredSorceress(float s, Material accent) => AuthoredBiped(SorceressGlb, s, accent, false, heightMul: 3.0f);
+    // Her adds: a plain single-arm chopper on the same rig as the goblin — random left/right per strike.
+    private bool AuthoredSkeleton(float s, Material accent) => AuthoredBiped(SkeletonGlb, s, accent, false);
+    // The sniper: a wiry rogue, never in melee, so no slash — but he DOES get the shared action set, because he is
+    // squishy and being flung/knocked down is a normal way for him to die.
+    private bool AuthoredMarksman(float s, Material accent)
+    {
+        if (!AuthoredBiped(MarksmanGlb, s, accent, false, heightMul: 2.9f)) return false;
+        AttachBow(s);
+        return true;
+    }
+
+    // The bow rides his LEFT hand — in the draw clip the left arm is the one extended, holding the bow, while the right
+    // draws the arrow. Held by a modifier rather than a BoneAttachment3D so no hand-bone rotation offset has to be
+    // guessed; see BowHoldMod.
+    private const string BowGlb = "res://assets/models/enemies/marksman_bow.glb";
+    private Node3D _bowModel;
+    public bool HasBow => _bowModel != null && GodotObject.IsInstanceValid(_bowModel);
+
+    // (SENTINEL) the authored rig's real BELLY height, in Creature-local space.
+    // Measuring the skinned mesh's AABB cannot work on these rigs: the Armature carries a 0.01 node scale that the
+    // SKINNED mesh ignores (the bones compensate), so `meshGlobalTransform * mesh.GetAabb()` comes back ~100x too
+    // small. The caller's sanity check then rejects it and falls back to a guess that sits up on the chest. Bone
+    // poses have no such problem — they're the same source DebugFootGap trusts for grounding.
+    public bool BellyPoint(out Vector3 local)
+    {
+        local = Vector3.Zero;
+        if (!_gobAuthored || _gobSkel == null) return false;
+        int b = _gobSkel.FindBone("Spine01");
+        if (b < 0) b = _gobSkel.FindBone("Spine");
+        if (b < 0) b = _gobSkel.FindBone("Spine02");
+        if (b < 0) return false;
+        local = ToLocal(_gobSkel.GlobalTransform * _gobSkel.GetBoneGlobalPose(b).Origin);
+        return true;
+    }
+    private void AttachBow(float s)
+    {
+        if (_gobSkel == null || !ResourceLoader.Exists(BowGlb)) return;
+        int hand = _gobSkel.FindBone("LeftHand");
+        if (hand < 0) return;
+        var model = ResourceLoader.Load<PackedScene>(BowGlb)?.Instantiate<Node3D>();
+        if (model == null) return;
+        ModelAssets.Painterlify(model);
+        AddChild(model);           // parented to the Creature; the modifier drives its GLOBAL transform every frame
+        _bowModel = model;
+        var mod = new BowHoldMod
+        {
+            Bow = model,
+            Hand = hand,
+            Fore = _gobSkel.FindBone("LeftForeArm"),
+            Size = s * 1.75f,      // ~60% of his visible height — a shortbow, not a longbow he'd be standing on
+            GripOffset = 0.06f * s,
+        };
+        _gobSkel.AddChild(mod);
+    }
     // The boss: taller than his hitbox radius implies (his head must clear the Radius*1.9 crit band), never size-varied, and he
     // ships his OWN full clip set — so don't pay to load + retarget the taker's shared library mid-fight.
     private bool AuthoredHollow(float s, Material accent) => AuthoredBiped(HollowGlb, s, accent, false, heightMul: 3.6f, vary: false, graftShared: false, hollow: true);
@@ -154,9 +233,11 @@ public partial class Creature : Node3D
     // if the asset/skeleton/anim is missing. Reused by both the goblin and the zombie (identical bone names: LeftArm/RightArm/…).
     private bool AuthoredBiped(string glbPath, float s, Material accent, bool bothArms,
                                float heightMul = 2.8f, bool vary = true, bool graftShared = true, bool hollow = false,
-                               bool graftCast = false)
+                               bool graftCast = false, bool alternateArms = false)
     {
+        _gobAlternate = alternateArms;
         if (!ResourceLoader.Exists(glbPath)) return false;
+        _bipedPath = glbPath;   // cache key for the grafted action library (see RegisterBipedClips)
         var model = ResourceLoader.Load<PackedScene>(glbPath)?.Instantiate<Node3D>();
         if (model == null) return false;
         AddChild(model);
@@ -213,6 +294,17 @@ public partial class Creature : Node3D
         int head = _gobSkel.FindBone("Head"); if (head < 0) head = _gobSkel.FindBone("neck");
         _winceMod = new WinceMod { Spine = spine, Chest = chest, Head = head };
         _gobSkel.AddChild(_winceMod);
+        // (ENT) the standing-still modifier. Only built for bodies that alternate arms — i.e. the ent — because it is
+        // the only one whose sole clip is a bouncing skip with no idle to fall back on.
+        if (alternateArms)
+        {
+            int Bone(string n) => _gobSkel.FindBone(n);
+            _idleMod = new EntIdleMod {
+                Still = new[] { Bone("Hips"), Bone("LeftUpLeg"), Bone("LeftLeg"), Bone("LeftFoot"), Bone("LeftToeBase"),
+                                Bone("RightUpLeg"), Bone("RightLeg"), Bone("RightFoot"), Bone("RightToeBase") }
+            };
+            _gobSkel.AddChild(_idleMod);
+        }
 
         // slash-arc VFX: a crescent blade in the Creature's OWN frame (broad face toward the player, who the goblin faces), swept
         // across the front by the strike. Creature-local placement is predictable (unlike an unknown hand-bone axis).
@@ -500,6 +592,8 @@ public partial class Creature : Node3D
         "walk", "run", "cast1", "cast6", "gripthrow", "stomp", "charge", "death",
         "standup", "walkslow", "walkspear", "walkunsteady", "walkplain",
         "cast", "cast4", "castcharge",   // (NEW) withered king: empower/heal, projectile, stun telegraph
+        "idle", "summon",                // (NEW) sorceress: her standing idle + the skeleton-raising cast
+        "aim",                           // (NEW) marksman: the long lateral-scan draw, loosed on its LAST frame
     };
 
     private static string CanonName(string animName)   // Meshy clip name → our canonical key (order matters: check the longer names first)
@@ -521,7 +615,7 @@ public partial class Creature : Node3D
 
     private static void SetLoopAndDrift(Animation anim, string canon)
     {
-        bool loop = canon == "walk" || canon == "run" || canon == "climb" || canon == "fall1";   // continuous states loop; the rest are one-shots
+        bool loop = canon == "walk" || canon == "run" || canon == "climb" || canon == "fall1" || canon == "idle";   // continuous states loop; the rest are one-shots
         anim.LoopMode = loop ? Animation.LoopModeEnum.Linear : Animation.LoopModeEnum.None;
         for (int i = 0; i < anim.GetTrackCount(); i++)   // freeze Hips horizontal drift — we drive world position ourselves (keep Y so falls/get-ups still move vertically)
         {
@@ -605,6 +699,16 @@ public partial class Creature : Node3D
     }
 
     // Map this model's OWN clips to canonical keys, then graft in any action clips it's missing (the goblin/zombie/ogre only ship a walk).
+    // GRAFT CACHE. Grafting deep-duplicates ~10 shared action clips and rewrites every position key in each one to fit
+    // this rig — per spawned enemy. A CPU profile of a live fight put Creature.Build at ~13% of the main thread with
+    // RegisterBipedClips and Graft accounting for nearly all of it.
+    // The result depends ONLY on the model: RetargetGraftedPositions reads the SOURCE rest pose and this skeleton's bone
+    // rests, and a creature's size variation rides on the node's Scale, never on the bone rests. So every zombie in the
+    // game retargets to byte-identical clips. Build it once per (model, graft flags) and share the AnimationLibrary —
+    // Animations are stateless resources; playback state lives on the AnimationPlayer, not the library.
+    private static readonly System.Collections.Generic.Dictionary<string, AnimationLibrary> _graftCache = new();
+    private string _bipedPath;
+
     private void RegisterBipedClips(bool graftShared = true, bool graftCast = false)
     {
         _bClip.Clear();
@@ -615,12 +719,33 @@ public partial class Creature : Node3D
             {
                 string key = ((string)lib).Length == 0 ? (string)a : $"{(string)lib}/{(string)a}";
                 string canon = CanonName((string)a) ?? "walk";   // a lone unrecognized clip (goblin's baked walk) IS the walk
-                SetLoopAndDrift(l.GetAnimation(a), canon);
-                if (!_bClip.ContainsKey(canon)) _bClip[canon] = key;
+                var clip = l.GetAnimation(a);
+                SetLoopAndDrift(clip, canon);
+                // LONGEST WINS for the fallback walk. Meshy's custom (non-preset) generations export TWO clips: the
+                // real animation and an empty ~0.07s `Armature|clip0|baselayer` stub. Neither name is recognized, so
+                // BOTH canonicalise to "walk" — and first-wins would silently hand the body the frozen stub, which is
+                // the same class of failure as the BipedLoco bug that ate every attack clip. Length is the only signal
+                // that separates them, and a named clip is never affected because CanonName resolved it.
+                if (!_bClip.TryGetValue(canon, out var prev)) _bClip[canon] = key;
+                else if (canon == "walk" && (_gobAp.GetAnimation(prev)?.Length ?? 0f) < clip.Length) _bClip[canon] = key;
             }
+        }
+        if (!graftShared && !graftCast) return;
+
+        string ck = _bipedPath != null ? $"{_bipedPath}|{graftShared}|{graftCast}" : null;
+        if (ck != null && _graftCache.TryGetValue(ck, out var cached) && GodotObject.IsInstanceValid(cached))
+        {
+            if (!_gobAp.HasAnimationLibrary("act")) _gobAp.AddAnimationLibrary("act", cached);
+            foreach (StringName a in cached.GetAnimationList())
+            {
+                string k = (string)a;
+                if (!_bClip.ContainsKey(k)) _bClip[k] = $"act/{k}";
+            }
+            return;
         }
         if (graftShared) Graft(SharedActionClips());
         if (graftCast) Graft(SharedCastClips());
+        if (ck != null && _gobAp.HasAnimationLibrary("act")) _graftCache[ck] = _gobAp.GetAnimationLibrary("act");
     }
 
     // Copy a graft library's clips into this model's own AnimationPlayer, each retargeted to THIS rig's proportions.
@@ -717,7 +842,13 @@ public partial class Creature : Node3D
             case BState.WallDown: canon = "falldown"; speed = 1.5f; break;   // slam down a touch snappier so the get-up fits the stun window
             case BState.StandUp:  canon = _bStandKey; speed = 1.3f; break;
             case BState.Attack:   canon = _bAtkClip ?? _locoWalk; speed = _bAtkSpeed; break;   // (BOSS) attack/death clip owns the whole body
-            default:              canon = _bRun ? "run" : _locoWalk; speed = _bRun ? 1.25f : (0.35f + move * 1.4f); break;
+            // (NEW) a body that ships an IDLE stands in it rather than marching on the spot. Hysteresis on the
+            // move threshold, or a foe hovering right at the boundary restarts a clip every frame.
+            default:
+                if (_bRun) { canon = "run"; speed = 1.25f; }
+                else if (_bClip.ContainsKey("idle") && move < (_bIdle ? 0.14f : 0.05f)) { _bIdle = true; canon = "idle"; speed = 1f; }
+                else { _bIdle = false; canon = _locoWalk; speed = 0.35f + move * 1.4f; }
+                break;
         }
         PlayBiped(canon, speed);
         if (_hollow) { UpdateHandGlow(dt); UpdatePhase2Aura(dt); }
@@ -821,6 +952,12 @@ public partial class Creature : Node3D
             case CreatureKind.Orc: if (!AuthoredOgre(radius, accent)) Orc(radius, body, limb, accent); break;   // authored ogre GLB when present, else procedural orc
             case CreatureKind.HollowBoss: if (!AuthoredHollow(radius, accent)) HollowBoss(radius, body, limb, accent); break;   // authored GLB w/ his own attack clips, else the old procedural half-orc
             case CreatureKind.Withered: if (!AuthoredWithered(radius, accent)) Spider(radius, body, limb, accent); break;   // authored spellcaster GLB (caster/stunner/healer/empowerer), else the old neon spider
+            case CreatureKind.Sorceress: if (!AuthoredSorceress(radius, accent)) Spider(radius, body, limb, accent); break;   // authored summoner GLB, else the old neon spider
+            case CreatureKind.Skeleton: if (!AuthoredSkeleton(radius, accent)) Goblin(radius, body, limb, accent, false); break;   // authored skeleton GLB, else procedural
+            case CreatureKind.Marksman: if (!AuthoredMarksman(radius, accent)) Goblin(radius, body, limb, accent, false); break;  // authored sniper GLB, else procedural
+            // The ent has NO procedural fallback body here on purpose: Thornling still owns its own hand-built one and
+            // falls back to it when this returns without an authored model (see Thornling._Ready).
+            case CreatureKind.Ent: AuthoredEnt(radius, accent); break;
             case CreatureKind.Spider: Spider(radius, body, limb, accent); break;
             case CreatureKind.Mosquito: Mosquito(radius, body, limb, accent); break;
             case CreatureKind.Zapper: Zapper(radius, body, limb, accent); break;

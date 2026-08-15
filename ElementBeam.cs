@@ -12,6 +12,7 @@ public partial class ElementBeam : Node3D
 
     public void Init(Color c)
     {
+        VfxPlay.Attach("fx_element_beam", this, c, 3f);   // the re-attune column
         // tall translucent column
         var beam = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 2.4f, BottomRadius = 2.9f, Height = 26f } };
         _col = Game.Emissive(c, 2.2f);

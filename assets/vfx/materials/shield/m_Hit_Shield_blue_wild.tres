@@ -1,0 +1,33 @@
+[gd_resource type="ShaderMaterial" load_steps=8 format=3 uid="uid://cacmid4sq2je1"]
+
+[ext_resource type="Shader" uid="uid://d3wvh6bpn06qk" path="res://assets/vfx/materials/shield/s_hit_sphere.tres" id="1_ak75p"]
+
+[sub_resource type="Gradient" id="Gradient_5pwsw"]
+offsets = PackedFloat32Array(0.614754, 0.877049)
+colors = PackedColorArray(0.903201, 0.558863, 3.85046e-07, 1, 2, 1, 0, 1)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_k6pma"]
+gradient = SubResource("Gradient_5pwsw")
+
+[sub_resource type="Gradient" id="Gradient_qpnof"]
+offsets = PackedFloat32Array(0.516807, 0.87395)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_cneii"]
+gradient = SubResource("Gradient_qpnof")
+fill_from = Vector2(1, 1)
+
+[sub_resource type="Gradient" id="Gradient_0dcfp"]
+offsets = PackedFloat32Array(0, 0.00840336, 0.117647, 0.155462, 0.176471, 0.277311, 0.306723, 0.378151)
+colors = PackedColorArray(0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_f1uu1"]
+gradient = SubResource("Gradient_0dcfp")
+fill_from = Vector2(1, 1)
+
+[resource]
+render_priority = 2
+shader = ExtResource("1_ak75p")
+shader_parameter/Size_Sphere = 0.26
+shader_parameter/Hit_Texture = SubResource("GradientTexture2D_f1uu1")
+shader_parameter/Gradient_Color_1D = SubResource("GradientTexture1D_k6pma")
+shader_parameter/Gradient_Dissapear = SubResource("GradientTexture2D_cneii")

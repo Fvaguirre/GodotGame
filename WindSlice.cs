@@ -88,7 +88,7 @@ public partial class WindSlice : Node3D
             if (along > -1.4f && along < 1.8f && side < Width / 2f + e.Radius)
             {
                 _hit.Add(e);
-                e.Hurt(Dmg, DamageType.Wind, true);
+                Game.HurtCredit(e, Dmg, DamageType.Wind, Game.I.Player, true);
             }
         }
 

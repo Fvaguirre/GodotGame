@@ -28,6 +28,7 @@ public partial class BossVortex : Node3D
 
     public void Init(Vector3 pos, float dur, float dps, bool hostSim)
     {
+        VfxPlay.Add("fx_boss_vortex", pos, DamageTypes.Col(DamageType.Curse), 8f, dur);
         _dur = dur; _dps = dps; _hostSim = hostSim;
         GlobalPosition = new Vector3(pos.X, 0f, pos.Z);
 
@@ -103,7 +104,7 @@ public partial class BossVortex : Node3D
         for (int i = 0; i < 40; i++)
         {
             float sz = 0.2f + GD.Randf() * 0.35f;
-            var d = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(sz, sz, sz) }, MaterialOverride = debrisMat, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+            var d = new MeshInstance3D { Mesh = Vis.Box(new Vector3(sz, sz, sz)), MaterialOverride = debrisMat, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
             AddChild(d);
             _debris.Add(d);
             _dAng.Add(GD.Randf() * Mathf.Tau);

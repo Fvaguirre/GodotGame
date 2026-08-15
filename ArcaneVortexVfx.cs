@@ -10,6 +10,7 @@ public partial class ArcaneVortexVfx : Node3D
 
     public void Init(Vector3 pos, float radius, float dur)
     {
+        VfxPlay.Add("fx_arcane_vortex", pos, DamageTypes.Col(DamageType.Arcane), radius, dur);
         _radius = radius; _life = dur;
         GlobalPosition = new Vector3(pos.X, Game.I.SurfaceHeight(pos, pos.Y) + 0.1f, pos.Z);
         var col = DamageTypes.Col(DamageType.Arcane);

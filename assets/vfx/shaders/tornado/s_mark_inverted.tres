@@ -1,0 +1,118 @@
+[gd_resource type="VisualShader" load_steps=10 format=3]
+
+[sub_resource type="VisualShaderNodeFloatParameter" id="VisualShaderNodeFloatParameter_hq5x2"]
+parameter_name = "Color_Intensity"
+default_value_enabled = true
+default_value = 1.0
+
+[sub_resource type="VisualShaderNodeTexture2DParameter" id="VisualShaderNodeTexture2DParameter_c37vo"]
+parameter_name = "Mask_Texture"
+texture_type = 1
+texture_filter = 2
+texture_repeat = 2
+
+[sub_resource type="VisualShaderNodeTexture" id="VisualShaderNodeTexture_xke8l"]
+expanded_output_ports = [0]
+source = 5
+texture_type = 1
+
+[sub_resource type="VisualShaderNodeInput" id="VisualShaderNodeInput_6txsu"]
+expanded_output_ports = [0]
+input_name = "color"
+
+[sub_resource type="VisualShaderNodeFloatOp" id="VisualShaderNodeFloatOp_bwac1"]
+operator = 2
+
+[sub_resource type="VisualShaderNodeColorParameter" id="VisualShaderNodeColorParameter_d4u5o"]
+parameter_name = "Color"
+
+[sub_resource type="VisualShaderNodeTexture2DParameter" id="VisualShaderNodeTexture2DParameter_57vlh"]
+parameter_name = "Color_Alpha_1D"
+texture_type = 1
+texture_filter = 2
+texture_repeat = 2
+
+[sub_resource type="VisualShaderNodeTexture" id="VisualShaderNodeTexture_q50rb"]
+expanded_output_ports = [0]
+source = 5
+texture_type = 1
+
+[sub_resource type="VisualShaderNodeFloatOp" id="VisualShaderNodeFloatOp_esrft"]
+operator = 2
+
+[resource]
+code = "shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx, unshaded, shadows_disabled, ambient_light_disabled, fog_disabled;
+
+uniform vec4 Color : source_color;
+uniform sampler2D Color_Alpha_1D : source_color, filter_linear, repeat_disable;
+uniform float Color_Intensity = 1;
+uniform sampler2D Mask_Texture : source_color, filter_linear, repeat_disable;
+
+
+
+void fragment() {
+// ColorParameter:6
+	vec4 n_out6p0 = Color;
+
+
+// Input:4
+	vec4 n_out4p0 = COLOR;
+	float n_out4p4 = n_out4p0.a;
+
+
+	vec4 n_out8p0;
+// Texture2D:8
+	n_out8p0 = texture(Color_Alpha_1D, vec2(n_out4p4));
+	float n_out8p1 = n_out8p0.r;
+
+
+// FloatParameter:10
+	float n_out10p0 = Color_Intensity;
+
+
+// FloatOp:9
+	float n_out9p0 = n_out8p1 * n_out10p0;
+
+
+	vec4 n_out3p0;
+// Texture2D:3
+	n_out3p0 = texture(Mask_Texture, UV);
+	float n_out3p1 = n_out3p0.r;
+
+
+// FloatOp:5
+	float n_out5p0 = n_out9p0 * n_out3p1;
+
+
+// Output:0
+	ALBEDO = vec3(n_out6p0.xyz);
+	ALPHA = n_out5p0;
+
+
+}
+"
+flags/unshaded = true
+flags/shadows_disabled = true
+flags/ambient_light_disabled = true
+flags/fog_disabled = true
+nodes/fragment/0/position = Vector2(600, 20)
+nodes/fragment/2/node = SubResource("VisualShaderNodeTexture2DParameter_c37vo")
+nodes/fragment/2/position = Vector2(-620, 340)
+nodes/fragment/3/node = SubResource("VisualShaderNodeTexture_xke8l")
+nodes/fragment/3/position = Vector2(-260, 280)
+nodes/fragment/4/node = SubResource("VisualShaderNodeInput_6txsu")
+nodes/fragment/4/position = Vector2(-980, -280)
+nodes/fragment/5/node = SubResource("VisualShaderNodeFloatOp_bwac1")
+nodes/fragment/5/position = Vector2(280, 220)
+nodes/fragment/6/node = SubResource("VisualShaderNodeColorParameter_d4u5o")
+nodes/fragment/6/position = Vector2(254.506, -125.712)
+nodes/fragment/7/node = SubResource("VisualShaderNodeTexture2DParameter_57vlh")
+nodes/fragment/7/position = Vector2(-780, -80)
+nodes/fragment/8/node = SubResource("VisualShaderNodeTexture_q50rb")
+nodes/fragment/8/position = Vector2(-420, -140)
+nodes/fragment/9/node = SubResource("VisualShaderNodeFloatOp_esrft")
+nodes/fragment/9/position = Vector2(-31.1296, -16.2211)
+nodes/fragment/10/node = SubResource("VisualShaderNodeFloatParameter_hq5x2")
+nodes/fragment/10/position = Vector2(-220, 120)
+nodes/fragment/connections = PackedInt32Array(2, 0, 3, 2, 3, 1, 5, 1, 5, 0, 0, 1, 6, 0, 0, 0, 7, 0, 8, 2, 4, 4, 8, 0, 8, 1, 9, 0, 10, 0, 9, 1, 9, 0, 5, 0)

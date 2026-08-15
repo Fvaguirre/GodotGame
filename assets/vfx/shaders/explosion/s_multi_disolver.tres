@@ -1,0 +1,241 @@
+[gd_resource type="VisualShader" load_steps=23 format=3]
+
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/explosion/T_big_sparks.jpg" id="1_7lqi4"]
+
+[sub_resource type="VisualShaderNodeVectorCompose" id="VisualShaderNodeVectorCompose_0jc3l"]
+linked_parent_graph_frame = 24
+op_type = 0
+
+[sub_resource type="Curve" id="Curve_udsli"]
+_data = [Vector2(0, 0.001526), 0.0, 0.0659502, 0, 0, Vector2(0.289746, 0), 0.0, 0.0, 0, 0, Vector2(0.293614, 0.263529), 0.0, 0.0, 0, 0, Vector2(0.652628, 0.263529), 0.0, 0.0, 0, 0, Vector2(0.654737, 0.50545), 0.0, 0.0, 0, 0]
+point_count = 5
+
+[sub_resource type="CurveTexture" id="CurveTexture_fi0xr"]
+texture_mode = 1
+curve = SubResource("Curve_udsli")
+
+[sub_resource type="VisualShaderNodeCurveTexture" id="VisualShaderNodeCurveTexture_54fo6"]
+linked_parent_graph_frame = 24
+size = Vector2(400, 0)
+texture = SubResource("CurveTexture_fi0xr")
+
+[sub_resource type="VisualShaderNodeColorParameter" id="VisualShaderNodeColorParameter_akebs"]
+linked_parent_graph_frame = 23
+parameter_name = "Color"
+
+[sub_resource type="VisualShaderNodeTexture" id="VisualShaderNodeTexture_0r468"]
+expanded_output_ports = [0]
+linked_parent_graph_frame = 24
+texture = ExtResource("1_7lqi4")
+texture_type = 1
+
+[sub_resource type="VisualShaderNodeTexture2DParameter" id="VisualShaderNodeTexture2DParameter_d04a4"]
+linked_parent_graph_frame = 23
+parameter_name = "Texture_1D"
+texture_type = 1
+texture_repeat = 2
+
+[sub_resource type="VisualShaderNodeTexture" id="VisualShaderNodeTexture_i2njc"]
+expanded_output_ports = [0]
+linked_parent_graph_frame = 23
+source = 5
+texture_type = 1
+
+[sub_resource type="VisualShaderNodeSwitch" id="VisualShaderNodeSwitch_8k82f"]
+default_input_values = [0, false, 1, Vector3(1, 1, 1), 2, Vector3(1, 1, 1)]
+linked_parent_graph_frame = 23
+op_type = 4
+
+[sub_resource type="VisualShaderNodeBooleanParameter" id="VisualShaderNodeBooleanParameter_0igm3"]
+linked_parent_graph_frame = 23
+parameter_name = "Use_Texture_color"
+default_value_enabled = true
+
+[sub_resource type="VisualShaderNodeTexture2DParameter" id="VisualShaderNodeTexture2DParameter_eansq"]
+linked_parent_graph_frame = 23
+parameter_name = "Gradient_1D_Color"
+texture_type = 1
+texture_repeat = 2
+
+[sub_resource type="VisualShaderNodeTexture" id="VisualShaderNodeTexture_jjhbn"]
+linked_parent_graph_frame = 23
+source = 5
+texture_type = 1
+
+[sub_resource type="VisualShaderNodeFrame" id="VisualShaderNodeFrame_at8mk"]
+size = Vector2(1744, 778)
+title = "Color"
+tint_color_enabled = true
+tint_color = Color(0.480469, 0.142639, 0.142639, 0.75)
+attached_nodes = PackedInt32Array(17, 20, 16, 14, 19, 21, 22)
+
+[sub_resource type="VisualShaderNodeFrame" id="VisualShaderNodeFrame_v53yj"]
+size = Vector2(2564, 878)
+title = "Transparency"
+tint_color_enabled = true
+attached_nodes = PackedInt32Array(5, 3, 15, 13, 12, 9, 8, 7, 25, 26)
+
+[sub_resource type="VisualShaderNodeTexture2DParameter" id="VisualShaderNodeTexture2DParameter_flrmd"]
+linked_parent_graph_frame = 24
+parameter_name = "Texture_Disolver"
+texture_type = 1
+
+[sub_resource type="VisualShaderNodeTexture" id="VisualShaderNodeTexture_qhl3x"]
+expanded_output_ports = [0]
+linked_parent_graph_frame = 24
+source = 5
+texture_type = 1
+
+[sub_resource type="VisualShaderNodeInput" id="VisualShaderNodeInput_sjptu"]
+expanded_output_ports = [0]
+linked_parent_graph_frame = 24
+input_name = "color"
+
+[sub_resource type="VisualShaderNodeSmoothStep" id="VisualShaderNodeSmoothStep_bgn1o"]
+linked_parent_graph_frame = 24
+
+[sub_resource type="VisualShaderNodeFloatOp" id="VisualShaderNodeFloatOp_ilhhe"]
+linked_parent_graph_frame = 24
+operator = 2
+
+[sub_resource type="VisualShaderNodeInput" id="VisualShaderNodeInput_chnix"]
+linked_parent_graph_frame = 24
+input_name = "uv"
+
+[sub_resource type="VisualShaderNodeMultiplyAdd" id="VisualShaderNodeMultiplyAdd_m6nfn"]
+default_input_values = [0, Vector2(0, 0), 1, Vector2(0.25, 1), 2, Vector2(0, 0)]
+linked_parent_graph_frame = 24
+op_type = 1
+
+[resource]
+code = "shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_lambert, specular_schlick_ggx, unshaded;
+
+uniform bool Use_Texture_color = false;
+uniform sampler2D Texture_1D : source_color, repeat_disable;
+uniform sampler2D Gradient_1D_Color : source_color, repeat_disable;
+uniform vec4 Color : source_color;
+uniform sampler2D Texture_Disolver : source_color;
+uniform sampler2D curve_frg_13 : repeat_disable;
+uniform sampler2D tex_frg_15 : source_color;
+
+
+
+void fragment() {
+// BooleanParameter:20
+	bool n_out20p0 = Use_Texture_color;
+
+
+	vec4 n_out17p0;
+// Texture2D:17
+	n_out17p0 = texture(Texture_1D, UV);
+	float n_out17p1 = n_out17p0.r;
+
+
+	vec4 n_out22p0;
+// Texture2D:22
+	n_out22p0 = texture(Gradient_1D_Color, vec2(n_out17p1));
+
+
+// ColorParameter:14
+	vec4 n_out14p0 = Color;
+
+
+	vec3 n_out19p0;
+// Switch:19
+	n_out19p0 = mix(vec3(n_out14p0.xyz), vec3(n_out22p0.xyz), float(n_out20p0));
+
+
+// Input:3
+	vec4 n_out3p0 = COLOR;
+	float n_out3p1 = n_out3p0.r;
+	float n_out3p4 = n_out3p0.a;
+
+
+	vec4 n_out26p0;
+// Texture2D:26
+	n_out26p0 = texture(Texture_Disolver, UV);
+	float n_out26p1 = n_out26p0.r;
+
+
+// SmoothStep:5
+	float n_in5p1 = 1.00000;
+	float n_out5p0 = smoothstep(n_out3p4, n_in5p1, n_out26p1);
+
+
+// Input:8
+	vec2 n_out8p0 = UV;
+
+
+// CurveTexture:13
+	float n_out13p0 = texture(curve_frg_13, vec2(n_out3p1)).r;
+
+
+// VectorCompose:12
+	float n_in12p1 = 0.00000;
+	vec2 n_out12p0 = vec2(n_out13p0, n_in12p1);
+
+
+// MultiplyAdd:9
+	vec2 n_in9p1 = vec2(0.25000, 1.00000);
+	vec2 n_out9p0 = fma(n_out8p0, n_in9p1, n_out12p0);
+
+
+// Texture2D:15
+	vec4 n_out15p0 = texture(tex_frg_15, n_out9p0);
+	float n_out15p1 = n_out15p0.r;
+
+
+// FloatOp:7
+	float n_out7p0 = n_out5p0 * n_out15p1;
+
+
+// Output:0
+	ALBEDO = n_out19p0;
+	ALPHA = n_out7p0;
+
+
+}
+"
+modes/cull = 2
+flags/unshaded = true
+nodes/fragment/0/position = Vector2(340, 360)
+nodes/fragment/3/node = SubResource("VisualShaderNodeInput_sjptu")
+nodes/fragment/3/position = Vector2(-2340, 920)
+nodes/fragment/5/node = SubResource("VisualShaderNodeSmoothStep_bgn1o")
+nodes/fragment/5/position = Vector2(-740, 940)
+nodes/fragment/7/node = SubResource("VisualShaderNodeFloatOp_ilhhe")
+nodes/fragment/7/position = Vector2(-20, 1140)
+nodes/fragment/8/node = SubResource("VisualShaderNodeInput_chnix")
+nodes/fragment/8/position = Vector2(-1500, 1260)
+nodes/fragment/9/node = SubResource("VisualShaderNodeMultiplyAdd_m6nfn")
+nodes/fragment/9/position = Vector2(-1140, 1380)
+nodes/fragment/12/node = SubResource("VisualShaderNodeVectorCompose_0jc3l")
+nodes/fragment/12/position = Vector2(-1380, 1480)
+nodes/fragment/13/node = SubResource("VisualShaderNodeCurveTexture_54fo6")
+nodes/fragment/13/position = Vector2(-1880, 1360)
+nodes/fragment/14/node = SubResource("VisualShaderNodeColorParameter_akebs")
+nodes/fragment/14/position = Vector2(-560, 220)
+nodes/fragment/15/node = SubResource("VisualShaderNodeTexture_0r468")
+nodes/fragment/15/position = Vector2(-760, 1680)
+nodes/fragment/16/node = SubResource("VisualShaderNodeTexture2DParameter_d04a4")
+nodes/fragment/16/position = Vector2(-1600, -440)
+nodes/fragment/17/node = SubResource("VisualShaderNodeTexture_i2njc")
+nodes/fragment/17/position = Vector2(-1260, -300)
+nodes/fragment/19/node = SubResource("VisualShaderNodeSwitch_8k82f")
+nodes/fragment/19/position = Vector2(-100, -100)
+nodes/fragment/20/node = SubResource("VisualShaderNodeBooleanParameter_0igm3")
+nodes/fragment/20/position = Vector2(-700, -420)
+nodes/fragment/21/node = SubResource("VisualShaderNodeTexture2DParameter_eansq")
+nodes/fragment/21/position = Vector2(-1200, 40)
+nodes/fragment/22/node = SubResource("VisualShaderNodeTexture_jjhbn")
+nodes/fragment/22/position = Vector2(-700, -80)
+nodes/fragment/23/node = SubResource("VisualShaderNodeFrame_at8mk")
+nodes/fragment/23/position = Vector2(-1640, -480)
+nodes/fragment/24/node = SubResource("VisualShaderNodeFrame_v53yj")
+nodes/fragment/24/position = Vector2(-2380, 880)
+nodes/fragment/25/node = SubResource("VisualShaderNodeTexture2DParameter_flrmd")
+nodes/fragment/25/position = Vector2(-1160, 1080)
+nodes/fragment/26/node = SubResource("VisualShaderNodeTexture_qhl3x")
+nodes/fragment/26/position = Vector2(-800, 1220)
+nodes/fragment/connections = PackedInt32Array(3, 4, 5, 0, 12, 0, 9, 2, 3, 1, 13, 0, 13, 0, 12, 0, 9, 0, 15, 0, 15, 1, 7, 1, 5, 0, 7, 0, 8, 0, 9, 0, 16, 0, 17, 2, 20, 0, 19, 0, 14, 0, 19, 2, 7, 0, 0, 1, 19, 0, 0, 0, 21, 0, 22, 2, 22, 0, 19, 1, 17, 1, 22, 0, 25, 0, 26, 2, 26, 1, 5, 2)

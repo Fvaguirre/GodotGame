@@ -19,6 +19,7 @@ public partial class AirMine : Node3D
 
     public void Init(Player caster, Vector3 pos, float dmg)
     {
+        VfxPlay.Attach("fx_air_mine", this, DamageTypes.Col(DamageType.Wind), 1.5f);
         _caster = caster; _dmg = dmg;
         _blast = 4.5f * (caster != null ? caster.S.SpellArea : 1f);   // scale the blast with area cards
         GlobalPosition = new Vector3(pos.X, pos.Y + 0.7f, pos.Z);   // floats just off the ground
@@ -64,7 +65,7 @@ public partial class AirMine : Node3D
     {
         _spent = true;
         Vector3 at = new Vector3(GlobalPosition.X, GlobalPosition.Y - 0.7f, GlobalPosition.Z);
-        Game.I.NetMgr?.StormForce(at, _blast, 2, _dmg);     // small impact damage on the spot
+        Game.I.NetMgr?.StormForce(at, _blast, 2, _dmg, src: _caster);     // small impact damage on the spot
         Game.I.NetMgr?.StormForce(at, _blast, 1, PopUp);    // launch them up → fall damage on landing
         var col = DamageTypes.Col(DamageType.Wind);
         Game.I.NetMgr?.BroadcastVfx(0, at, Vector3.Up, _blast, 0f, col);   // allies see the pop ring (kind 0)

@@ -30,7 +30,7 @@ public partial class WitchModel : Node3D
     private Node3D _authoredRoot;          // the imported mesh root
     private readonly System.Collections.Generic.List<ShaderMaterial> _clothMats = new();   // garment cloth-sway materials, driven each frame
     // witch index → authored-mesh key (0=Lunar … 8=Arcane). Present a res://assets/models/<key>.glb to swap that witch in.
-    private static readonly string[] WitchKeys = { "witch_lunar", "witch_divine", "witch_crimson", "witch_verdant", "witch_gale", "witch_frost", "witch_forsaken", "witch_ember", "witch_arcane" };
+    private static readonly string[] WitchKeys = { "witch_lunar", "witch_divine", "witch_crimson", "witch_verdant", "witch_gale", "witch_frost", "witch_forsaken", "witch_ember", "witch_arcane", "witch_fae" };   // MUST stay the same length as the witch roster — a missing entry makes KeyFor return null for that index
 
     // Model-asset key for a witch index (0 Lunar … 8 Arcane), or null if out of range. Used by dev tooling (e.g. `skindark`).
     public static string KeyFor(int idx) => idx >= 0 && idx < WitchKeys.Length ? WitchKeys[idx] : null;
@@ -45,7 +45,25 @@ public partial class WitchModel : Node3D
         6 => DamageTypes.Col(DamageType.Curse),   // Forsaken (NEW)
         7 => DamageTypes.Col(DamageType.Ember),   // Ember (NEW)
         8 => DamageTypes.Col(DamageType.Arcane),  // Arcane (NEW)
+        9 => DamageTypes.Col(DamageType.Fae),     // Fae (NEW) — no authored GLB; the procedural body tints pink
         _ => DamageTypes.Col(DamageType.Lunar),   // Lunar (default)
+    };
+
+    // Her element as a WORN colour. WitchColor is the glow/identity value (HUD, VFX, ally markers); on cloth it reads
+    // neon, which is why Verdant looked like spring mint instead of a forest witch's sage. Same element, lit-surface
+    // tuning. See DamageTypes.Surface.
+    public static Color WitchSurface(int witchIdx) => witchIdx switch
+    {
+        1 => DamageTypes.Surface(DamageType.Holy),
+        2 => DamageTypes.Surface(DamageType.Blood),
+        3 => DamageTypes.Surface(DamageType.Nature),
+        4 => DamageTypes.Surface(DamageType.Wind),
+        5 => DamageTypes.Surface(DamageType.Frost),
+        6 => DamageTypes.Surface(DamageType.Curse),
+        7 => DamageTypes.Surface(DamageType.Ember),
+        8 => DamageTypes.Surface(DamageType.Arcane),
+        9 => DamageTypes.Surface(DamageType.Fae),
+        _ => DamageTypes.Surface(DamageType.Lunar),
     };
 
     public void Build(int witchIdx, bool firstPerson)
@@ -95,8 +113,12 @@ public partial class WitchModel : Node3D
             }
         }
         Color c = WitchColor(witchIdx);
-        var robe = Game.ToonEmissive(new Color(c.R * 0.5f, c.G * 0.5f, c.B * 0.5f), 0.45f, 0.03f);
-        var trim = Game.ToonEmissive(c, 1.5f, 0.02f);
+        Color s = WitchSurface(witchIdx);
+        // The robe is the largest block of element colour on screen, so it takes the worn value outright. Halving the
+        // glow value (what this used to do) darkens but does not DESATURATE — the result was a dim neon, which is the
+        // worst of both. The trim still glows, just off the softer base so it reads as lit thread, not a light strip.
+        var robe = Game.ToonEmissive(s, 0.45f, 0.03f);
+        var trim = Game.ToonEmissive(s, 1.5f, 0.02f);
         var skin = Game.ToonEmissive(new Color(0.86f, 0.78f, 0.72f), 0.35f, 0.02f);
         Material gem = witchIdx == 8 ? Game.ArcaneEnergyMat() : Game.ToonEmissive(c, 3.2f, 0f);   // (GLAM) accents; the Arcane witch's shimmer with flowing raw-plasma
         Material Sheer(float a)                                          // (GLAM) translucent element-tint for capes / overskirts / ribbons

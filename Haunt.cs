@@ -12,6 +12,8 @@ public partial class Haunt : Node3D
     private float _t, _lightT = 2f;
     private float _boltAge = 99f;   // seconds since the last ambient fork — the geometry only SHOWS for a flash
     private MeshInstance3D _disc, _rim;
+    private ShaderMaterial _rimMat;
+    private float _rimRadius;
     private Node3D _vortex, _sky, _bolt;
     private OmniLight3D _flash, _greenCore;
     private readonly List<Ghost> _ghosts = new();
@@ -29,6 +31,7 @@ public partial class Haunt : Node3D
 
     public void Init(Vector3 center, float radius)
     {
+        VfxPlay.Attach("fx_haunt", this, DamageTypes.Col(DamageType.Curse), radius);   // the roaming storm zone itself
         Radius = radius;
         GlobalPosition = new Vector3(center.X, 0f, center.Z);
         World.EnsureHauntWindGlobals();
@@ -47,14 +50,26 @@ public partial class Haunt : Node3D
     private void BuildGround(float radius)
     {
         float cy = Game.I != null ? Game.I.SurfaceHeight(GlobalPosition, 0f) : 0f;   // conform the zone to the ground height under its heart
-        _disc = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = radius, BottomRadius = radius, Height = 0.1f, RadialSegments = 44 } };
+        _disc = new MeshInstance3D { Mesh = Vis.Cylinder(radius, radius, 0.1f, 44) };
         var dm = Glow(Purple, 0.16f, 0.5f); dm.BlendMode = BaseMaterial3D.BlendModeEnum.Mix;
         _disc.MaterialOverride = dm; _disc.Position = new Vector3(0, cy + 0.06f, 0);
         AddChild(_disc);
 
-        _rim = new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = radius - 1.2f, OuterRadius = radius + 0.5f, Rings = 52, RingSegments = 10 } };
-        _rim.MaterialOverride = Game.Emissive(new Color(1f, 0.32f, 0.34f), 2.6f);
-        _rim.Position = new Vector3(0, cy + 0.18f, 0);
+        // The zone edge, as a MASK rather than a donut. TorusMesh is a tube with real thickness and a lit silhouette,
+        // so it read as a plastic ring lying on the ground however it was coloured. Mesh is built on the first frame
+        // (ConformDisc needs this node's final world position to sample terrain height).
+        _rimMat = new ShaderMaterial { Shader = GD.Load<Shader>("res://shaders/soft_ring.gdshader") };
+        _rimMat.SetShaderParameter("tint", new Color(1f, 0.30f, 0.32f));
+        _rimMat.SetShaderParameter("noise_tex", GD.Load<Texture2D>("res://assets/vfx/textures/noise/T_CloudNoise_Tiled.png"));
+        _rimMat.SetShaderParameter("inner", 0.90f);
+        _rimMat.SetShaderParameter("outer", 1.00f);
+        _rimMat.SetShaderParameter("soft", 0.10f);
+        _rimMat.SetShaderParameter("wobble", 0.035f);
+        _rimMat.SetShaderParameter("spin", 0.02f);
+        _rimMat.SetShaderParameter("gain", 1.6f);
+        _rimMat.SetShaderParameter("fade", 1.0f);
+        _rim = new MeshInstance3D { MaterialOverride = _rimMat, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+        _rimRadius = radius;
         AddChild(_rim);
 
         // jagged green cracks radiating from the heart like FORKED LIGHTNING. Each crack is a CONTINUOUS ribbon that
@@ -64,47 +79,17 @@ public partial class Haunt : Node3D
         var rng = new RandomNumberGenerator { Seed = (ulong)Mathf.RoundToInt(radius * 97f) + 5 };
         var wallMat = new StandardMaterial3D { AlbedoColor = new Color(0.015f, 0.03f, 0.015f), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, CullMode = BaseMaterial3D.CullModeEnum.Disabled };
         var coreMat = new StandardMaterial3D { AlbedoColor = Green.Lerp(Colors.White, 0.35f), EmissionEnabled = true, Emission = Green, EmissionEnergyMultiplier = 3.4f, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, CullMode = BaseMaterial3D.CullModeEnum.Disabled };
-        int cracks = 11;
-        for (int c = 0; c < cracks; c++)
-        {
-            float a = c * Mathf.Tau / cracks + rng.RandfRange(-0.18f, 0.18f);
-            var pts = new System.Collections.Generic.List<Vector3>();
-            var wds = new System.Collections.Generic.List<float>();
-            int segs = 10 + rng.RandiRange(0, 4);
-            float len = radius * rng.RandfRange(0.62f, 0.95f);
-            Vector3 pos = Vector3.Zero; float dir = a;
-            pts.Add(pos); wds.Add(1.7f);
-            for (int s = 1; s <= segs; s++)
-            {
-                dir += rng.RandfRange(-0.17f, 0.17f);   // gentle meander → lightning, not zigzag
-                pos += new Vector3(Mathf.Cos(dir), 0, Mathf.Sin(dir)) * (len / segs);
-                pts.Add(pos); wds.Add(Mathf.Lerp(1.7f, 0.14f, s / (float)segs));
-                if (s >= 3 && s <= segs - 2 && rng.Randf() < 0.22f)   // a fork — the classic branching-lightning look
-                {
-                    var bp = new System.Collections.Generic.List<Vector3> { pos };
-                    var bw = new System.Collections.Generic.List<float> { wds[wds.Count - 1] * 0.8f };
-                    float bd = dir + rng.RandfRange(0.5f, 1.0f) * (rng.Randf() < 0.5f ? 1f : -1f);
-                    Vector3 bpos = pos; int bsegs = 3 + rng.RandiRange(0, 3);
-                    for (int k = 1; k <= bsegs; k++)
-                    {
-                        bd += rng.RandfRange(-0.2f, 0.2f);
-                        bpos += new Vector3(Mathf.Cos(bd), 0, Mathf.Sin(bd)) * (len / segs);
-                        bp.Add(bpos); bw.Add(Mathf.Lerp(bw[0], 0.1f, k / (float)bsegs));
-                    }
-                    AddCrackRibbon(bp, bw, wallMat, 1.5f, 0.14f);
-                    AddCrackRibbon(bp, bw, coreMat, 0.5f, 0.17f);
-                }
-            }
-            AddCrackRibbon(pts, wds, wallMat, 1.5f, 0.14f);   // dark sunken fissure
-            AddCrackRibbon(pts, wds, coreMat, 0.5f, 0.17f);   // molten-green core down its length
-            var lp = pts[pts.Count / 2];
-            float lsy = Game.I != null ? Game.I.SurfaceHeight(new Vector3(GlobalPosition.X + lp.X, 0f, GlobalPosition.Z + lp.Z), 0f) : 0f;
-            AddChild(new OmniLight3D { LightColor = Green, LightEnergy = 2.2f, OmniRange = 12f, ShadowEnabled = false, Position = new Vector3(lp.X, lsy + 0.7f, lp.Z) });
-        }
+        // (REPLACED) 11 radiating "forked lightning" crack ribbons. They tapered 1.7 → 0.14 units wide and sat at even
+        // Tau/11 spacing, so what actually reached the screen was a fan of hair-thin, evenly-spaced lines — nothing
+        // like the churning funnel they sat under. They also carried ELEVEN OmniLights between them.
+        // In their place: low, wide, ground-hugging wind sheets built the way the funnel and the ring of fire are —
+        // a panning noise texture on a capless cone, with distortion and a dissolve mask. Same technique as the pack's
+        // wind tornado, so the base reads as storm-wind dragged around the heart rather than as drawn geometry.
+        BuildGroundWind(radius);
         // a bright molten heart where every crack converges
         {
             float hy = Game.I != null ? Game.I.SurfaceHeight(GlobalPosition, 0f) : 0f;
-            var heart = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 2.6f, BottomRadius = 2.6f, Height = 0.05f, RadialSegments = 22 }, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = coreMat };
+            var heart = new MeshInstance3D { Mesh = Vis.Cylinder(2.6f, 2.6f, 0.05f, 22), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = coreMat };
             heart.Position = new Vector3(0, hy + 0.15f, 0); AddChild(heart);
             AddChild(new OmniLight3D { LightColor = Green, LightEnergy = 3.2f, OmniRange = 16f, ShadowEnabled = false, Position = new Vector3(0, hy + 1.2f, 0) });
         }
@@ -133,6 +118,125 @@ public partial class Haunt : Node3D
         AddChild(new MeshInstance3D { Mesh = im, MaterialOverride = mat, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off });
     }
 
+    // Ground wind: capless cones lying low and wide around the heart, running the same panning-texture shader the ring
+    // of fire uses. Wind noise instead of fire noise, a green ramp instead of an ember one, and the sheets counter-
+    // rotate so they cross rather than travel together. Three sheets replace 11 ribbon meshes + 11 lights.
+    private void BuildGroundWind(float radius)
+    {
+        var shader = GD.Load<Shader>("res://shaders/fire_ring.gdshader");
+        var windTex = GD.Load<Texture2D>("res://assets/vfx/textures/noise/T_VFX_WindNoise1.png");
+        var distTex = GD.Load<Texture2D>("res://assets/vfx/textures/noise/T_CloudNoise_Tiled.png");
+        var eroTex = GD.Load<Texture2D>("res://assets/vfx/textures/noise/T_MarbleNoise_tiled.png");
+        float cy = Game.I != null ? Game.I.SurfaceHeight(GlobalPosition, 0f) : 0f;
+
+        // (radius factor, height, density, u-scale, speed, direction)
+        var sheets = new (float r, float h, float dense, float su, float spd, float dir)[]
+        {
+            // THICKNESS AND OPACITY ARE DIFFERENT DIALS, and mixing them up is how this went wrong twice. `cut` decides
+            // how much of the sheet exists at all — that stays LOW, so the wind keeps its broad churning shape. `dense`
+            // is opacity, and it drops hard, so you can see the fight through the wind instead of at it.
+            // ASPECT RATIO WAS THE BUG. These radii are fractions of the ZONE radius (~42u), so 0.92 meant a sheet 38
+            // units across and 4 tall — a pancake, which is why it read as a flat green blanket over the whole floor
+            // instead of wind. Narrow and TALL now: the widest is ~24 across against the funnel's own 18 of height.
+            (0.22f, 16f, 0.38f, 1.6f, 0.30f,  1f),
+            (0.38f, 12f, 0.30f, 2.4f, 0.42f, -1f),
+            (0.58f,  8f, 0.20f, 3.4f, 0.55f,  1f),
+        };
+        for (int i = 0; i < sheets.Length; i++)
+        {
+            var s = sheets[i];
+            var m = new ShaderMaterial { Shader = shader };
+            m.SetShaderParameter("fire_tex", windTex);
+            m.SetShaderParameter("ramp", WindRamp());
+            m.SetShaderParameter("distort_tex", distTex);
+            m.SetShaderParameter("erode_tex", eroTex);
+            m.SetShaderParameter("tint", Green.Lerp(Colors.White, 0.32f));   // desaturated — additive green at full chroma over this area goes radioactive
+            m.SetShaderParameter("scale_a", new Vector2(s.su, 0.7f));
+            m.SetShaderParameter("speed_a", new Vector2(s.spd * s.dir, 0.10f));
+            m.SetShaderParameter("scale_b", new Vector2(s.su * 1.7f, 1.2f));
+            m.SetShaderParameter("speed_b", new Vector2(-s.spd * 1.5f * s.dir, 0.16f));
+            m.SetShaderParameter("cut", 0.20f);
+            m.SetShaderParameter("cut_top", 0.62f);
+            // A LONG vertical gradient: full strength low, gone well before the mesh ends. The wind used to hold its
+            // opacity right up to the top rim and then stop dead, drawing a straight horizontal line across the sky.
+            m.SetShaderParameter("top_fade", 0.62f);
+            m.SetShaderParameter("fade_from", 0.14f);
+            m.SetShaderParameter("dense", s.dense);
+            m.SetShaderParameter("gain", 0.55f);
+            m.SetShaderParameter("fade", 1.0f);
+            m.SetShaderParameter("distort", 0.07f);
+            m.SetShaderParameter("erode", 0.30f);
+            m.SetShaderParameter("fres_power", 2.0f);
+            m.SetShaderParameter("fres_push", 0.25f);
+            m.SetShaderParameter("disp", 0.5f);
+            m.SetShaderParameter("tear", 0.7f);
+            m.SetShaderParameter("half_h", s.h * 0.5f);
+            m.SetShaderParameter("seed", i * 21.7f);
+            m.RenderPriority = i;
+
+            var mi = new MeshInstance3D
+            {
+                // flared: wider at the top, so the wind reads as being thrown OUTWARD off the funnel
+                Mesh = new CylinderMesh
+                {
+                    TopRadius = radius * s.r * 1.25f, BottomRadius = radius * s.r * 0.82f, Height = s.h,
+                    RadialSegments = 56, Rings = 16, CapTop = false, CapBottom = false,
+                },
+                MaterialOverride = m,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            };
+            mi.Position = new Vector3(0, cy + s.h * 0.5f, 0);
+            AddChild(mi);
+        }
+    }
+
+    // The funnel's own sheets — wind texture, green at the throat grading to cursed purple up top via tint_mix.
+    private static ShaderMaterial FunnelMat(float speed, float dens, float alpha, int layer)
+    {
+        var m = new ShaderMaterial { Shader = GD.Load<Shader>("res://shaders/fire_ring.gdshader") };
+        m.SetShaderParameter("fire_tex", GD.Load<Texture2D>("res://assets/vfx/textures/noise/T_VFX_WindNoise1.png"));
+        m.SetShaderParameter("ramp", WindRamp());
+        m.SetShaderParameter("distort_tex", GD.Load<Texture2D>("res://assets/vfx/textures/noise/T_CloudNoise_Tiled.png"));
+        m.SetShaderParameter("erode_tex", GD.Load<Texture2D>("res://assets/vfx/textures/noise/T_MarbleNoise_tiled.png"));
+        m.SetShaderParameter("tint", Green.Lerp(Colors.White, 0.1f));
+        m.SetShaderParameter("tint2", Purple.Lerp(Colors.White, 0.05f));
+        m.SetShaderParameter("tint_mix", 1.35f);          // green throat → purple crown
+        m.SetShaderParameter("scale_a", new Vector2(2.4f + layer * 0.7f, 1.1f));
+        m.SetShaderParameter("speed_a", new Vector2(speed * 0.22f, 0.30f));
+        m.SetShaderParameter("scale_b", new Vector2(3.9f + layer * 1.1f, 1.9f));
+        m.SetShaderParameter("speed_b", new Vector2(-speed * 0.33f, 0.46f));
+        m.SetShaderParameter("cut", 0.20f);
+        m.SetShaderParameter("cut_top", 0.62f);
+        m.SetShaderParameter("top_fade", 0.78f);
+        m.SetShaderParameter("fade_from", 0.30f);   // the funnel tapers off gradually too, rather than ending on a rim
+        m.SetShaderParameter("dense", alpha * 0.62f);   // the funnel thins out too — you should be able to see foes through it
+        m.SetShaderParameter("gain", 1.0f);
+        m.SetShaderParameter("fade", 1.0f);
+        m.SetShaderParameter("distort", 0.06f + 0.02f * layer);
+        m.SetShaderParameter("erode", 0.24f + 0.10f * layer);
+        m.SetShaderParameter("fres_power", 2.0f);
+        m.SetShaderParameter("fres_push", 0.28f);
+        m.SetShaderParameter("disp", 0.6f);
+        m.SetShaderParameter("tear", 0.55f);
+        m.SetShaderParameter("half_h", FunnelH * 0.5f);
+        m.SetShaderParameter("seed", layer * 29.3f);
+        m.RenderPriority = layer;
+        return m;
+    }
+
+    private static GradientTexture1D _windRamp;
+    private static GradientTexture1D WindRamp()
+    {
+        if (_windRamp != null) return _windRamp;
+        var g = new Gradient();
+        g.SetOffset(0, 0.00f); g.SetColor(0, new Color(0.02f, 0.05f, 0.03f));
+        g.SetOffset(1, 1.00f); g.SetColor(1, new Color(0.92f, 1.00f, 0.94f));
+        g.AddPoint(0.35f, new Color(0.10f, 0.34f, 0.16f));
+        g.AddPoint(0.68f, new Color(0.36f, 0.86f, 0.42f));
+        _windRamp = new GradientTexture1D { Gradient = g, Width = 128 };
+        return _windRamp;
+    }
+
     // ---- sky: a swirling thunderhead + forking lightning ------------------------------------------------------
     private void BuildSkyStorm(float radius)
     {
@@ -151,7 +255,7 @@ public partial class Haunt : Node3D
             // "rectangles flying across the screen" in a Haunt: 46 of them, drifting as the sky deck rotates. Rounder
             // now, and the material dissolves the silhouette at grazing angles so a puff has no hard edge at all.
             var puff = new MeshInstance3D {
-                Mesh = new SphereMesh { Radius = sz, Height = sz * 1.1f, RadialSegments = 16, Rings = 10 },
+                Mesh = Vis.Sphere(sz, sz * 1.1f, 16, 10),
                 MaterialOverride = CloudMat(tint),
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
                 Position = new Vector3(Mathf.Cos(pa) * pr, rng.RandfRange(-4f, 5f), Mathf.Sin(pa) * pr),
@@ -182,7 +286,7 @@ public partial class Haunt : Node3D
             Vector3 ga = skyOrigin + a, gb = skyOrigin + b;
             var mid = (ga + gb) * 0.5f; float len = (gb - ga).Length();
             if (len < 0.05f) return;
-            var seg = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(thick, thick, len) }, MaterialOverride = boltMat, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+            var seg = new MeshInstance3D { Mesh = Vis.Box(new Vector3(thick, thick, len)), MaterialOverride = boltMat, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
             _bolt.AddChild(seg);
             var up = Mathf.Abs((gb - ga).Normalized().Dot(Vector3.Up)) > 0.98f ? Vector3.Forward : Vector3.Up;
             seg.LookAtFromPosition(mid, gb, up);   // -Z spans a→b, so the box's Z length lies along the segment
@@ -216,11 +320,18 @@ public partial class Haunt : Node3D
             (0.85f, 1.15f, 0.5f, 0.8f),    // main body
             (0.5f,  1.9f, 0.62f, 1.0f),    // inner fast dark-cored spin
         };
+        // The funnel runs the SAME panning-texture shader as the ground wind and the ring of fire, not the old
+        // procedural fbm. The fbm version is what produced the wiry, evenly-spaced green filaments halfway up: a
+        // smooth noise field thresholded into alpha gives thin regular bands, because there is no high-frequency
+        // detail in it for the eye to read as turbulence. A real wind texture has that detail baked in.
+        int li = 0;
         foreach (var (rMul, speed, dens, alpha) in layers)
         {
             var cone = new MeshInstance3D {
-                Mesh = new CylinderMesh { TopRadius = topR * rMul, BottomRadius = baseR * rMul + 0.4f, Height = FunnelH, RadialSegments = 28, Rings = 12, CapTop = false, CapBottom = false },
-                MaterialOverride = TornadoMat(speed, dens, alpha),
+                // 48 segments and 20 rings, up from 28/12 — the vertex stage displaces the silhouette, and a coarse
+                // cone has too few vertices between its rims for that to show as anything but faceting.
+                Mesh = new CylinderMesh { TopRadius = topR * rMul, BottomRadius = baseR * rMul + 0.4f, Height = FunnelH, RadialSegments = 48, Rings = 20, CapTop = false, CapBottom = false },
+                MaterialOverride = FunnelMat(speed, dens, alpha, li++),
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
                 Position = new Vector3(0, FunnelH * 0.5f + 0.5f, 0),
             };
@@ -502,7 +613,7 @@ void fragment(){
         foreach (float ex in new[] { -0.17f, 0.17f })
         {
             var eye = new MeshInstance3D {
-                Mesh = new BoxMesh { Size = new Vector3(0.26f, 0.075f, 0.04f) },
+                Mesh = Vis.Box(new Vector3(0.26f, 0.075f, 0.04f)),
                 MaterialOverride = eyeMat,
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
                 Position = new Vector3(ex, 0.44f, 0.46f),   // just proud of the cowl (body radius there is ~0.43)
@@ -524,14 +635,42 @@ void fragment(){
     public void SetFill(float f)
     {
         f = Mathf.Clamp(f, 0f, 1f);
-        if (_rim?.MaterialOverride is StandardMaterial3D rm) rm.EmissionEnergyMultiplier = 2.2f + 2.4f * f;
+        // built on the first frame — ConformDisc samples terrain height, so it needs this node's real world position
+        if (_rim != null && _rim.Mesh == null && Game.I != null)
+            _rim.Mesh = Game.I.ConformDisc(GlobalPosition, _rimRadius, 72, 6);
+        _rimMat?.SetShaderParameter("gain", 1.1f + 1.2f * f);
         if (_greenCore != null) _greenCore.LightEnergy = 1.8f + 1.6f * f;
+    }
+
+    // (BREAK) the storm is spent. Freeing the node outright made the whole zone — funnel, thunderhead, cracks, phantoms —
+    // pop out of existence in a single frame at the exact moment that's meant to be the payoff. Instead it wrings itself
+    // down into the ground over the same window the foe-collapse sweeps, then frees itself. Spinning UP as it shrinks
+    // reads as the storm being sucked away rather than merely scaled.
+    private float _collapseT = -1f, _collapseDur = 0.6f, _spin = 0f;
+    public bool Collapsing => _collapseT >= 0f;
+    public void Collapse(float dur)
+    {
+        if (Collapsing) return;
+        _collapseDur = Mathf.Max(0.05f, dur); _collapseT = 0f;
+        if (!Remote) RenderingServer.GlobalShaderParameterSet("haunt_gust", 2.2f);   // one last howl through the foliage
     }
 
     public override void _Process(double delta)
     {
         float dt = (float)delta; _t += dt;
-        if (_rim != null) _rim.Rotation = new Vector3(0, _t * 0.6f, 0);
+        if (Collapsing)
+        {
+            _collapseT += dt;
+            float k = Mathf.Clamp(_collapseT / _collapseDur, 0f, 1f);
+            float s = Mathf.Max(0.01f, 1f - k * k);          // ease-IN: hangs a beat, then whips shut
+            Scale = new Vector3(s, Mathf.Max(0.01f, s * s), s);   // vertical faster than lateral — it drops as it closes
+            _spin += dt * (2f + 14f * k);
+            Rotation = new Vector3(0, _spin, 0);
+            if (k >= 1f) { QueueFree(); return; }
+        }
+        // (REMOVED) spinning _rim. Its mesh is now a ConformDisc baked against the terrain UNDER it, so rotating the
+        // node would slide that baked height field out from under the ground it was sampled from. The band's motion
+        // lives in the shader's own scroll instead, which costs nothing and cannot desync from the terrain.
         if (_disc != null) { float s = 1f + 0.02f * Mathf.Sin(_t * 2f); _disc.Scale = new Vector3(s, 1f, s); }
         if (_vortex != null) _vortex.Rotation = new Vector3(0, _t * 0.95f, 0);
         if (_sky != null) _sky.Rotation = new Vector3(0, _t * 0.28f, 0);

@@ -10,7 +10,13 @@ using System.Collections.Generic;
 public partial class PhoenixDive : Node3D
 {
     private Player _caster;
-    private Vector3 _dir, _pos;
+    private Vector3 _dir, _pos, _start;
+    private EmberTrail _trail;      // the searing line, grown behind the bird during the dive
+    private bool _seared = false;
+    // WHO this dive belongs to. On a client's cast the HOST simulates it, so LocalPeer is the host and every kill,
+    // soul and burn-lifesteal tick would bank against the wrong warden. The peer rides the RPC (same shape as
+    // StormForce) and every credit path here reads it instead.
+    private long _owner;
     private int _tier, _grabCap;
     private bool _mod, _simulate;
     private float _touchDmg, _grabDmg, _bossFrac, _baseUnit;
@@ -25,13 +31,17 @@ public partial class PhoenixDive : Node3D
     private static readonly Color FireCol = new(1f, 0.5f, 0.15f);
 
     public void Init(Player caster, Vector3 origin, Vector3 dir, int tier, bool mod, bool simulate,
-                     float touchDmg, float grabDmg, float bossFrac, float baseUnit)
+                     float touchDmg, float grabDmg, float bossFrac, float baseUnit, long ownerPeer)
     {
+        VfxPlay.Add("fx_phoenix", origin, DamageTypes.Col(DamageType.Ember), 4f);
         _caster = caster; _tier = tier; _mod = mod; _simulate = simulate;
+        _owner = ownerPeer != 0L ? ownerPeer : (Game.I != null ? Game.I.LocalPeer : 0L);
         _touchDmg = touchDmg; _grabDmg = grabDmg; _bossFrac = bossFrac; _baseUnit = baseUnit;
         _grabCap = 8 + tier * 2 + (mod ? 6 : 0);
         dir.Y = 0f; _dir = dir.LengthSquared() > 0.001f ? dir.Normalized() : Vector3.Forward;
         _pos = origin + Vector3.Up * 1.4f;
+        _start = origin;   // kept for the searing line — _pos moves, and the line needs where the dive BEGAN
+        BeginSear();
         BuildBird();
         GlobalPosition = _pos;
         Game.I.Sfx?.ModEmber(origin);
@@ -98,8 +108,9 @@ public partial class PhoenixDive : Node3D
             _pos += _dir * step;
             if (_simulate) SweepTouch();
             CarryGrabbed(false);
+            if (_trail != null && GodotObject.IsInstanceValid(_trail)) _trail.SetLength(_horiz);   // the line draws itself out behind the bird
             bool outArena = _pos.Length() > 720f;   // ~overworld disc bound
-            if (_horiz >= MaxHoriz || outArena || _horiz >= MaxPierce) { _phase = 1; FacePhase(); }
+            if (_horiz >= MaxHoriz || outArena || _horiz >= MaxPierce) { EndSear(); _phase = 1; FacePhase(); }
         }
         else if (_phase == 1)
         {
@@ -114,6 +125,48 @@ public partial class PhoenixDive : Node3D
         if (_emberT <= 0f) { _emberT = 0.06f; g.SpawnEmberBurst(_pos, 1.6f); }
     }
 
+    // (NEW) THE SEARING LINE. Base Phoenix Ascendant scorches the ground it dives across, so the ult leaves area
+    // denial behind instead of only mattering during the ~1.3s the bird is airborne.
+    //
+    // Reuses Wildfire Rush's EmberTrail rather than authoring a second burning strip — same rectangle, same burn
+    // stacking, same ghost RPC. One difference: BuffAllies=false. Wildfire's strip heals and hastes allies who run it;
+    // this one is pure area denial, so it burns foes and heals nobody.
+    //
+    // ONE trail that GROWS, not per-frame segments: each segment would apply its own AddBurn and multiply the DoT
+    // several times over. Its Dur clock is Held while it is being laid (see EmberTrail.Held), so the full-length strip
+    // gets its whole lifetime instead of the tail starting to fade before the head is drawn.
+    private const float SearHalfW = 3.6f, SearDur = 8f;   // narrower than Wildfire's 4.0 — a dive line, not a dash strip
+    private void BeginSear()
+    {
+        if (!_simulate) return;   // ghosts get the finished line from the broadcast, not from their own sim
+        var g = Game.I; if (g == null) return;
+        float area = _caster != null && GodotObject.IsInstanceValid(_caster) ? Mathf.Clamp(_caster.S.SpellArea, 1f, 2.5f) : 1f;
+        Vector3 origin = new Vector3(_start.X, g.SurfaceHeight(_start, _start.Y), _start.Z);
+        _trail = new EmberTrail
+        {
+            Origin = origin, Dir = _dir, Length = 0.5f, HalfW = SearHalfW * area, Dur = SearDur,
+            BurnAdd = 1.2f, BurnPer = _baseUnit * 0.10f, BurnBomb = _baseUnit * 3.2f,
+            BuffAllies = false,          // damage + burn only; no heal, no haste, to anyone
+            Held = true,                 // released in EndSear, once the line is fully drawn
+            Caster = _caster, OwnerPeer = (int)_owner,
+        };
+        g.AddChild(_trail);
+    }
+
+    // The dive is over: stop growing, start the lifetime, and hand allies the finished strip. The ghost is broadcast
+    // only now because the final length is not knowable until the dive ends — the arena bound and the pierce cap both
+    // cut it short — so remote machines see the completed line appear rather than watching it draw.
+    private void EndSear()
+    {
+        if (_seared) return;
+        _seared = true;
+        if (_trail == null || !GodotObject.IsInstanceValid(_trail)) return;
+        if (_horiz < 4f) { _trail.QueueFree(); _trail = null; return; }   // a dive that barely moved leaves no strip
+        _trail.SetLength(_horiz);
+        _trail.Held = false;
+        Game.I?.NetMgr?.BroadcastEmberTrail(_trail.Origin, _dir, _horiz, _trail.HalfW, SearDur);
+    }
+
     // pierce: damage + burn everything the bird passes; grab non-bosses, mark bosses for the floor detonation
     private void SweepTouch()
     {
@@ -125,8 +178,8 @@ public partial class PhoenixDive : Node3D
             if (d.Length() > HitR + e.Radius) continue;
             _touched.Add(e);
             bool crit = _caster != null && _caster.RollCritPublic();
-            e.Hurt(_touchDmg * (crit && _caster != null ? _caster.CritMultPublic() : 1f), DamageType.Ember, true, crit);
-            e.AddBurn(2f, _baseUnit * 0.1f, _baseUnit * 3.5f, 0f, Game.I.LocalPeer);
+            Game.HurtCredit(e, _touchDmg * (crit && _caster != null ? _caster.CritMultPublic() : 1f), DamageType.Ember, _owner, true, crit);
+            e.AddBurn(2f, _baseUnit * 0.1f, _baseUnit * 3.5f, 0f, (int)_owner);
             if (e.Dead) continue;
             if (!e.IsBoss && _grabbed.Count < _grabCap) { e.PhoenixGrab(e.GlobalPosition); _grabbed.Add(e); }
             else if (e.IsBoss) _bossHit.Add(e);
@@ -162,7 +215,7 @@ public partial class PhoenixDive : Node3D
                 if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) continue;
                 e.PhoenixRelease();
                 bool crit = _caster != null && _caster.RollCritPublic();
-                e.Hurt(_grabDmg * (crit && _caster != null ? _caster.CritMultPublic() : 1f), DamageType.Ember, true, crit);
+                Game.HurtCredit(e, _grabDmg * (crit && _caster != null ? _caster.CritMultPublic() : 1f), DamageType.Ember, _owner, true, crit);
                 if (!e.Dead)
                 {
                     var outw = e.GlobalPosition - _pos; outw.Y = 0f;
@@ -174,8 +227,8 @@ public partial class PhoenixDive : Node3D
             foreach (var e in _bossHit)
             {
                 if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) continue;
-                e.Hurt(_bossFrac * e.MaxHp, DamageType.Ember, true);
-                e.AddBurn(3f, _baseUnit * 0.12f, _baseUnit * 3.5f, 0f, Game.I.LocalPeer);
+                Game.HurtCredit(e, _bossFrac * e.MaxHp, DamageType.Ember, _owner, true);
+                e.AddBurn(3f, _baseUnit * 0.12f, _baseUnit * 3.5f, 0f, (int)_owner);
                 PhoenixShapeBurst(new Vector3(e.GlobalPosition.X, Game.I.SurfaceHeight(e.GlobalPosition, e.GlobalPosition.Y) + 1f, e.GlobalPosition.Z), 6f);
                 Game.I.NetMgr?.BroadcastVfx(70, e.GlobalPosition + Vector3.Up * 1f, Vector3.Up, 6f, 1f, FireCol);
             }

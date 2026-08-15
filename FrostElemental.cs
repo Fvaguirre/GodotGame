@@ -13,15 +13,16 @@ public partial class FrostElemental : Node3D
 
     public void Init(Player caster, Vector3 pos, float size, float dur, float dmg, bool remote, bool split = false)
     {
+        VfxPlay.Add("fx_frost_elem", pos, DamageTypes.Col(DamageType.Frost), size, dur);
         _caster = caster; _size = size; _dur = dur; _dmg = dmg; _remote = remote; _split = split;
         GlobalPosition = new Vector3(pos.X, size, pos.Z);
         var col = new Color(0.82f, 0.93f, 1f);
-        _ball = new MeshInstance3D { Mesh = new SphereMesh { Radius = size, Height = size * 2f }, MaterialOverride = Game.ToonEmissive(col, 1.3f, 0f) };
+        _ball = new MeshInstance3D { Mesh = Vis.Sphere(size, size * 2f), MaterialOverride = Game.ToonEmissive(col, 1.3f, 0f) };
         AddChild(_ball);
         // a few chunky ice shards embedded so the roll reads
         for (int i = 0; i < 6; i++)
         {
-            var sh = new MeshInstance3D { Mesh = new BoxMesh { Size = Vector3.One * size * 0.5f }, MaterialOverride = Game.Emissive(col, 1.8f) };
+            var sh = new MeshInstance3D { Mesh = Vis.Box(Vector3.One * size * 0.5f), MaterialOverride = Game.Emissive(col, 1.8f) };
             sh.Position = new Vector3(GD.Randf() * 2 - 1, GD.Randf() * 2 - 1, GD.Randf() * 2 - 1).Normalized() * size * 0.8f;
             sh.RotationDegrees = new Vector3(GD.Randf() * 90, GD.Randf() * 90, GD.Randf() * 90);
             _ball.AddChild(sh);
@@ -64,7 +65,7 @@ public partial class FrostElemental : Node3D
                 if (e == null || e.Dead || !GodotObject.IsInstanceValid(e) || e.Remote) continue;
                 if (e.GlobalPosition.DistanceTo(GlobalPosition) < _size + e.Radius + 0.6f)
                 {
-                    e.Hurt(_dmg * dt * 3f, DamageType.Frost);
+                    Game.HurtCredit(e, _dmg * dt * 3f, DamageType.Frost, _caster);
                     if (!e.IsBoss) { var f = e.GlobalPosition - GlobalPosition; f.Y = 0f; e.Fling(f.Normalized() * 13f + Vector3.Up * 8f); }
                 }
             }

@@ -17,6 +17,7 @@ public partial class EclipseBurst : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Add("fx_eclipse_burst", GlobalPosition, DamageTypes.Col(DamageType.Lunar), 3f);
         var lun = DamageTypes.Col(DamageType.Lunar);
         _rig = new Node3D(); AddChild(_rig);
         var disc = new MeshInstance3D { Mesh = new SphereMesh { Radius = Radius * 0.45f, Height = Radius * 0.9f } };
@@ -55,7 +56,7 @@ public partial class EclipseBurst : Node3D
             {
                 if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) continue;
                 var off = new Vector2(e.GlobalPosition.X - GlobalPosition.X, e.GlobalPosition.Z - GlobalPosition.Z);
-                if (off.Length() < Radius + e.Radius) e.Hurt(Dmg, DamageType.Lunar, true);
+                if (off.Length() < Radius + e.Radius) Game.HurtCredit(e, Dmg, DamageType.Lunar, Game.I.Player, true);
             }
         }
 

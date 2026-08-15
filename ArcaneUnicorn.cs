@@ -44,6 +44,7 @@ void fragment(){
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_arcane_unicorn", this, DamageTypes.Col(DamageType.Arcane));
         _t = (float)GD.RandRange(0, 6.28);
         _mat = new ShaderMaterial { Shader = new Shader { Code = SpectreShader } };
         _mat.SetShaderParameter("col", new Vector3(Col.R, Col.G, Col.B));
@@ -56,22 +57,22 @@ void fragment(){
             (parent ?? _rig).AddChild(p); return p;
         }
         // sleeker barrel body, tapered toward the hindquarters
-        M(new SphereMesh { Radius = 0.62f, Height = 1.24f }, new Vector3(0, 1.45f, -0.1f), Vector3.Zero, new Vector3(0.92f, 0.86f, 1.9f));
-        M(new SphereMesh { Radius = 0.42f, Height = 0.84f }, new Vector3(0, 1.5f, -0.95f), Vector3.Zero, new Vector3(0.8f, 0.8f, 1f));   // haunch
+        M(Vis.Sphere(0.62f, 1.24f), new Vector3(0, 1.45f, -0.1f), Vector3.Zero, new Vector3(0.92f, 0.86f, 1.9f));
+        M(Vis.Sphere(0.42f, 0.84f), new Vector3(0, 1.5f, -0.95f), Vector3.Zero, new Vector3(0.8f, 0.8f, 1f));   // haunch
         // arched neck (two segments curving up-forward) + head
-        var neck1 = M(new CylinderMesh { TopRadius = 0.26f, BottomRadius = 0.4f, Height = 0.7f }, new Vector3(0, 1.9f, 0.55f), new Vector3(-52, 0, 0), Vector3.One);
-        M(new CylinderMesh { TopRadius = 0.2f, BottomRadius = 0.26f, Height = 0.55f }, new Vector3(0, 0.5f, 0.35f), new Vector3(28, 0, 0), Vector3.One, neck1);
-        var head = M(new SphereMesh { Radius = 0.34f, Height = 0.68f }, new Vector3(0, 2.5f, 1.25f), new Vector3(20, 0, 0), new Vector3(0.78f, 0.78f, 1.25f));
-        M(new CylinderMesh { TopRadius = 0.03f, BottomRadius = 0.16f, Height = 0.85f, RadialSegments = 6 }, new Vector3(0, 0.3f, 0.4f), new Vector3(-8, 0, 0), Vector3.One, head);   // spiral horn (approx)
-        for (int r = 0; r < 3; r++) { var ring = M(new TorusMesh { InnerRadius = 0.05f - r * 0.012f, OuterRadius = 0.11f - r * 0.02f }, new Vector3(0, 0.35f + r * 0.22f, 0.42f + r * 0.03f), new Vector3(80, r * 40f, 0), Vector3.One, head); }
-        M(new CylinderMesh { TopRadius = 0f, BottomRadius = 0.08f, Height = 0.24f, RadialSegments = 5 }, new Vector3(0.14f, 0.28f, 0.05f), new Vector3(-20, 0, 20), Vector3.One, head);   // ears
-        M(new CylinderMesh { TopRadius = 0f, BottomRadius = 0.08f, Height = 0.24f, RadialSegments = 5 }, new Vector3(-0.14f, 0.28f, 0.05f), new Vector3(-20, 0, -20), Vector3.One, head);
+        var neck1 = M(Vis.Cylinder(0.26f, 0.4f, 0.7f), new Vector3(0, 1.9f, 0.55f), new Vector3(-52, 0, 0), Vector3.One);
+        M(Vis.Cylinder(0.2f, 0.26f, 0.55f), new Vector3(0, 0.5f, 0.35f), new Vector3(28, 0, 0), Vector3.One, neck1);
+        var head = M(Vis.Sphere(0.34f, 0.68f), new Vector3(0, 2.5f, 1.25f), new Vector3(20, 0, 0), new Vector3(0.78f, 0.78f, 1.25f));
+        M(Vis.Cylinder(0.03f, 0.16f, 0.85f, 6), new Vector3(0, 0.3f, 0.4f), new Vector3(-8, 0, 0), Vector3.One, head);   // spiral horn (approx)
+        for (int r = 0; r < 3; r++) { var ring = M(Vis.Torus(0.05f - r * 0.012f, 0.11f - r * 0.02f), new Vector3(0, 0.35f + r * 0.22f, 0.42f + r * 0.03f), new Vector3(80, r * 40f, 0), Vector3.One, head); }
+        M(Vis.Cylinder(0f, 0.08f, 0.24f, 5), new Vector3(0.14f, 0.28f, 0.05f), new Vector3(-20, 0, 20), Vector3.One, head);   // ears
+        M(Vis.Cylinder(0f, 0.08f, 0.24f, 5), new Vector3(-0.14f, 0.28f, 0.05f), new Vector3(-20, 0, -20), Vector3.One, head);
         // legs
         foreach (var (lx, lz) in new[] { (-0.34f, 0.62f), (0.34f, 0.62f), (-0.34f, -0.72f), (0.34f, -0.72f) })
-            _legs.Add(M(new CylinderMesh { TopRadius = 0.13f, BottomRadius = 0.07f, Height = 1.45f }, new Vector3(lx, 0.72f, lz), Vector3.Zero, Vector3.One));
+            _legs.Add(M(Vis.Cylinder(0.13f, 0.07f, 1.45f), new Vector3(lx, 0.72f, lz), Vector3.Zero, Vector3.One));
         // flowing mane (down the neck) + tail (streaming back) — wisps that sway
-        for (int i = 0; i < 6; i++) { var w = new Node3D(); _rig.AddChild(w); w.Position = new Vector3(0, 2.35f - i * 0.16f, 0.55f - i * 0.05f); M(new BoxMesh { Size = new Vector3(0.06f, 0.5f, 0.22f) }, new Vector3(0, -0.2f, 0), Vector3.Zero, Vector3.One, w); _mane.Add(w); }
-        for (int i = 0; i < 6; i++) { var w = new Node3D(); _rig.AddChild(w); w.Position = new Vector3(0, 1.55f, -1.2f); M(new BoxMesh { Size = new Vector3(0.08f, 0.16f, 0.7f + i * 0.12f) }, new Vector3(0, -i * 0.12f, -0.35f), Vector3.Zero, Vector3.One, w); _tail.Add(w); }
+        for (int i = 0; i < 6; i++) { var w = new Node3D(); _rig.AddChild(w); w.Position = new Vector3(0, 2.35f - i * 0.16f, 0.55f - i * 0.05f); M(Vis.Box(new Vector3(0.06f, 0.5f, 0.22f)), new Vector3(0, -0.2f, 0), Vector3.Zero, Vector3.One, w); _mane.Add(w); }
+        for (int i = 0; i < 6; i++) { var w = new Node3D(); _rig.AddChild(w); w.Position = new Vector3(0, 1.55f, -1.2f); M(Vis.Box(new Vector3(0.08f, 0.16f, 0.7f + i * 0.12f)), new Vector3(0, -i * 0.12f, -0.35f), Vector3.Zero, Vector3.One, w); _tail.Add(w); }
 
         _light = new OmniLight3D { OmniRange = 11f, LightColor = Col, LightEnergy = 2.6f, Position = new Vector3(0, 1.9f, 0) };
         AddChild(_light);
@@ -238,10 +239,10 @@ void fragment(){
     {
         if (_done) return; _done = true;
         var g = Game.I; var at = boss.GlobalPosition;
-        boss.Hurt(boss.MaxHp * 0.20f, DamageType.Arcane, true);   // 20% of CURRENT max (phase-aware for a future stage 2)
+        Game.HurtCredit(boss, boss.MaxHp * 0.20f, DamageType.Arcane, Game.I.Player, true);   // 20% of CURRENT max (phase-aware for a future stage 2)
         foreach (var e in g.Enemies.ToArray())
             if (e != null && e != boss && !e.Dead && GodotObject.IsInstanceValid(e) && !e.IsBoss && e.GlobalPosition.DistanceTo(at) < 32f)
-                e.Hurt(e.MaxHp + 9999f, DamageType.Arcane, true);
+                Game.HurtCredit(e, e.MaxHp + 9999f, DamageType.Arcane, Game.I.Player, true);
         var nuke = new ArcaneNuke(); g.AddChild(nuke); nuke.GlobalPosition = at; nuke.Init(boss.Radius);
         g.NetMgr?.BroadcastUnicornGone(at, boss.Radius);   // clients: free the ghost + bloom their own cloud
         QueueFree();

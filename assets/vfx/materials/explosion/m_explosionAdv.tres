@@ -1,0 +1,47 @@
+[gd_resource type="ShaderMaterial" load_steps=11 format=3]
+
+[ext_resource type="Shader" path="res://assets/vfx/shaders/explosion/s_master_explosion_advanced.tres" id="1_yv0m0"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/explosion/T_Noise_003.png" id="2_u6ai5"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/explosion/T_PerlinNoise_Tiled.png" id="3_y1fop"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/explosion/T_Noise_02.PNG" id="4_m24l3"]
+
+[sub_resource type="Gradient" id="Gradient_7h6vq"]
+interpolation_mode = 1
+offsets = PackedFloat32Array(0.0902256, 0.172932, 0.323308, 0.718045, 0.819549, 1)
+colors = PackedColorArray(3, 3, 3, 1, 5, 0.3, 0, 1, 2, 0.05, 0, 1, 2, 0, 0, 1, 0.04, 0.005, 0, 1, 3, 3, 3, 1)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_dn72f"]
+gradient = SubResource("Gradient_7h6vq")
+use_hdr = true
+
+[sub_resource type="Gradient" id="Gradient_jygp0"]
+offsets = PackedFloat32Array(0.345865, 0.639098)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_5h751"]
+gradient = SubResource("Gradient_jygp0")
+
+[sub_resource type="Gradient" id="Gradient_t482x"]
+offsets = PackedFloat32Array(0.308271, 0.781955)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_8x2sw"]
+gradient = SubResource("Gradient_t482x")
+fill_from = Vector2(1, 0)
+fill_to = Vector2(1, 1)
+repeat = 2
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_yv0m0")
+shader_parameter/normal_Scale = 4.0
+shader_parameter/Displacement_Speed = Vector2(0.2, 1)
+shader_parameter/Gradient_offset = Vector2(0, 0.275)
+shader_parameter/Emission_Noise_Speed = Vector2(0.1, 0.2)
+shader_parameter/Noise_color_scale = Vector2(1, 1)
+shader_parameter/Dissapear_scale = Vector2(1, 1)
+shader_parameter/ProximityFade = 0.5
+shader_parameter/Dissplacement_texture = ExtResource("3_y1fop")
+shader_parameter/Gradient_2D_Mask = SubResource("GradientTexture2D_8x2sw")
+shader_parameter/Noise_Color_2 = ExtResource("4_m24l3")
+shader_parameter/Explosion_Color_1D = SubResource("GradientTexture1D_dn72f")
+shader_parameter/Disapear_Noise = ExtResource("2_u6ai5")
+shader_parameter/Gradient_1D = SubResource("GradientTexture1D_5h751")

@@ -112,4 +112,11 @@ public class Modifier
     public Rarity Rarity;
     public int[] Stat = new int[3];   // (OVERHAUL) per-ability upgrade tree: 3 stat paths, each stacks 0-4
     public int[] Evo = new int[2];    // 2 evolutions, each stacks 0-4 (unlock → amplify)
+    // (MASTERY) once all five paths are maxed the ability stops being offered — Mastery is what keeps it growing after
+    // that. It rides on top of the three STAT paths, so it automatically scales whatever THIS ability's stats govern
+    // (damage / radius / duration / Doom / fling / count …) with no per-ability table to author or keep in sync.
+    // Deliberately NOT applied to the evolutions: those are unlock-then-amplify gates, and pushing one past its cap
+    // could re-trigger a spawn rather than strengthen it.
+    public int Mastery = 0;
+    public int SVal(int i) => (i >= 0 && i < 3 ? Stat[i] : 0) + Mastery;
 }

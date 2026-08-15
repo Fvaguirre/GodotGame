@@ -1,0 +1,49 @@
+[gd_resource type="ShaderMaterial" load_steps=10 format=3 uid="uid://bivtqltm5bdov"]
+
+[ext_resource type="Texture2D" uid="uid://b72buat2e8fis" path="res://assets/vfx/textures/shield/T_Noise_02.PNG" id="1_ipldr"]
+[ext_resource type="Shader" uid="uid://6epapgspumdw" path="res://assets/vfx/materials/shield/s_shield_color_wLine.tres" id="1_k8n8l"]
+[ext_resource type="Texture2D" uid="uid://j27yqxftun6e" path="res://assets/vfx/textures/shield/T_Hex1_inv.jpg" id="2_2bmsb"]
+
+[sub_resource type="Gradient" id="Gradient_3v8lt"]
+offsets = PackedFloat32Array(0, 0.483193, 0.542017, 1)
+colors = PackedColorArray(0, 0, 0, 0, 0.1, 0.8, 3, 1, 0, 0, 0, 0, 0.1, 0.8, 3, 1)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_5n62b"]
+gradient = SubResource("Gradient_3v8lt")
+
+[sub_resource type="Gradient" id="Gradient_4lmxl"]
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_0qego"]
+gradient = SubResource("Gradient_4lmxl")
+fill_from = Vector2(1, 1)
+
+[sub_resource type="Gradient" id="Gradient_h84if"]
+offsets = PackedFloat32Array(0, 0.714286)
+colors = PackedColorArray(0, 0, 0, 1, 0.486275, 0.486275, 0.486275, 1)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_jcvfq"]
+gradient = SubResource("Gradient_h84if")
+use_hdr = true
+
+[resource]
+render_priority = 1
+shader = ExtResource("1_k8n8l")
+shader_parameter/Size_Sphere = 0.0
+shader_parameter/Gradient_Line = 1.155
+shader_parameter/Line_Baias = 0.235
+shader_parameter/SmoothStep = 1.0
+shader_parameter/Disolver_Scale = Vector2(1, 1)
+shader_parameter/Line_Distortion_Divider = 3.0
+shader_parameter/Overlay_Scale = Vector2(2, 2)
+shader_parameter/Overlay_Velocity = Vector2(0, -0.2)
+shader_parameter/Overlay_Power = 0.605
+shader_parameter/Proximity_light = 0.365
+shader_parameter/Proximity_Power = 0.56
+shader_parameter/Fresnel_invert = false
+shader_parameter/fresnel_power = 1.993
+shader_parameter/darkness = 1.435
+shader_parameter/Disolver_Noise_Line = ExtResource("1_ipldr")
+shader_parameter/Gradient_Disappear = SubResource("GradientTexture2D_0qego")
+shader_parameter/Line_Gradient = SubResource("GradientTexture1D_jcvfq")
+shader_parameter/Overlay_Texture = ExtResource("2_2bmsb")
+shader_parameter/Gradient_1D_Color = SubResource("GradientTexture1D_5n62b")

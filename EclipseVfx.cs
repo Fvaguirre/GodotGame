@@ -14,6 +14,7 @@ public partial class EclipseVfx : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_eclipse", this, DamageTypes.Col(DamageType.Lunar), 6f);   // the overhead eclipse spectacle
         var lun = DamageTypes.Col(DamageType.Lunar);
         _rig = new Node3D();
         AddChild(_rig);

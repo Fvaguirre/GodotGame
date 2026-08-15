@@ -31,6 +31,13 @@ instance uniform vec4 node_var = vec4(0.0);
 
 varying vec4 icustom;
 
+// The Haunt's storm, reaching instanced vegetation. These materials are shared across every instance of a prop kind,
+// so there is no per-instance uniform to push — the globals World registers and Haunt drives are the only channel.
+// Same names and same falloff as World.WindMat, so grass, trees and props all bend as ONE storm.
+global uniform vec3 haunt_pos;
+global uniform float haunt_rad;    // 0 = no active haunt
+global uniform float haunt_gust;
+
 void vertex() {
 	icustom = INSTANCE_CUSTOM;
 	if (wind > 0.0001) {
@@ -40,6 +47,17 @@ void vertex() {
 		float phase = wp.x * 0.6 + wp.z * 0.6 + TIME * wind_speed;
 		VERTEX.x += sin(phase) * wind * h;
 		VERTEX.z += cos(phase * 0.9) * wind * h * 0.6;
+		// The storm is ADDED as its own faster term rather than scaling the gust's frequency: a position-dependent
+		// rate would shift the sine's phase as the zone roams, snapping every plant the edge swept over.
+		if (haunt_rad > 0.5) {
+			float infl = 1.0 - smoothstep(haunt_rad * 0.35, haunt_rad * 1.05, length(wp.xz - haunt_pos.xz));
+			if (infl > 0.001) {
+				float whip = (sin(TIME * 3.4 + wp.x * 0.5 + wp.z * 0.4) + 0.5 * sin(TIME * 6.1 + wp.z * 0.7))
+				           * h * h * infl * haunt_gust * wind * 2.4;
+				VERTEX.x += whip * 1.1;
+				VERTEX.z += whip * 0.7;
+			}
+		}
 	}
 }
 

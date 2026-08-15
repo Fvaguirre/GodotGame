@@ -34,11 +34,12 @@ void fragment(){
 
     public void Init(Player caster, Vector3 pos, float radius, float dur, float dps, float freezeChance, bool remote)
     {
+        VfxPlay.Add("fx_blizzard", pos, DamageTypes.Col(DamageType.Frost), radius, dur);   // dur: the storm stands, so the VFX must too
         _caster = caster; _radius = radius; _dur = dur; _dps = dps; _freezeChance = freezeChance; _remote = remote;
         GlobalPosition = pos;
         var col = IceCol;
         // rime ground decal
-        var ring = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = radius, BottomRadius = radius, Height = 0.1f, RadialSegments = 44 } };
+        var ring = new MeshInstance3D { Mesh = Vis.Cylinder(radius, radius, 0.1f, 44) };
         var rm = Game.ToonEmissive(col, 1.2f, 0f); rm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; rm.AlbedoColor = new Color(col.R, col.G, col.B, 0.16f);
         ring.MaterialOverride = rm; ring.Position = new Vector3(0, 0.06f, 0); AddChild(ring);
 
@@ -55,7 +56,7 @@ void fragment(){
             float a = i / 40f * Mathf.Tau, rr = radius * (0.2f + GD.Randf() * 0.8f);
             float fs = 0.16f + GD.Randf() * 0.16f;
             // (POLISH) flat tumbling ice flakes that glint, instead of solid cubes
-            var flake = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(fs, fs, 0.03f) }, MaterialOverride = Game.Emissive(col, 1.4f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+            var flake = new MeshInstance3D { Mesh = Vis.Box(new Vector3(fs, fs, 0.03f)), MaterialOverride = Game.Emissive(col, 1.4f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
             flake.Position = new Vector3(Mathf.Cos(a) * rr, 1f + GD.Randf() * 5.5f, Mathf.Sin(a) * rr);
             flake.RotationDegrees = new Vector3(GD.Randf() * 360f, GD.Randf() * 360f, GD.Randf() * 360f);
             _swirl.AddChild(flake);
@@ -83,7 +84,7 @@ void fragment(){
                     var d = e.GlobalPosition - GlobalPosition; d.Y = 0f;
                     if (d.Length() < _radius + e.Radius)
                     {
-                        e.Hurt(_dps * 0.25f, DamageType.Frost);
+                        Game.HurtCredit(e, _dps * 0.25f, DamageType.Frost, _caster);
                         if (!e.Frozen && GD.Randf() < _freezeChance * 0.25f) e.AddFreeze(e.FreezeThreshold, _caster != null ? _caster.FreezeThreshMul : 1f, _caster != null ? _caster.FrostDurBonus : 0f);
                     }
                 }
@@ -97,7 +98,7 @@ void fragment(){
         var col = new Color(0.72f, 0.9f, 1f);
         float a = GD.Randf() * Mathf.Tau, rr = GD.Randf() * _radius;
         var pos = GlobalPosition + new Vector3(Mathf.Cos(a) * rr, 6.5f, Mathf.Sin(a) * rr);
-        var ic = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.2f, Height = 1.2f, RadialSegments = 5 }, MaterialOverride = Game.Emissive(col, 2f) };
+        var ic = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.2f, 1.2f, 5), MaterialOverride = Game.Emissive(col, 2f) };
         ic.RotationDegrees = new Vector3(180, 0, 0); AddChild(ic); ic.GlobalPosition = pos;
         float gy = Game.I.SurfaceHeight(pos, pos.Y);
         var tw = ic.CreateTween();

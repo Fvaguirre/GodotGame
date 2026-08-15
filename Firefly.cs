@@ -13,9 +13,11 @@ public partial class Firefly : Node3D
     {
         _energy = energy; _seed = seed;
         _mote = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.1f, Height = 0.2f } };
-        _mote.MaterialOverride = Game.ToonEmissive(col, 3.2f, 0f);
+        // Softened: at full chroma a mote is a hard candy-coloured dot. The blink already carries the read, so the
+        // colour does not need to shout. Energy is UNCHANGED — the mote stays as visible, it just stops glaring.
+        _mote.MaterialOverride = Game.ToonEmissive(DamageTypes.Soften(col, 0.7f), 3.2f, 0f);
         AddChild(_mote);
-        _light = new OmniLight3D { OmniRange = range, LightColor = col, LightEnergy = energy, ShadowEnabled = false };
+        _light = new OmniLight3D { OmniRange = range, LightColor = DamageTypes.Soften(col, 0.5f), LightEnergy = energy, ShadowEnabled = false };
         AddChild(_light);
         var off = new Vector3(0, 1.1f, 0);
         _mote.Position = off; _light.Position = off;

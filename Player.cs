@@ -35,7 +35,6 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // how much combo survives a hit that reaches HP: 0 = full reset, 0.4 = keep 40%
     private const float ComboBreakKeep = 0.4f;
     private float _charge = 0f;
-    private bool _chargedRefund = false;   // set on a non-blood charged release; refunds 1 mana on first enemy hit
     private bool _charging = false;
     public float MouseSens = 0.0022f;
     // ---- gamepad right-stick look ----
@@ -67,10 +66,31 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     public float DashT = 0f;          // recent-dodge spike for musical tension
 
     // ---- ultimate ----
-    public enum UltKind { None, Eclipse, LunarLight, Crescent, FaithShield, Judgement, Divinity, BloodTsunami, Exsanguinate, BloodRot, GroveGuardian, WildSwarm, Barkskin, Cyclone, Hurricane, Stormform, Blizzard, FrostElemental, DeepFreeze, HexCircle, LifeDrain, LifeCurse, MeteorDescent, WildfireRush, PhoenixAscend, ArcaneAscend, ArcaneEruption, ArcaneOvercharge }   // …Arcane = ArcaneAscend/ArcaneEruption/ArcaneOvercharge (NEW)
+    public enum UltKind { None, Eclipse, LunarLight, Crescent, FaithShield, Judgement, Divinity, BloodTsunami, Exsanguinate, BloodRot, GroveGuardian, WildSwarm, Barkskin, Cyclone, Hurricane, Stormform, Blizzard, FrostElemental, DeepFreeze, HexCircle, LifeDrain, LifeCurse, MeteorDescent, WildfireRush, PhoenixAscend, ArcaneAscend, ArcaneEruption, ArcaneOvercharge, ButterflyDanceUlt, Glamour, Heartbloom }   // …Arcane = ArcaneAscend/ArcaneEruption/ArcaneOvercharge (NEW)
     public UltKind Ult = UltKind.None;
     public float UltCharge = 0f;       // 0..1
     public float UltLingerT = 0f;      // (NEW) while >0, an ult's lingering field/summon/transformation is still active → NO ult recharge (anti-chain; DoTs/instant bursts are unaffected)
+    // "the ult is still doing its thing", across every shape it can take: transformation, field, summon, instant burst,
+    // or any combination. Use this rather than UltActive for anything that means "during your ult".
+    public bool UltWorking => UltActive || UltLingerT > 0f;
+
+    // (SPELL DURATION) Ult timers DRAIN slower rather than starting higher. Scaling the ~27 assignment sites
+    // instead would have meant editing every ult and would still have missed the ones that set UltMax separately;
+    // dividing the decay covers all of them at once and keeps the HUD meter (UltActiveT/UltMax) reading correctly.
+    private float DurMul => Mathf.Max(0.25f, S.SpellDur);
+
+    // (KILL CREDIT) A kill dealt by something you PLACED — a tornado, a blizzard, a summoned elemental, a mine — never
+    // passes through OnHitCore, because that only runs for damage you personally land. So none of it counted toward any
+    // objective: not "defeat N foes", and certainly not "kill N foes during your ult", which is usually the field's
+    // whole job. Fields route their kills here instead.
+    // Local by design: objectives are a per-warden tally (ObjSelf), so credit belongs on the machine that owns the
+    // caster. See Game.HurtCredit for the co-op limit.
+    public void CreditFieldKill(Enemy e)
+    {
+        if (e == null || Game.I == null) return;
+        Game.I.NoteKill(e);
+        if (UltWorking) Game.I.NoteUltKill();
+    }
     public float DmgWindow = 0f;        // damage dealt since last team-damage broadcast (ult-share)
     public int UltTier = 0;            // rarity tier 0..4 (upgraded via Epic level-up cards)
     // (ULT CARDS) per-ult tier, so tiers PERSIST across a swap — drop an ult and re-pick it later and it comes back at
@@ -93,10 +113,15 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     public bool UltActive = false;
     public float UltActiveT = 0f;
     public float UltDmgMul = 1f;
-    // ---- Arcane witch: passive (crit-heal) + ult state ----
-    private const float ArcaneCritHeal = 0.25f;   // heals 25% of a crit's damage (her passive)
+    // ---- Arcane witch: passive (crit -> mana) + ult state ----
+    // Her old passive healed 25% of every crit's damage. That was the one passive in the game bounded by NOTHING —
+    // Verdant's trickle is time-bound, Frost's aura is radius-bound, Forsaken's leech is tick-bound — while hers
+    // scaled with her own damage, on the witch built to multiply damage across a whole chain. Mana instead: a flat
+    // amount per crit, so painting six marks no longer refunds a health bar. It also matches the kit she already
+    // has — Feedback Loop, Living Current and Overcharged Core all trade in mana.
+    private const float ArcaneCritMana = 0.20f;   // mana restored per critical hit (her passive)
     public float ArcanePowerMul = 1f;             // Arcane affinity: her spell damage (missiles / chain-lightning / ult lightning)
-    public float ArcaneCritHealBonus = 0f;        // Arcane affinity: extra crit-heal fraction
+    public float ArcaneCritManaBonus = 0f;        // Arcane affinity/perks: extra mana per crit
     public bool ArcaneChainReaction = false;      // Arcane legendary: a foe slain by her arcane bursts in a nova
     public bool ArcanePersistMarks = false;       // Arcane legendary: the chain no longer burns off Conduit marks
     public bool ArcaneLiving = false;             // Arcane affinity capstone (Living Current) dedup gate
@@ -144,6 +169,21 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         Game.I.VfxRing(at + Vector3.Up * 1f, Colors.Black, 3.2f, 0.3f);
         Game.I.VfxRing(at + Vector3.Up * 1f, Colors.White, 1.8f, 0.25f);
     }
+    // BLESSED is a cleanse, continuously. While it lasts, no negative status sticks to the warden — that is what the
+    // keyword promises, so it holds for every debuff rather than for Venom alone (which is all it used to purge, via
+    // a special case buried in UpdateVenom that also fired a HUD banner). No banner now: the BLESSED chip on the buff
+    // strip already says why nothing is landing, and a banner per debuff would be constant noise in a real fight.
+    //
+    // Deliberately NOT cleared: a Taker's GRAB. Lunar Light's one-shot CleanseNegative slips it because that is a
+    // deliberate escape you spend an ult on; clearing it every frame would make a blessed warden simply unkidnappable
+    // and quietly delete the Taker as a threat for the whole Divine kit. Grabs are holds, not statuses.
+    private void CleanseWhileBlessed()
+    {
+        StunT = 0f; _snareT = 0f; _slowT = 0f;
+        VenomT = 0f; VenomDps = 0f;
+        RootingSnakeId = 0;
+    }
+
     // (LUNAR LIGHT) purge the player's negative statuses — stun, root, slow, venom, and a Taker grab
     public void CleanseNegative()
     {
@@ -152,10 +192,10 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     }
     public float EclipseSpeedMul => EclipseOn ? 2f : 1f;    // (REWORK) ×2 move speed while eclipsed
     public float EclipseJumpMul => EclipseOn ? 3f : 1f;     // (REWORK) ×3 jump height while eclipsed
-    private bool RollCrit() => GD.Randf() < Mathf.Min(0.95f, S.CritChance + EclipseCrit + OverchargeCrit + (EmberFervorT > 0f ? _emberFervorCrit : 0f));
+    private bool RollCrit() => GD.Randf() < Mathf.Min(StatCap.CritChance.Limit, S.CritChance + EclipseCrit + OverchargeCrit + (EmberFervorT > 0f ? _emberFervorCrit : 0f));
     public bool RollCritPublic() => RollCrit();       // (REWORK) so Deep Freeze icicles / Phoenix / Arcane Storm can crit with the caster's crit stat
     public float CritMultPublic() => CritMult();
-    public float CritChanceNow => Mathf.Min(0.95f, S.CritChance + EclipseCrit + OverchargeCrit + (EmberFervorT > 0f ? _emberFervorCrit : 0f));   // (REWORK) effective crit chance snapshot for host-simulated field ults (Arcane Storm bolts respect her crit passive)
+    public float CritChanceNow => Mathf.Min(StatCap.CritChance.Limit, S.CritChance + EclipseCrit + OverchargeCrit + (EmberFervorT > 0f ? _emberFervorCrit : 0f));   // (REWORK) effective crit chance snapshot for host-simulated field ults (Arcane Storm bolts respect her crit passive)
     private float _eclipseMax = 1f;
     public float EclipseFrac => _eclipseMax > 0f ? Mathf.Clamp(UltActiveT / _eclipseMax, 0f, 1f) : 0f;
     public float EclipseTime => UltActiveT;
@@ -216,6 +256,23 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     private float _windBoonT = 0f;       // Eyewall: time left on the move/cast/charge buff from standing in a hurricane (NEW)
     public void GrantWindBoon(float dur) { _windBoonT = Mathf.Max(_windBoonT, dur); }   // Eyewall buff (applied by Net to allies in-zone) (NEW)
     private float WindBoonSpeedMul  => _windBoonT > 0f ? 1.3f  : 1f;   // (NEW)
+    // (PICKUP) winged-potion haste — a flat multiplier on a timer, stacked into the same product every other
+    // speed source uses so it can't silently bypass slows or double-apply.
+    // (FAE / HEARTBLOOM) a TEMPORARY additive damage-resistance bonus, stacked on top of whatever resist you already
+    // have rather than replacing it. Refreshed every frame you stand in the field and allowed to lapse a beat after
+    // you leave, which is how the wind-zone speed buff already works — no enter/exit bookkeeping to get wrong.
+    public float ResistBonusT = 0f; private float _resistBonus = 0f;
+    public float ResistBonus => ResistBonusT > 0f ? _resistBonus : 0f;
+    public void GrantResistBonus(float amt, float dur) { _resistBonus = Mathf.Max(_resistBonus, amt); ResistBonusT = Mathf.Max(ResistBonusT, dur); }
+
+    public float HasteT = 0f; private float _hasteMul = 1f;
+    public float HasteMul => HasteT > 0f ? _hasteMul : 1f;
+    public void GrantHaste(float mul, float dur) { _hasteMul = Mathf.Max(1f, mul); HasteT = Mathf.Max(HasteT, dur); }
+    // (PICKUP) azure draught — mana is simply held FULL for the window rather than intercepting every spend site
+    // (SpendMana, the charged -0.5, finishers, Crimson's HP costs). Anything that asks for mana therefore succeeds,
+    // and nothing had to learn about a new flag.
+    public float InfManaT = 0f;
+    public void GrantInfiniteMana(float dur) { InfManaT = Mathf.Max(InfManaT, dur); }
     private float WindBoonFireMul   => _windBoonT > 0f ? 0.75f : 1f;   // faster casts (NEW)
     private float WindBoonChargeMul => _windBoonT > 0f ? 1.35f : 1f;   // faster charge fill (NEW)
     private Node3D _hurriVfx;            // the funnel visual that tracks beneath her (NEW)
@@ -255,7 +312,8 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     public bool ForsakenWitch = false;  // (NEW) Curse controller — a lock-on curse-suck beam that tethers foes into hexed groups
     public bool EmberWitch = false;     // (NEW) Ember pyro — flamethrower cone + aimed meteor; stacks burn → Living Bomb
     public bool ArcaneWitch = false;    // (NEW) Arcane — 3-round homing missile burst + a chargeable sustained beam that arcane-marks foes
-    public int WitchIndex => ArcaneWitch ? 8 : EmberWitch ? 7 : ForsakenWitch ? 6 : FrostWitch ? 5 : GaleWitch ? 4 : (VerdantWitch ? 3 : (CrimsonWitch ? 2 : (DivineWitch ? 1 : 0)));   // 0 Lunar,1 Divine,2 Crimson,3 Verdant,4 Gale,5 Frost,6 Forsaken,7 Ember,8 Arcane
+    public bool FaeWitch = false;       // (NEW) Fae speedster — a returning boomerang primary + orbiting fae guardians; Wild Magic passive
+    public int WitchIndex => FaeWitch ? 9 : ArcaneWitch ? 8 : EmberWitch ? 7 : ForsakenWitch ? 6 : FrostWitch ? 5 : GaleWitch ? 4 : (VerdantWitch ? 3 : (CrimsonWitch ? 2 : (DivineWitch ? 1 : 0)));   // 0 Lunar,1 Divine,2 Crimson,3 Verdant,4 Gale,5 Frost,6 Forsaken,7 Ember,8 Arcane,9 Fae
 
     // --- DEV visual-test harness read-outs (see res://dev/ai). Read-only exposure of internal state; no behavioural coupling.
     // (Grounded already exists elsewhere on Player.) ---
@@ -285,7 +343,10 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     }
     // (NEW) does this witch's PRIMARY fire launch piercing bolts? Lunar/Divine/Crimson/Verdant/Gale do; Frost/Forsaken/Ember use
     // beams/cones (which already hit everything in their path) and Arcane uses homing missiles — so S.Pierce does nothing for them.
-    public bool FiresBolts => !FrostWitch && !ForsakenWitch && !EmberWitch && !ArcaneWitch;
+    // FAE is excluded too: her boomerang pierces EVERYTHING in its lane by design and never reads S.Pierce, and her
+    // guardians are contact orbs. The only other reader is FinFull, which belongs to the RETIRED Witching Hour and can
+    // never fire — so S.Pierce is completely dead for her, with no edge case.
+    public bool FiresBolts => !FrostWitch && !ForsakenWitch && !EmberWitch && !ArcaneWitch && !FaeWitch;
     // ---- Forsaken (Curse) witch tuning ----
     public int MaxLinks = 6;              // (NEW) how many foes she can tether across all curse groups at once
     // (DOOM) Focus — the channel's wind-up. It lives on HER rather than on the beamed foe on purpose: a per-target ramp
@@ -311,6 +372,10 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // the question the column answers changed from "how many foes auto-link" to "how wide does your blast carry", which
     // is both more legible and something the player actually triggers.
     public float DoomSpreadRadius = 5f;
+    // (PERK AUDIT) what the "damage sharing" nodes feed now. They used to write CurseShareFrac, which since the Doom
+    // rework only reaches the legacy curse-stack tether — i.e. Sympathy / Grim Chorus / part of Coven's Grip were dead
+    // points. Same fantasy, live wiring: a bigger SHARE of every detonation carries to the neighbours it splashes.
+    public float DoomSplashBonus = 0f;
     // (FRAY) equipping Fray amplifies EVERY Doom detonation's spread rather than competing with the crush's own. Its
     // active copy is what a non-Forsaken witch uses (their charged release doesn't detonate anything); this passive is
     // what earns it a slot on her, where the crush already spreads. Read live off the equipped mod so upgrades count.
@@ -318,7 +383,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     {
         var f = Mods.Find(m => m.Type == ModType.Fray);
         if (f == null) return 1f;
-        return 1.5f + 0.12f * f.Stat[1] + (f.Evo[0] > 0 ? 0.15f * f.Evo[0] : 0f);   // +50%, more with Reach/Wildfire
+        return 1.5f + 0.12f * f.SVal(1) + (f.Evo[0] > 0 ? 0.15f * f.Evo[0] : 0f);   // +50%, more with Reach/Wildfire
     }
     public float CurseRate = 2.5f;        // (NEW) curse stacks/sec the suck-beam builds — faster so groups form quickly
     public float CurseShareFrac = 0.5f;   // (NEW) fraction of any damage instance shared to a cursed group-mate
@@ -343,6 +408,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     public int MoteFork = 0;                 // Divine: Twin Light (mote forks to N nearby foes)
     public bool MartyrGrace = false;         // Divine: Martyr's Grace
     public bool SanguineFrenzy = false;      // Crimson: Sanguine Frenzy (more dmg the lower your HP)
+    public float FrenzyPeak = 0.25f;         // how much it reaches at 0 HP — set by the card's RARITY (was a fixed 25%)
     public float AuraBonusR = 0f;            // Crimson: Crimson Communion (+aura radius)
     public float AuraHealMul = 1f;           // Crimson: Crimson Communion (+aura-kill heal)
     public bool Hemoclast = false;           // Crimson: Hemoclast (blood nova when spending stacks)
@@ -361,7 +427,15 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     public bool ModThornSkin = false;        // Thorn Skin legendary: bigger burst + root/poison
     public int GroveEvery = 14;                                   // combo per summoned ent (lower = faster; upgradeable)
     public int GroveBonusEnts = 0;                               // extra max ents from upgrades
-    public int MaxEnts => 4 + GroveBonusEnts;                    // (REWORK) base 4 (was 3); grows via Grove perks/cards
+    // ONE ceiling, read by both the perk tree and Ancient Grove. They used to hold 8 and 6 — and since both ASSIGN a
+    // Mathf.Min, a Verdant who reached 8 through the tree and then took the LEGENDARY lost two ents to it. Same bug
+    // shape as the four StatCap ones (see Stats.cs); this one hid outside Stats, on a witch-specific field.
+    // GroveBonusEnts is the RAW grant total; the curve tapers it, so a Grove build keeps buying ents forever and the
+    // count approaches 4 + 16 = 20 instead of stopping dead at 12. (Was two disagreeing literals, 8 and 6 — a Verdant
+    // at 8 from the tree LOST two ents to the Ancient Grove legendary.)
+    // ROUND, not floor: the curve approaches 16 asymptotically, so flooring meant the last ent was never reachable —
+    // the harness read 80 raw grants as MaxEnts 19 rather than the 20 the limit is supposed to approach.
+    public int MaxEnts => 4 + Mathf.RoundToInt(WitchCap.Ents.Add(0f, GroveBonusEnts));
     private float _groveTrickleT = 0f;                           // (REWORK) Living Grove: a slow passive summon even without combo
     // (PERKS) her two signature scalars. Before these the Grove tree could only add ent COUNT — nothing made the ents
     // themselves hit harder or her rot bite deeper, so "+4% damage" nodes did nothing for her actual win condition.
@@ -421,6 +495,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         return dur;
     }
 
+    public void DebugSummonEnt() => SummonEnt();   // (HARNESS) fill the grove on demand instead of waiting on the trickle
     private void SummonEnt()    {
         if (Game.I == null) return;
         var t = new Thornling { Caster = this, Slot = Ents.Count };
@@ -470,7 +545,11 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         Armor.Add(new ArmorCharge { Thorn = thorn, Dmg = dmg });
         ProcFlash = 0.3f;
     }
-    public const int MaxBloodStacks = 12;
+    // (CEILING) was `public const int MaxBloodStacks = 12` — a compile-time constant, so nothing in the game could
+    // raise it. Blood stacks are the resource her entire kit spends, and hers was the only witch signature with no
+    // growth path at all. BloodStackBonus is the RAW grant; the curve does the tapering (see WitchCap.BloodStacks).
+    public int BloodStackBonus = 0;
+    public int MaxBloodStacks => Mathf.FloorToInt(WitchCap.BloodStacks.Add(12f, BloodStackBonus));
     private float _bloodPartial = 0f;
     public float FinHpCost = 0.18f;     // Crimson finisher cost as a fraction of max HP (mana upgrades reduce this)
     private float _rushT = 0f, _rushDur = 0.28f, _rushDist = 0f;
@@ -660,7 +739,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         foreach (var m in Minors)
         {
             m.Charge += Mathf.Max(1, gain);
-            if (m.Charge >= m.Every) { m.Charge = 0; FireMinor(m.Type, m.Stacks); }
+            if (m.Charge >= m.Every) { m.Charge = 0; if (!DanceActive) FireMinor(m.Type, m.Stacks); }   // (FAE) silent during Dance
         }
     }
 
@@ -701,7 +780,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
     private static float Now => Game.GameClock;
     private static int Tier(Rarity r) => (int)r;
-    private float FrenzyMul() => SanguineFrenzy ? (1f + 0.25f * (1f - Mathf.Clamp(Hp / Mathf.Max(1f, S.MaxHp), 0f, 1f))) : 1f;   // up to +25% near death
+    private float FrenzyMul() => SanguineFrenzy ? (1f + FrenzyPeak * (1f - Mathf.Clamp(Hp / Mathf.Max(1f, S.MaxHp), 0f, 1f))) : 1f;   // up to FrenzyPeak near death (rarity-scaled)
 
     // ---- (CARDS) SITUATIONAL power — the roll-3 cards' currency -------------------------------------------------
     // Division of labour: the PERK TREE owns flat, always-on scaling (it's what you plan a build around); a CARD owns
@@ -1184,7 +1263,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         _armR = BuildArm(1f, out _handMeshR);
         _baseRPos = new Vector3(0.26f, -0.30f, -0.30f); _baseRRot = Vector3.Zero;
         _armR.Position = _baseRPos; _armR.Rotation = _baseRRot; _cam.AddChild(_armR);
-        _chargeOrb = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.18f, Height = 0.36f } };
+        _chargeOrb = new MeshInstance3D { Mesh = Vis.Sphere(0.18f, 0.36f) };
         _chargeOrb.Position = new Vector3(0, -0.18f, -1.0f);
         _chargeOrb.MaterialOverride = Game.ToonEmissive(Palette.Lunar, 2.0f, 0f);
         _chargeOrb.Visible = false;
@@ -1199,12 +1278,12 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
         };
-        var ccone = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.2f, Height = 0.8f }, MaterialOverride = twood };
+        var ccone = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.2f, 0.8f), MaterialOverride = twood };
         ccone.RotationDegrees = new Vector3(-90, 0, 0);   // point faces forward (-Z)
         _thornCharge.AddChild(ccone);
         for (int i = 0; i < 3; i++)
         {
-            var knot = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.07f, Height = 0.14f }, MaterialOverride = twood };
+            var knot = new MeshInstance3D { Mesh = Vis.Sphere(0.07f, 0.14f), MaterialOverride = twood };
             float a = i * 2.1f;
             knot.Position = new Vector3(Mathf.Cos(a) * 0.12f, Mathf.Sin(a) * 0.12f, -0.1f - i * 0.12f);
             _thornCharge.AddChild(knot);
@@ -1213,7 +1292,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         RetintHands();
 
         // Crimson Blood Witch aura ring (grows with level; hidden for other witches)
-        _auraRing = new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = 0.92f, OuterRadius = 1.0f } };
+        _auraRing = new MeshInstance3D { Mesh = Vis.Torus(0.92f, 1.0f) };
         _auraRing.MaterialOverride = new StandardMaterial3D
         {
             AlbedoColor = new Color(0.78f, 0.07f, 0.12f, 0.5f),
@@ -1333,7 +1412,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             }
             RotateY(-mm.Relative.X * MouseSens);
             _pitch = Mathf.Clamp(_pitch - mm.Relative.Y * MouseSens, -1.4f, 1.4f);
-            _cam.Rotation = new Vector3(_pitch, 0, 0);
+            // (FAE) Dance of the Butterfly owns the lens. This runs in _Input, NOT _Process, so without the guard the
+            // very first mouse movement rips the camera off the overhead look and nothing in _Process can win it back.
+            if (!DanceActive) _cam.Rotation = new Vector3(_pitch, 0, 0);
         }
         // fire finishers by their bound key
         if (e is InputEventKey k && k.Pressed && !k.Echo && Game.I != null && Game.I.CanControlLocal())
@@ -1372,14 +1453,14 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         float rate = PadLookSens * PadSensMul * dt;
         RotateY(-_padLook.X * rate);
         _pitch = Mathf.Clamp(_pitch - _padLook.Y * rate, -1.4f, 1.4f);
-        _cam.Rotation = new Vector3(_pitch, 0, 0);
+        if (!DanceActive) _cam.Rotation = new Vector3(_pitch, 0, 0);   // (FAE) see the mouse-look guard
     }
 
     public override void _Process(double delta)
     {
         CrashLogger.Mark("Player._Process");   // breadcrumb for freeze localization
         float dt = (float)delta;
-        if (Game.I != null && Game.I.State == GameState.ColliderEdit) { EditorFreeFly(dt); return; }   // (DEV) collider-editor free-fly cam
+        if (Game.I != null && (Game.I.State == GameState.ColliderEdit || Game.I.State == GameState.VfxLab)) { EditorFreeFly(dt); return; }   // (DEV) collider-editor + VFX-composer free-fly cam — and it is what stops WASD/attack leaking into the tool
         // menus pause the world (WorldRunning=false) → freeze the authored anim trees to a still frame (this must run even
         // while paused, so it's before the CanControlLocal early-return below)
         bool worldRunning = Game.I == null || Game.I.WorldRunning;
@@ -1539,7 +1620,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (_camKick > 0f) _camKick = Mathf.Max(0f, _camKick - dt * 4.5f);
         _cam.Fov = BaseFov + _camKick * 9f - (FrostWitch && Charging ? ChargeAmt * 34f : 0f);   // (NEW) Frost sniper: zoom in on the cursor as she draws
         // camera placement: anim-viewer front cam · 3rd-person follow-cam · authored-FP eye height · else normal FP eye
-        if (_animView) _cam.Position = new Vector3(0f, 4.2f, 6.5f + _camKick * 0.18f);   // front view to see the cast
+        // (FAE) Dance owns the lens outright while it runs — skip every other placement rule, including tp3.
+        if (DanceActive) UpdateDanceCamera(dt);
+        else if (_animView) _cam.Position = new Vector3(0f, 4.2f, 6.5f + _camKick * 0.18f);   // front view to see the cast
         else if (_tp3) _cam.Position = new Vector3(_tp3Lat, _tp3H, _tp3D + _camKick * 0.18f);   // over-the-shoulder: lens near her shoulder so fire reads from her
         else _cam.Position = new Vector3(0, _fpAuthored ? _fpEyeY : 2.6f, _camKick * 0.18f);
         if (_animView)   // browse casting clips with [ / ]
@@ -1594,10 +1677,15 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             }
             else if (hpf > 0.28f) _lowHpWarned = false;   // hysteresis: re-arm only after healing well clear
         }
-        if (BlessedT > 0f) BlessedT -= dt;
+        if (BlessedT > 0f) { BlessedT -= dt; CleanseWhileBlessed(); }
         UpdateVenom(dt);   // (NEW) phalanx arrow-venom
         if (HolyEmpowerT > 0f) HolyEmpowerT -= dt;   // (OVERHAUL) Hallowed buff decay
-        if (UltLingerT > 0f) UltLingerT -= dt;       // (NEW) ult-linger recharge-lock decay
+        if (UltLingerT > 0f) UltLingerT -= dt / DurMul;   // (NEW) ult-linger recharge-lock decay (Spell Duration slows the drain)
+        if (HasteT > 0f) HasteT -= dt;               // (PICKUP) winged-potion haste
+        if (ResistBonusT > 0f) { ResistBonusT -= dt; if (ResistBonusT <= 0f) _resistBonus = 0f; }   // (HEARTBLOOM) temp resist
+        if (InfManaT > 0f) { InfManaT -= dt; Mana = S.ManaMax; }   // (PICKUP) azure draught: held full
+        if (_fieldManaBid > 0f) { AddMana(_fieldManaBid * dt); _fieldManaBid = 0f; }   // (FAESKIP) see BidFieldMana
+        if (FaeWitch) { _wildClock += dt; PruneWildMagic(dt); UpdateFaeGuardians(dt); }   // (FAE) batch clocks + Wild Magic's per-foe ICD clock + its sweep
         if (_eclipseBoomCd > 0f) _eclipseBoomCd -= dt;   // (ECLIPSE) shadow-nova throttle
         if (WindZoneT > 0f) WindZoneT -= dt;             // (WIND RUSH) ×3-speed wind-area timer (refreshed by the field while inside)
         if (!EclipseOn && _eclipseWasOn) { _eclipseWasOn = false; _bodyModel?.SetEclipse(false); }   // eclipse ended → restore her colours
@@ -1609,6 +1697,8 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         UpdateUlt(dt);
         if (_srcComboCd > 0f) _srcComboCd -= dt;
         if (_dotComboCd > 0f) _dotComboCd -= dt;   // (NEW) DoT-driven combo throttle
+        if (_persistChargeCd > 0f) _persistChargeCd -= dt;   // shared once-a-second finisher charge for placed sources
+        if (_finSrcT > 0f) _finSrcT -= dt;         // (OBJECTIVE) finisher damage-attribution window
         foreach (var f in Fin) { if (f.NotReadyFlash > 0f) f.NotReadyFlash -= dt; }   // (OVERHAUL) finishers no longer expire — once armed they stay armed until fired (was: Window countdown that wiped Charge; only Blood Rush was exempt). In a swarm game the timer only punished repositioning; cadence is tuned via each finisher's Every instead.
 
         if (_beamT > 0) UpdateBeam(dt);
@@ -1724,7 +1814,14 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         Game.I.AddMinimapBlip(GlobalPosition, DamageTypes.Col(WitchDamage)); // (NEW) minimap ping so allies triangulate you
     }
 
-    public DamageType WitchDamage => WitchIndex switch { 1 => DamageType.Holy, 2 => DamageType.Blood, 3 => DamageType.Nature, 4 => DamageType.Wind, 5 => DamageType.Frost, 6 => DamageType.Curse, 7 => DamageType.Ember, 8 => DamageType.Arcane, _ => DamageType.Lunar };
+    // (WITCH LADDER) her element bonus. The three ladder cards advertise "+N% <element> damage" and used to raise
+    // S.Atk, which is GLOBAL — the label was simply false. This is the real thing: it multiplies only damage of her own
+    // type, and because it is applied in Enemy.Hurt it covers every source at once — primary, charged secondary,
+    // finishers, right-click mods, auto-finishers, fields and Doom detonations alike.
+    public float ElementBonus = 0f;
+    public float ElementDmgMul(DamageType t) => t == WitchDamage ? 1f + ElementBonus : 1f;
+
+    public DamageType WitchDamage => WitchIndex switch { 9 => DamageType.Fae, 1 => DamageType.Holy, 2 => DamageType.Blood, 3 => DamageType.Nature, 4 => DamageType.Wind, 5 => DamageType.Frost, 6 => DamageType.Curse, 7 => DamageType.Ember, 8 => DamageType.Arcane, _ => DamageType.Lunar };
 
     private Vector3 InputDir()
     {
@@ -1739,6 +1836,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
     private void Move(float dt)
     {
+        // (FAE) Dance of the Butterfly drives her position itself (she is a streak ripping between waypoints) and
+        // repurposes WASD to slide the RING. Running normal movement underneath would fight it every frame.
+        if (DanceActive) return;
         ApplyKnockback(dt);         // (NEW) external shove decays here too — applies even while rooted
         if (_launchVel.LengthSquared() > 0.0001f)   // (GALE PAD) ballistic horizontal momentum through the arc; cleared the frame we touch down
         {
@@ -1757,7 +1857,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         }
         if (_snareT > 0f) return;   // rooted by a hexer
         Vector3 dir = InputDir();
-        float spd = S.Speed * (_beamT > 0 ? 0.5f : 1f) * StormSpeedMul * OverchargeSpeedMul * WindBoonSpeedMul * EclipseSpeedMul * HurricaneSpeedMul * WindZoneMul * SlowMul * (_specter ? 3f : 1f);   // (REWORK) Specter: ×3 move while immaterial   // StormSpeedMul = Stormform; OverchargeSpeedMul = Arcane Overcharge; WindBoonSpeedMul = Eyewall; EclipseSpeedMul = ×2 eclipse; HurricaneSpeedMul = ×2.5 hurricane; WindZoneMul = ×3 wind-rush area; SlowMul = swarmer hits (NEW)
+        float spd = S.Speed * (_beamT > 0 ? 0.5f : 1f) * StormSpeedMul * OverchargeSpeedMul * WindBoonSpeedMul * EclipseSpeedMul * HurricaneSpeedMul * WindZoneMul * HasteMul * SlowMul * (_specter ? 3f : 1f);   // (REWORK) Specter: ×3 move while immaterial   // StormSpeedMul = Stormform; OverchargeSpeedMul = Arcane Overcharge; WindBoonSpeedMul = Eyewall; EclipseSpeedMul = ×2 eclipse; HurricaneSpeedMul = ×2.5 hurricane; WindZoneMul = ×3 wind-rush area; SlowMul = swarmer hits (NEW)
         // water state: how far the bottom sits below the still surface right here (NEW)
         float wterrain = Game.I.SurfaceHeight(GlobalPosition, GlobalPosition.Y);
         float wdepth = World.WaterLevel - wterrain;
@@ -1891,7 +1991,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
     // ---- jumping & gravity (floaty) ----
     public const int MaxJumps = 2;
-    public int JumpsMax => MaxJumps + (GaleWitch ? 1 : 0);   // Tailwind: the Gale witch gets a 3rd jump (NEW)
+    public int JumpsMax => MaxJumps + ((GaleWitch || FaeWitch) ? 1 : 0);   // Tailwind: the Gale witch gets a 3rd jump (NEW). The Fae witch gets one too — she is the speedster; Gale keeps the extra DASH, air control and airborne damage as her own identity.
     private const float Gravity = -18f, FallHurtSpeed = 16f;
     // jump scaled to the authored witch height (all FitHeight-normalized to ~4.8m). ~11.5 → ~3.7m peak, proportional to her
     // size. If future witches use a different height H, scale by sqrt(H/4.8) so taller witches clear proportionally.
@@ -1912,7 +2012,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // arrows / roots can't slip through the shield or through Divinity.
     public bool InsideFaithShield => Game.I?.Shield != null && GodotObject.IsInstanceValid(Game.I.Shield)
         && new Vector2(GlobalPosition.X - Game.I.Shield.GlobalPosition.X, GlobalPosition.Z - Game.I.Shield.GlobalPosition.Z).Length() < Game.I.Shield.Radius;
-    public bool FullyImmune => Divinity || MenuShielded || InsideFaithShield || BarkActive || _specter;   // (REWORK) Barkskin + Specter = full immunity (CC too, not just damage)
+    public bool FullyImmune => Divinity || MenuShielded || InsideFaithShield || BarkActive || _specter || DanceActive;   // (FAE) Dance of the Butterfly: untouchable while she is a streak of light   // (REWORK) Barkskin + Specter = full immunity (CC too, not just damage)
     public bool SpecterActive => _specter;   // (REWORK) LifeCurse immaterial transform: cannot act, immune to everything, 3x speed, heals
     public float SpecterActive01 => _specter ? 1f : 0f;   // (MP) synced to allies so they see the violet projection
     private bool _specter = false; private float _specterT = 0f, _specterNetT = 0f, _specterDotT = 0f; private Node3D _specterVfx;
@@ -1921,7 +2021,11 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     private Vector3 _knockVel;          // (NEW) decaying external shove (troll charge, blasts) — applies even while snared/stunned
     public void Knockback(Vector3 from, float power)
     {
-        if (MenuShielded) return;   // (MP) the bubble eats external shoves too
+        // FullyImmune, not just MenuShielded: a Faith Shield / Divinity / Barkskin / Specter that nullifies every point
+        // of damage but still lets a troll charge, a phalanx bearer or the boss's stomp physically launch you across
+        // the field is not "total immunity" — being shoved out of your own dome is the same loss of control the
+        // immunity is supposed to buy.
+        if (MenuShielded || FullyImmune) return;
         Vector3 d = GlobalPosition - from; d.Y = 0f;
         d = d.LengthSquared() > 0.001f ? d.Normalized() : new Vector3(-GlobalTransform.Basis.Z.X, 0f, -GlobalTransform.Basis.Z.Z).Normalized();
         _knockVel = d * power;
@@ -2085,17 +2189,24 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (_beamT > 0) { Charging = false; ChargeAmt = 0; return; }
         if (HurricaneActive) { Charging = false; ChargeAmt = 0; return; }   // piloting the storm — no casting (NEW)
         if (_specter) { Charging = false; ChargeAmt = 0; return; }          // (REWORK) immaterial Specter cannot attack or damage
+        // (FAE) Dance of the Butterfly: she IS the attack. No primary, no charged right-click — she is not holding
+        // anything to cast with, and letting her shoot while the camera is overhead reads as a bug.
+        if (DanceActive) { Charging = false; ChargeAmt = 0; return; }
 
         if (GaleWitch) { UpdateGaleCharge(dt); }   // Gale: chargeable ground/air slam punch (NEW)
         else if (EmberWitch) { UpdateEmberCharge(dt); }   // (NEW) Ember: chargeable aimed meteor (ground aim ring under the reticle)
         else if (Input.IsActionPressed("charge") && !(UltActive && Ult == UltKind.Crescent))
         {
             if (!_charging) { _charging = true; _charge = 0f; Game.I.Sfx?.ChargeUp(SecondaryType); }
-            _charge = Mathf.Min(1f, _charge + Mathf.Min(S.ChargeSpeed, 2.5f) * dt * WindBoonChargeMul);   // rate-capped; Eyewall speeds the fill (NEW)
+            _charge = Mathf.Min(1f, _charge + Mathf.Min(S.ChargeSpeed, StatCap.ChargeSpeed.Limit) * dt * WindBoonChargeMul);   // rate-capped; Eyewall speeds the fill (NEW)
+            // (DOOM CLOUD) she aims at the GROUND, so show where it will land and how wide it has grown — without the
+            // reticle the hold is a blind guess and the charge depth is invisible.
+            if (SecondaryType == DamageType.Curse) ShowCurseAimRing(_charge);
         }
         else if (_charging)
         {
             _charging = false;
+            HideCurseAimRing();   // (DOOM CLOUD) drop the reticle even on a cancelled/too-short hold, not just on a cast
             if (_charge > 0.12f || ((ForsakenWitch || ArcaneWitch) && _charge > 0.02f))
             {
                 bool canFire = true;
@@ -2107,8 +2218,12 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 else
                 {
-                    if (Mana < 1f) { canFire = false; ResFail(); }       // (EXPERIMENT) a full mana to release a right-click
-                    else { Mana -= 1f; _chargedRefund = true; }          // …and it returns only 0.5 on a hit → net −0.5 (mana is a real resource, not a faucet)
+                    // (ECONOMY) A FLAT 0.5 to release a right-click, and nothing comes back. It used to cost a full
+                    // mana and refund 0.5 on connect and another 0.5 on a kill, which meant a charged cast that killed
+                    // was FREE — the resource quietly stopped existing exactly when you were winning. Same net cost as
+                    // before when it connects; a whiff is now cheaper and a kill is no longer a refund.
+                    if (Mana < 0.5f) { canFire = false; ResFail(); }
+                    else Mana -= 0.5f;
                 }
                 if (canFire)
                 {
@@ -2121,8 +2236,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     if (SecondaryType == DamageType.Holy) FireHolyRay(_charge);
                     else if (SecondaryType == DamageType.Blood) FireCrimsonTide(_charge);
                     else if (SecondaryType == DamageType.Frost) FireIcicleSpear(_charge);
-                    else if (SecondaryType == DamageType.Curse) FireVoodooCrush(_charge);
+                    else if (SecondaryType == DamageType.Curse) FireDoomCloud(_charge);
                     else if (SecondaryType == DamageType.Arcane) FireArcaneChain(_charge);   // (NEW) jagged arcane chain-lightning through her marked foes
+                    else if (FaeWitch) CastFaeGuardians(_charge);   // (NEW) Fae: the charge summons her orbiting guardians; a FULL charge arms them to deliver her mods
                     else FireBolt(_charge);
                     _muzzleCharge = false;
                     _fireCd = Mathf.Max(0.12f, S.FireCd) * 0.5f * StormFireMul * WindBoonFireMul;   // Stormform + Eyewall cast speed (NEW)
@@ -2169,8 +2285,12 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         }
         else if (!_charging && Input.IsActionPressed("cast") && _fireCd <= 0f && !(UltActive && Ult == UltKind.Crescent))
         {
-            FireBolt(0f);
+            if (FaeWitch) FireFaeBoomerang();   // (NEW) Fae primary: a faelight that flies out, flips, and sweeps back through everything again
+            else FireBolt(0f);
             _fireCd = Mathf.Max(0.12f, S.FireCd) * StormFireMul * WindBoonFireMul;   // Stormform + Eyewall cast speed (NEW)
+            // (FAE) her primary is a slower, heavier throw: it hits twice and pierces the whole lane, and at the shared
+            // cadence the return leg of one faelight overlaps the launch of the next, which reads as a mess.
+            if (FaeWitch) _fireCd *= 1.5f;
             FireHeat = Mathf.Min(1f, FireHeat + 0.09f);
             Game.I.Sfx?.Cast(PrimaryType);
             if ((_fireHand = 1 - _fireHand) == 0) _kickL = 1; else _kickR = 1;
@@ -2411,7 +2531,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         var right = new Vector3(fwd.Z, 0, -fwd.X).Normalized();
         float baseYaw = Mathf.Atan2(fwd.X, fwd.Z);
         int slashes = 3;
-        var bladeMesh = new BoxMesh { Size = new Vector3(reach * 1.25f, 0.16f, 0.42f) };   // (NEW) shared mesh + material for all slashes in this lash
+        var bladeMesh = Vis.Box(new Vector3(reach * 1.25f, 0.16f, 0.42f));   // (NEW) shared mesh + material for all slashes in this lash
         var bladeMat = Game.ElementBoltMat(tint, DamageType.Blood);
         for (int s = 0; s < slashes; s++)
         {
@@ -2494,7 +2614,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     public void WindPunchBarrage(Vector3 eye, Vector3 fwd, Color col)
     {
         var right = new Vector3(fwd.Z, 0, -fwd.X).Normalized();
-        var fistMesh = new SphereMesh { Radius = 0.34f, Height = 0.68f };   // (NEW) shared mesh + material for the whole barrage (all fists identical)
+        var fistMesh = Vis.Sphere(0.34f, 0.68f);   // (NEW) shared mesh + material for the whole barrage (all fists identical)
         var fistMat = Game.ElementBoltMat(col, DamageType.Wind);
         for (int i = 0; i < 6; i++)
         {
@@ -2546,12 +2666,14 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         Game.I.SmashNear(center, radius);   // the slam shatters pumpkins caught in it (NEW)
         Game.I.GlowFlowersNear(center, radius);   // ...and lights flowers (NEW; the slam's Ring splashes any water it covers)
         if (full) ApplyChargedMods(new Vector3(center.X, 0.04f, center.Z));   // modifiers fire only at full charge
+        float grindDur = 0f;   // >0 = Tempest Heart left a whirlwind grinding here for this long
         if (full && TempestHeart)   // Tempest Heart legendary: a lingering whirlwind at the slam point
         {
             var cy = new Cyclone(); Game.I.AddChild(cy);
             float twr = 3.5f * S.SpellArea;   // Cyclone doesn't self-scale
-            cy.Init(this, new Vector3(center.X, 0f, center.Z), twr, 3f, Base() * 0.5f, false, false);
-            Game.I.NetMgr?.BroadcastVfx(11, new Vector3(center.X, 0f, center.Z), Vector3.Up, twr, 3f, col);
+            grindDur = 3f;
+            cy.Init(this, new Vector3(center.X, 0f, center.Z), twr, grindDur, Base() * 0.5f, false, false);
+            Game.I.NetMgr?.BroadcastVfx(11, new Vector3(center.X, 0f, center.Z), Vector3.Up, twr, grindDur, col);
         }
         Game.I.NetMgr?.BroadcastVfx(6, center, Vector3.Up, radius, 0f, col);   // allies see the slam burst
         // (NEW visual — cosmetic) DOWNDRAFT PRESSURE-BURST (always) + WIND SIGIL (full charge only). A funnel of
@@ -2559,8 +2681,21 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         // rune-circle also flares open across the slam radius (matches the brujería sigil theming). Mechanics untouched.
         if (full) Game.I.SpawnGroundSigilLinger(center, radius, col, 5f);   // (NEW) leaves a lingering wind-coloured magic circle where the slam landed — full charge only
 
+        // An authored `wind` composition REPLACES the inline funnel + gust streaks. The ally copy already routed
+        // through Game.SpawnDowndraft (which gates on the same slot), so without this the CASTER was the only one
+        // who never saw their own authored downdraft. The Rings stay either way — they carry the water splash. (NEW)
+        // With Tempest Heart the slam is no longer a snap: it leaves a whirlwind grinding foes in place, so the
+        // slam's own funnel HOLDS for exactly that long and the two read as one continuous effect instead of a
+        // quick puff followed by an unrelated tornado. forceDur, because the layer's pinned 0.30s snap is correct
+        // for every OTHER slam and must still win there.
+        bool authoredWind = grindDur > 0f
+            ? VfxPlay.Take("wind", center, col, radius, grindDur, forceDur: true)
+            : VfxPlay.Take("wind", center, col, radius, 0.6f);
+
         // a funnel of compressed air driving straight down into the ground (the downdraft)
-        var down = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 1.2f, BottomRadius = 0.2f, Height = 5f } };
+        if (!authoredWind)
+        {
+        var down = new MeshInstance3D { Mesh = Vis.Cylinder(1.2f, 0.2f, 5f) };
         var dm = Game.ToonEmissive(col, 2.2f, 0f);
         if (dm is StandardMaterial3D dsm) { dsm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; dsm.AlbedoColor = new Color(col.R, col.G, col.B, 0.55f); }
         down.MaterialOverride = dm;
@@ -2572,18 +2707,19 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         dwt.TweenProperty(down, "transparency", 1f, 0.18f).SetDelay(0.08f);
         dwt.SetParallel(false);
         dwt.TweenCallback(Callable.From(() => { if (GodotObject.IsInstanceValid(down)) down.QueueFree(); }));
+        }
 
         // outward pressure rings + gust streaks racing across the ground
         Ring(center, col, radius, 0.35f);
         Ring(center, col.Lerp(Colors.White, 0.4f), radius * 0.6f, 0.26f);
-        int gusts = Mathf.Max(4, (int)(8f * Game.I.ParticleScale));   // fewer streaks on lower graphics presets
+        int gusts = authoredWind ? 0 : Mathf.Max(4, (int)(8f * Game.I.ParticleScale));   // fewer streaks on lower graphics presets; none when an authored composition replaced them
         var gustMat = Game.ToonEmissive(col.Lerp(Colors.White, 0.3f), 1.8f, 0f);
         if (gustMat is StandardMaterial3D gsm) { gsm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; gsm.AlbedoColor = new Color(col.R, col.G, col.B, 0.7f); }
         for (int i = 0; i < gusts; i++)
         {
             float ga = i / (float)gusts * Mathf.Tau + GD.Randf() * 0.3f;
             var gdir = new Vector3(Mathf.Cos(ga), 0, Mathf.Sin(ga));
-            var streak = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.15f, 0.06f, 1.5f) }, MaterialOverride = gustMat };
+            var streak = new MeshInstance3D { Mesh = Vis.Box(new Vector3(0.15f, 0.06f, 1.5f)), MaterialOverride = gustMat };
             Game.I.AddChild(streak);
             float sgy = Game.I.SurfaceHeight(center, center.Y);
             streak.GlobalPosition = new Vector3(center.X + gdir.X * 1.2f, sgy + 0.12f, center.Z + gdir.Z * 1.2f);
@@ -2595,7 +2731,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             gtw.SetParallel(false);
             gtw.TweenCallback(Callable.From(() => { if (GodotObject.IsInstanceValid(streak)) streak.QueueFree(); }));
         }
-        Game.I.NetMgr?.BroadcastVfx(29, center, Vector3.Zero, radius, 0f, col);   // (NEW) allies see the downdraft funnel + gusts
+        Game.I.NetMgr?.BroadcastVfx(29, center, Vector3.Zero, radius, grindDur, col);   // (NEW) allies see the downdraft funnel + gusts (b = Tempest Heart grind, 0 = a normal snap)
         SetArm("grdpunch", 0.34f);   // wind up, then punch the ground (NEW)
         CamKick(0.3f + 0.5f * c);
         Game.I.Sfx?.Release(DamageType.Wind);
@@ -2611,7 +2747,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (holding)
         {
             if (!_charging) { _charging = true; _charge = 0f; Game.I.Sfx?.ChargeUp(DamageType.Wind); }
-            _charge = Mathf.Min(1f, _charge + Mathf.Min(S.ChargeSpeed, 2.5f) * dt * WindBoonChargeMul);   // Eyewall speeds the fill (NEW)
+            _charge = Mathf.Min(1f, _charge + Mathf.Min(S.ChargeSpeed, StatCap.ChargeSpeed.Limit) * dt * WindBoonChargeMul);   // Eyewall speeds the fill (NEW)
             _galeHover = Airborne;                     // hover (hold height) only while off the ground
             if (_galeHover) UpdateGaleAimRing(); else HideGaleAimRing();
         }
@@ -2649,7 +2785,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         var p = GaleAimPoint();
         if (_galeAimRing == null)
         {
-            _galeAimRing = new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = 1.6f, OuterRadius = 2.0f } };
+            _galeAimRing = new MeshInstance3D { Mesh = Vis.Torus(1.6f, 2.0f) };
             var m = Game.ToonEmissive(DamageTypes.Col(DamageType.Wind), 1.6f, 0.02f);
             if (m is StandardMaterial3D sm) { sm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; sm.AlbedoColor = new Color(sm.AlbedoColor.R, sm.AlbedoColor.G, sm.AlbedoColor.B, 0.55f); }
             _galeAimRing.MaterialOverride = m;
@@ -2720,7 +2856,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (holding)
         {
             if (!_charging) { _charging = true; _charge = 0f; Game.I.Sfx?.ChargeUp(DamageType.Ember); }
-            _charge = Mathf.Min(1f, _charge + Mathf.Min(S.ChargeSpeed, 2.5f) * dt);
+            _charge = Mathf.Min(1f, _charge + Mathf.Min(S.ChargeSpeed, StatCap.ChargeSpeed.Limit) * dt);
             UpdateEmberAimRing();
         }
         else if (_charging)
@@ -2735,11 +2871,11 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         }
         Charging = _charging; ChargeAmt = _charge;
     }
-    private float EmberMeteorRadius(float charge) => (4f + charge * 4.5f) * S.SpellArea;   // grows with hold (4→8.5) AND with area-spell cards (× SpellArea)
+    private float EmberMeteorRadius(float charge) => (2f + charge * 2.25f) * S.SpellArea;   // (TUNE) HALVED at base — was 4→8.5, now 2→4.25; still grows with hold and with area-spell cards. The ULT meteor (MeteorUltRadius) is deliberately untouched.
     private Vector3 EmberAimPoint(float charge)
     {
         Vector3 aim = GroundAim();
-        float maxReach = 26f * Mathf.Clamp(S.SpellRange, 1f, 2.5f);
+        float maxReach = 26f * Mathf.Clamp(S.SpellRange, 1f, StatCap.SpellRange.Limit);
         Vector3 flat = aim - GlobalPosition; flat.Y = 0;
         if (flat.Length() > maxReach) aim = GlobalPosition + flat.Normalized() * maxReach;
         return new Vector3(aim.X, Game.I.SurfaceHeight(aim, aim.Y), aim.Z);
@@ -2749,7 +2885,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     {
         if (_emberAimRing == null)
         {
-            _emberAimRing = new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = 0.9f, OuterRadius = 1.0f } };
+            _emberAimRing = new MeshInstance3D { Mesh = Vis.Torus(0.9f, 1.0f) };
             var m = Game.ToonEmissive(DamageTypes.Col(DamageType.Ember), 1.8f, 0.02f);
             if (m is StandardMaterial3D sm) { sm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; sm.AlbedoColor = new Color(1f, 0.5f, 0.18f, 0.6f); }
             _emberAimRing.MaterialOverride = m; Game.I.AddChild(_emberAimRing);
@@ -2869,7 +3005,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         _flameDashCharges--;
         Vector3 dir = InputDir();
         if (dir == Vector3.Zero) { dir = -GlobalTransform.Basis.Z; dir.Y = 0; dir = dir.Normalized(); }
-        float area = Mathf.Clamp(S.SpellArea, 1f, 2.5f);
+        float area = Mathf.Clamp(S.SpellArea, 1f, StatCap.SpellArea.Limit);
         float len = (13f + UltTier) * area * (ModWildfire ? 1.3f : 1f), halfW = 4f * area * (ModWildfire ? 1.4f : 1f);   // Firestorm: longer + wider
         _flameDashDir = dir; _flameDashDist = len; _flameDashDur = 0.24f; _flameDashT = _flameDashDur;
         _iframe = Mathf.Max(_iframe, 0.3f);
@@ -2889,7 +3025,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         _windCharges--;
         Vector3 dir = InputDir();
         if (dir == Vector3.Zero) { dir = -GlobalTransform.Basis.Z; dir.Y = 0; dir = dir.Normalized(); }
-        float area = Mathf.Clamp(S.SpellArea, 1f, 2.5f);
+        float area = Mathf.Clamp(S.SpellArea, 1f, StatCap.SpellArea.Limit);
         float dist = (14f + UltTier * 1.5f) * area * (ModStorm ? 1.4f : 1f);   // (MOD) longer dash
         _rushDir = dir; _rushDist = dist; _rushDur = 0.28f; _rushT = _rushDur; _rushWind = true; _windPuffCd = 0f;
         if (_inWaterBody) { _rushT = 0f; _rushDist = 0f; _rushWind = false; }
@@ -2949,7 +3085,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             }
             Game.I.NetMgr?.BroadcastVfx(70, GlobalPosition, Vector3.Zero, ar, 0.4f, DamageTypes.Col(DamageType.Ember));
         }
-        UltActiveT -= dt;
+        UltActiveT -= dt / DurMul;
         if (UltActiveT <= 0f) EndPhoenix();
     }
     private void EndPhoenix()
@@ -2979,12 +3115,12 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     private Node3D BuildPhoenixAura()
     {
         var root = new Node3D(); var col = DamageTypes.Col(DamageType.Ember);
-        var core = new MeshInstance3D { Mesh = new SphereMesh { Radius = 1.3f, Height = 2.6f }, MaterialOverride = Game.Emissive(col, 2.5f) };
+        var core = new MeshInstance3D { Mesh = Vis.Sphere(1.3f, 2.6f), MaterialOverride = Game.Emissive(col, 2.5f) };
         if (core.MaterialOverride is StandardMaterial3D cm) { cm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; cm.AlbedoColor = new Color(1f, 0.5f, 0.15f, 0.26f); }
         core.Position = new Vector3(0, 1f, 0); root.AddChild(core);
         for (int s = -1; s <= 1; s += 2)
         {
-            var wing = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(2.6f, 1.7f, 0.1f) } };
+            var wing = new MeshInstance3D { Mesh = Vis.Box(new Vector3(2.6f, 1.7f, 0.1f)) };
             var wm = Game.Emissive(col, 2.2f); wm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; wm.AlbedoColor = new Color(1f, 0.45f, 0.12f, 0.5f); wm.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
             wing.MaterialOverride = wm; wing.Position = new Vector3(s * 1.7f, 1.5f, -0.2f); wing.RotationDegrees = new Vector3(0, 0, s * 35f);
             root.AddChild(wing);
@@ -3123,7 +3259,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         var orb = new Node3D();
         Game.I.AddChild(orb);
         orb.GlobalPosition = GlobalPosition + new Vector3(0, 1.0f, 0);
-        var core = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.5f, Height = 1.0f }, MaterialOverride = Game.BloodOrbMat() };
+        var core = new MeshInstance3D { Mesh = Vis.Sphere(0.5f, 1.0f), MaterialOverride = Game.BloodOrbMat() };
         orb.AddChild(core);
         if (full)   // (NEW) ritual sigil rings only manifest on a FULL charge
         {
@@ -3219,9 +3355,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         _frostSeg = new SegBeam(FrostBeamSegs);
         _frostSeg.Build(Game.I, seg =>
         {
-            var core = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.12f, BottomRadius = 0.12f, Height = 1f, RadialSegments = 6 }, MaterialOverride = Game.Emissive(new Color(0.65f, 0.88f, 1f), 3f) };
+            var core = new MeshInstance3D { Mesh = Vis.Cylinder(0.12f, 0.12f, 1f, 6), MaterialOverride = Game.Emissive(new Color(0.65f, 0.88f, 1f), 3f) };
             core.RotationDegrees = new Vector3(90, 0, 0); seg.AddChild(core);
-            var glow = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.3f, BottomRadius = 0.3f, Height = 1f, RadialSegments = 6 } };
+            var glow = new MeshInstance3D { Mesh = Vis.Cylinder(0.3f, 0.3f, 1f, 6) };
             var gm = Game.ToonEmissive(new Color(0.6f, 0.85f, 1f), 1.4f, 0f); gm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; gm.AlbedoColor = new Color(0.7f, 0.9f, 1f, 0.3f);
             glow.MaterialOverride = gm; glow.RotationDegrees = new Vector3(90, 0, 0); seg.AddChild(glow);
         });
@@ -3449,7 +3585,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         {
             void Layer(float r, Color c, float energy, float alpha)
             {
-                var mi = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = r, BottomRadius = r, Height = 1f, RadialSegments = 8 } };
+                var mi = new MeshInstance3D { Mesh = Vis.Cylinder(r, r, 1f, 8) };
                 var m = Game.ToonEmissive(c, energy, 0f);
                 if (alpha < 1f && m is StandardMaterial3D sm) { sm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; sm.AlbedoColor = new Color(c.R, c.G, c.B, alpha); }
                 mi.MaterialOverride = m; mi.RotationDegrees = new Vector3(90, 0, 0); seg.AddChild(mi);
@@ -3545,6 +3681,12 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     }
 
     // greedy nearest-neighbor path through the live marks, starting from `from` — the zigzag order the bolt bounces in.
+    // (BALANCE) how far one charged chain reaches, and how fast it decays per jump. The marks themselves stay
+    // uncapped — she can still paint a whole pack, and the overflow simply survives to the NEXT cast (marks burn off
+    // as they're used), so wide marking is still worth doing. It just no longer all cashes out in one click.
+    public int ArcaneChainMax = 6;
+    public const float ArcaneChainFalloff = 0.82f;   // jump 1 full, jump 4 ~55%, jump 6 ~37%
+
     private System.Collections.Generic.List<Enemy> OrderedMarkChain(Vector3 from)
     {
         var pool = new System.Collections.Generic.List<Enemy>();
@@ -3556,6 +3698,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             int best = 0; float bd = float.MaxValue;
             for (int i = 0; i < pool.Count; i++) { float d = pool[i].GlobalPosition.DistanceSquaredTo(cur); if (d < bd) { bd = d; best = i; } }
             var e = pool[best]; pool.RemoveAt(best); ordered.Add(e); cur = e.GlobalPosition;
+            if (ordered.Count >= Mathf.Max(1, ArcaneChainMax)) break;
         }
         return ordered;
     }
@@ -3578,38 +3721,58 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         var basis = _cam.GlobalTransform.Basis;
         Vector3 start = (_handMeshR != null && GodotObject.IsInstanceValid(_handMeshR)) ? _handMeshR.GlobalPosition : EyePos + basis.X * 0.3f - basis.Y * 0.4f;
         var pts = new System.Collections.Generic.List<Vector3> { start };
-        bool hitAny = false, modsFired = false;
+        bool modsFired = false;
         void Mods(Vector3 at) { if (!modsFired && charge >= 0.95f) { ApplyChargedMods(at); modsFired = true; } }   // charged-mod ability triggers on the FIRST foe hit only
 
         var chain = OrderedMarkChain(start);
         if (chain.Count > 0)
         {
             Vector3 prev = start;
+            int jump = 0;
             foreach (var target in chain)
             {
+                // (BALANCE) Her damage was never the problem — DamageMul 0.95 and 105 HP are both below average. The
+                // problem was REPLICATION: a full charge is Base x6.7, and the chain paid that in full to every live
+                // mark with no cap, while her primary stamps 3 new marks per shot with homing that barely needs aim.
+                // Ten marks was ~67x Base in one click. Chain-lightning convention fixes it without touching her
+                // single target: the first mark still takes the full hit, each jump after that takes less.
+                float fall = Mathf.Pow(ArcaneChainFalloff, jump);
+                float jdmg = dmg * fall;
+                jump++;
                 var tp = target.GlobalPosition + Vector3.Up * target.Radius * 0.5f;
                 foreach (var e in Game.I.Enemies.ToArray())   // pierce the foes the bolt zigzags THROUGH on the way to this mark
                 {
                     if (e == null || e.Dead || e == target || _arcaneMarks.Contains(e) || !GodotObject.IsInstanceValid(e)) continue;
                     var ep = e.GlobalPosition + Vector3.Up * e.Radius * 0.5f;
                     if (DistPointToSeg(ep, prev, tp) > e.Radius + 0.8f) continue;
-                    bool c1 = RollCrit(); float d1 = dmg; if (c1) d1 *= CritMult();
+                    bool c1 = RollCrit(); float d1 = jdmg; if (c1) d1 *= CritMult();
                     e.Hurt(d1, DamageType.Arcane, true, c1);   // in-between: normal dmg, base crit
-                    OnHitDirect(e, e.Dead, d1, DamageType.Arcane, c1);   // every foe the chain touches builds combo + finisher charge + crit-heal
-                    hitAny = true; Mods(ep);
+                    OnHitDirect(e, e.Dead, d1, DamageType.Arcane, c1);   // every foe the chain touches builds combo + finisher charge + crit-mana
+                    Mods(ep);
                 }
-                bool crit = RollCrit(); if (!crit) crit = RollCrit();   // marked endpoint: 2x crit CHANCE (two rolls)
-                float d = dmg; if (crit) d *= CritMult();
+                // Marked endpoint: two independent rolls, crits if EITHER lands. That is NOT double crit chance —
+                // it's 1-(1-p)^2, so it's ~1.95x at her 5% base but only 1.5x at 30% and 1.3x at 50%: the more crit
+                // you stack, the less this perk gives you. Self-limiting by design. (Pierced in-between foes get one
+                // roll — the bonus is the reward for actually marking.)
+                bool crit = RollCrit(); if (!crit) crit = RollCrit();
+                float d = jdmg; if (crit) d *= CritMult();
                 target.Hurt(d, DamageType.Arcane, true, crit);
-                OnHitDirect(target, target.Dead, d, DamageType.Arcane, crit);   // charged on-hit: combo, ult charge, the −0.5/+1 mana refund, crit-heal
-                hitAny = true; Mods(tp);
+                OnHitDirect(target, target.Dead, d, DamageType.Arcane, crit);   // charged on-hit: combo, ult charge, the −0.5/+1 mana refund, crit-mana
+                Mods(tp);
                 pts.Add(tp); prev = tp;
             }
             // the chain BURNS OFF the marks it bounced through — you have to re-mark for the next cast (unless Unstable Mind keeps them)
+            // Burn off ONLY the marks this cast actually chained through. Clearing the whole list would delete the
+            // overflow the new cap just created — you'd have paid to paint them and got nothing, which is a harsher
+            // nerf than intended. Untouched marks live on their own timer and are there for the next cast.
             if (!ArcanePersistMarks)
             {
-                foreach (var e in _arcaneMarks) if (e != null && GodotObject.IsInstanceValid(e)) e.SetArcaneMark(false);
-                _arcaneMarks.Clear(); _markExpire.Clear();
+                foreach (var e in chain)
+                {
+                    if (e != null && GodotObject.IsInstanceValid(e)) e.SetArcaneMark(false);
+                    int ix = _arcaneMarks.IndexOf(e);
+                    if (ix >= 0) { _arcaneMarks.RemoveAt(ix); if (ix < _markExpire.Count) _markExpire.RemoveAt(ix); }
+                }
             }
         }
         else   // no marks → single hitscan at the reticle
@@ -3622,13 +3785,12 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 bool crit = RollCrit(); float d = dmg; if (crit) d *= CritMult();
                 tgt.Hurt(d, DamageType.Arcane, true, crit);
                 OnHitDirect(tgt, tgt.Dead, d, DamageType.Arcane, crit);
-                hitAny = true; Mods(endPt);
+                Mods(endPt);
             }
             else if (BeamSurfaceHit(EyePos, AimDir(), 40f * S.SpellRange, out var surf, out _)) endPt = surf;
             else endPt = EyePos + AimDir() * (40f * S.SpellRange);
             pts.Add(endPt);
         }
-        if (!hitAny) _chargedRefund = false;   // whiffed: the 0.5 is spent, no refund (OnHitDirect refunds the +1 when it connects)
 
         Game.I.SpawnArcaneLightning(pts, charge);
         for (int i = 0; i + 1 < pts.Count; i++) { var d2 = pts[i + 1] - pts[i]; float l = d2.Length(); if (l > 0.1f) Game.I.NetMgr?.BroadcastVfx(78, pts[i], d2 / l, l, 0f, col); }
@@ -3658,6 +3820,118 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // cursed foe's stacks (by charge: tap = 1, full = all) and detonates them. Breaks that foe's tether group. =====
     private Node3D _voodoo;   // right-hand doll shown while charging the crush
     private OmniLight3D _voodooLight;   // (NEW) doll glow that brightens when the reticle is over a cursed foe
+    // ===== (DOOM CLOUD) her charged release ====================================================================
+    // REPLACES the voodoo crush. The crush spent a bank the fuse was going to cash in for free five seconds later, so
+    // its whole value was "sooner, and it spreads" — subtle, invisible, and it read as undoing your own work. It also
+    // demanded pinpoint aim on a walking target across a one-second hold.
+    //
+    // The cloud BUILDS instead of spending, and it's ground-aimed, so neither problem survives. Hold to place a reticle
+    // (the same GroundAim the meteor uses); longer hold = a wider cloud carrying a heavier Doom-over-time. Everything
+    // standing in it gets its bank fed on a tick AND takes swings at its neighbours for as long as it's inside.
+    //
+    // Division of labour is now clean: the CHANNEL loads one target fast, the CLOUD loads a crowd slowly and makes them
+    // squabble, and the FUSE is still the thing that pulls the trigger.
+    public const float CloudTick = 0.3f;
+    public const int DanseBaseDancers = 3;   // (BALANCE) the finisher takes a handful; the ult takes the whole ring
+
+    private readonly System.Collections.Generic.List<DoomCloud> _clouds = new();
+    // (HARNESS) a cloud outlives the leg that cast it and keeps loading banks wherever it sits — which silently wiped
+    // the NEXT leg's crowd before it could be measured. Scenarios call this between legs.
+    public void ClearCloudsForTest()
+    { foreach (var cl in _clouds) if (cl != null && GodotObject.IsInstanceValid(cl)) cl.QueueFree(); _clouds.Clear(); }
+
+    private float CloudRadius(float c) => (2.5f + 3.25f * c) * S.SpellArea;   // (TUNE) HALVED at base — was 5→11.5, now 2.5→5.75; SpellArea cards still grow it from there
+    private float CloudLife(float c) => 3.5f + 3.0f * c;
+
+    private void FireDoomCloud(float charge)
+    {
+        float c = Mathf.Clamp(charge, 0f, 1f);
+        SetArm("crush", 0.45f);
+        CamKick(0.25f + 0.3f * c);
+        var col = DamageTypes.Col(DamageType.Curse);
+        Vector3 at = GroundAim();
+        at.Y = Game.I.SurfaceHeight(at, at.Y);
+        HideCurseAimRing();
+
+        float radius = CloudRadius(c), life = CloudLife(c);
+        // BUG FIXED: CurseRate is 2.5 curse-per-SECOND and this was multiplying it in per TICK, so the cloud applied
+        // ~70 Doom/sec to everything inside. Trash has ~24 HP, so it executed whole packs in a single tick — Doom never
+        // visibly accumulated, and every corpse then rose, which read as "the right click possesses everyone".
+        // Now a genuine per-second rate converted to the tick, tuned so a full charge threatens trash over ~3s.
+        float doomPerSec = Base() * (0.10f + 0.20f * c) * CurseRate * DoomPower;
+        float doomPerTick = doomPerSec * CloudTick;
+
+        var cloud = new DoomCloud();
+        Game.I.AddChild(cloud);
+        cloud.Init(at, radius, life, doomPerTick, Game.I.LocalPeer, col);
+        _clouds.Add(cloud);
+
+        // the charged MODS still fire — ApplyChargedMods already takes an impact point, so Turncoat / Fray / Effigy
+        // resolve where the cloud lands rather than on a body she had to hit
+        if (c >= 0.95f) ApplyChargedMods(at);
+        Game.I.SpawnGroundSigil(at, radius * 0.8f, col);
+        Ring(at + Vector3.Up * 0.4f, col, radius * 1.05f, 0.45f);
+        if (_voodoo != null) DollBurst(_voodoo.GlobalPosition, col, 0.5f + 0.4f * c);
+        Game.I.NetMgr?.BroadcastVfx(58, at, Vector3.Up, radius, life, col);
+        Game.I.Sfx?.CurseCrush(at);
+        Game.I.PlayerSound(GlobalPosition, 1.5f);
+    }
+
+    // (CLOUD RISE) is a live cloud standing over this point? Enemy.Die asks, so that a foe killed by Doom inside her
+    // pall gets up and fights for her. Deliberately the ONLY condition beyond "died to Doom": the cloud is a thing she
+    // placed and can see, which is exactly what the old doom-walker lacked — its five hidden conditions made it read as
+    // random even though it wasn't.
+    public bool CloudCovers(Vector3 p)
+    {
+        foreach (var cl in _clouds)
+        {
+            if (cl == null || !GodotObject.IsInstanceValid(cl)) continue;
+            var f = new Vector2(p.X - cl.Centre.X, p.Z - cl.Centre.Z);
+            if (f.LengthSquared() <= cl.Radius * cl.Radius) return true;
+        }
+        return false;
+    }
+
+    // drives every live cloud: feed banks, and keep the squabble refreshed while foes stand inside
+    private void UpdateDoomClouds(float dt)
+    {
+        for (int i = _clouds.Count - 1; i >= 0; i--)
+        {
+            var cl = _clouds[i];
+            if (cl == null || !GodotObject.IsInstanceValid(cl)) { _clouds.RemoveAt(i); continue; }
+            if (!cl.Tick(dt)) { _clouds.RemoveAt(i); continue; }
+            if (!cl.Due) continue;
+            cl.ClearDue();
+            foreach (var e in Game.I.Enemies.ToArray())
+            {
+                if (e == null || e.Dead || e.Remote || !GodotObject.IsInstanceValid(e)) continue;
+                if (Flat(e, cl.Centre) > cl.Radius + e.Radius) continue;
+                // ONLY Doom is applied here. The cloud used to flat-possess everything standing in it, which made
+                // turning routine and left the ult with nothing of its own. What the cloud turns now is what it KILLS
+                // — see Enemy.Die's rise check, gated on dying to Doom inside a live cloud.
+                e.AddDoom(cl.DoomPerTick, Game.I.LocalPeer);
+            }
+        }
+    }
+
+    // the ground reticle while she holds a curse charge — same affordance as the meteor's landing ring
+    private MeshInstance3D _curseAimRing;
+    private void ShowCurseAimRing(float c)
+    {
+        Vector3 p = GroundAim(); p.Y = Game.I.SurfaceHeight(p, p.Y);
+        if (_curseAimRing == null)
+        {
+            _curseAimRing = new MeshInstance3D { Mesh = Vis.Torus(0.88f, 1.0f) };
+            var m = Game.ToonEmissive(DamageTypes.Col(DamageType.Curse), 1.8f, 0.02f);
+            if (m is StandardMaterial3D sm) { sm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; sm.AlbedoColor = new Color(0.72f, 0.35f, 0.95f, 0.6f); }
+            _curseAimRing.MaterialOverride = m; Game.I.AddChild(_curseAimRing);
+        }
+        _curseAimRing.Visible = true;
+        _curseAimRing.Scale = Vector3.One * CloudRadius(c);
+        _curseAimRing.GlobalPosition = new Vector3(p.X, p.Y + 0.07f, p.Z);
+    }
+    private void HideCurseAimRing() { if (_curseAimRing != null && GodotObject.IsInstanceValid(_curseAimRing)) _curseAimRing.Visible = false; }
+
     private void FireVoodooCrush(float charge)
     {
         float c = Mathf.Clamp(charge, 0f, 1f);
@@ -3665,7 +3939,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         CamKick(0.3f + 0.35f * c);
         var tgt = CurseAimTarget();
         var col = DamageTypes.Col(DamageType.Curse);
-        if (tgt == null) { _chargedRefund = false; Game.I.Sfx?.Fizzle(); return; }   // nothing under the reticle → the 0.5 mana is spent, no refund
+        if (tgt == null) { Game.I.Sfx?.Fizzle(); return; }   // nothing under the reticle → the mana is spent, no refund
         // (DOOM) the crush no longer deals damage of its own — it SETS OFF the bank she built. Charge depth picks how much
         // goes: a tap pops 10%, a full hold pops all of it, and whatever she leaves behind stays banked on a fresh fuse.
         // Detonating pays a premium over the raw bank (the splash, and the whole lump crits as one), which is what makes
@@ -3675,7 +3949,6 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         // beyond "spend the bank", and it's why the beam no longer needs to chain on its own.
         if (tgt.Doomed) tgt.DetonateDoom(0.1f + 0.9f * c, RollCrit(), (0.6f + 1.4f * c) * S.SpellArea);
         else tgt.Hurt(Base() * 1.4f * ComboMul(), DamageType.Curse, true);   // no bank → still a solid base curse hit
-        if (_chargedRefund) { if (c >= 0.95f) AddMana(1f); _chargedRefund = false; }   // consume the flag FIRST so OnHitDirect's generic any-charge refund is a no-op — hers is full-charge-only (net +0.5); a tap/partial just spends the 0.5
         OnHitDirect(tgt, tgt.Dead, Base() * 1.4f * ComboMul(), DamageType.Curse);   // (NEW) register the crush as a charged hit: builds spell-combo count + charges spell-combo finishers (+ ult charge), like every other right-click
         if (c >= 0.95f) ApplyChargedMods(tgt.GlobalPosition);                        // (NEW) full charge fires her equipped right-click modifiers on the struck foe (was only wired through the projectile path)
         // detonation effects at the foe — bigger for a fuller charge
@@ -3700,7 +3973,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         for (int i = 0; i < shards; i++)
         {
             float a = i / (float)shards * Mathf.Tau;
-            var shard = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.14f * scale, Height = 0.9f * scale, RadialSegments = 4 }, MaterialOverride = mat };
+            var shard = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.14f * scale, 0.9f * scale, 4), MaterialOverride = mat };
             Game.I.AddChild(shard);
             var start = at + new Vector3(Mathf.Cos(a), GD.Randf() * 0.6f - 0.3f, Mathf.Sin(a)) * 3.2f * scale;
             shard.GlobalPosition = start;
@@ -3711,7 +3984,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             tw.SetParallel(false);
             tw.TweenCallback(Callable.From(() => { if (GodotObject.IsInstanceValid(shard)) shard.QueueFree(); }));
         }
-        var pop = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.4f, Height = 0.8f }, MaterialOverride = Game.ToonEmissive(col, 3f, 0f) };
+        var pop = new MeshInstance3D { Mesh = Vis.Sphere(0.4f, 0.8f), MaterialOverride = Game.ToonEmissive(col, 3f, 0f) };
         Game.I.AddChild(pop); pop.GlobalPosition = at; pop.Scale = Vector3.One * 0.2f;
         var pt = pop.CreateTween();
         pt.TweenInterval(0.13f);
@@ -3725,7 +3998,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // shards read as spikes flying at your face. Uses ToonEmissive (instance-transparency fade, same as the pop above).
     private void DollBurst(Vector3 at, Color col, float scale)
     {
-        var pop = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.12f, Height = 0.24f }, MaterialOverride = Game.ToonEmissive(col.Lerp(Colors.White, 0.5f), 4f, 0f) };
+        var pop = new MeshInstance3D { Mesh = Vis.Sphere(0.12f, 0.24f), MaterialOverride = Game.ToonEmissive(col.Lerp(Colors.White, 0.5f), 4f, 0f) };
         Game.I.AddChild(pop); pop.GlobalPosition = at; pop.Scale = Vector3.One * 0.35f;
         var pt = pop.CreateTween(); pt.SetParallel(true);
         pt.TweenProperty(pop, "scale", Vector3.One * (1.5f * scale), 0.18f).SetEase(Tween.EaseType.Out);
@@ -3737,7 +4010,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         var mat = Game.ToonEmissive(col, 3f, 0f);
         for (int i = 0; i < motes; i++)
         {
-            var m = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.03f, Height = 0.06f }, MaterialOverride = mat };
+            var m = new MeshInstance3D { Mesh = Vis.Sphere(0.03f, 0.06f), MaterialOverride = mat };
             Game.I.AddChild(m); m.GlobalPosition = at;
             var dir = new Vector3(GD.Randf() - 0.5f, GD.Randf() * 0.7f + 0.05f, GD.Randf() - 0.5f).Normalized();
             var tw = m.CreateTween(); tw.SetParallel(true);
@@ -3755,19 +4028,19 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         var burlap = Game.Toon(new Color(0.58f, 0.44f, 0.29f), 0.95f, 0.25f, 0.01f);
         void Add(Mesh m, Vector3 pos, Vector3 rot = default, Material mat = null)
         { var mi = new MeshInstance3D { Mesh = m, MaterialOverride = mat ?? burlap }; mi.Position = pos; mi.RotationDegrees = rot; _voodoo.AddChild(mi); }
-        Add(new BoxMesh { Size = new Vector3(0.085f, 0.13f, 0.05f) }, new Vector3(0, 0, 0));                                     // body
-        Add(new SphereMesh { Radius = 0.048f, Height = 0.096f }, new Vector3(0, 0.095f, 0));                                     // head
-        Add(new BoxMesh { Size = new Vector3(0.018f, 0.075f, 0.018f) }, new Vector3(-0.055f, 0.02f, 0), new Vector3(0, 0, 25));  // left arm
-        Add(new BoxMesh { Size = new Vector3(0.018f, 0.075f, 0.018f) }, new Vector3(0.055f, 0.02f, 0), new Vector3(0, 0, -25));  // right arm
-        Add(new BoxMesh { Size = new Vector3(0.02f, 0.08f, 0.02f) }, new Vector3(-0.025f, -0.1f, 0));                            // left leg
-        Add(new BoxMesh { Size = new Vector3(0.02f, 0.08f, 0.02f) }, new Vector3(0.025f, -0.1f, 0));                             // right leg
+        Add(Vis.Box(new Vector3(0.085f, 0.13f, 0.05f)), new Vector3(0, 0, 0));                                     // body
+        Add(Vis.Sphere(0.048f, 0.096f), new Vector3(0, 0.095f, 0));                                     // head
+        Add(Vis.Box(new Vector3(0.018f, 0.075f, 0.018f)), new Vector3(-0.055f, 0.02f, 0), new Vector3(0, 0, 25));  // left arm
+        Add(Vis.Box(new Vector3(0.018f, 0.075f, 0.018f)), new Vector3(0.055f, 0.02f, 0), new Vector3(0, 0, -25));  // right arm
+        Add(Vis.Box(new Vector3(0.02f, 0.08f, 0.02f)), new Vector3(-0.025f, -0.1f, 0));                            // left leg
+        Add(Vis.Box(new Vector3(0.02f, 0.08f, 0.02f)), new Vector3(0.025f, -0.1f, 0));                             // right leg
         var pin = Game.Emissive(DamageTypes.Col(DamageType.Curse), 3.2f);
-        Add(new CylinderMesh { TopRadius = 0f, BottomRadius = 0.007f, Height = 0.13f, RadialSegments = 4 }, new Vector3(0.01f, 0.01f, 0.05f), new Vector3(75, 0, 15), pin);   // curse pin through the chest
+        Add(Vis.Cylinder(0f, 0.007f, 0.13f, 4), new Vector3(0.01f, 0.01f, 0.05f), new Vector3(75, 0, 15), pin);   // curse pin through the chest
         var stitch = Game.Toon(new Color(0.1f, 0.05f, 0.05f), 1f, 0f, 0f);   // stitched X eyes
-        Add(new BoxMesh { Size = new Vector3(0.022f, 0.006f, 0.006f) }, new Vector3(-0.018f, 0.1f, 0.045f), new Vector3(0, 0, 45), stitch);
-        Add(new BoxMesh { Size = new Vector3(0.022f, 0.006f, 0.006f) }, new Vector3(-0.018f, 0.1f, 0.045f), new Vector3(0, 0, -45), stitch);
-        Add(new BoxMesh { Size = new Vector3(0.022f, 0.006f, 0.006f) }, new Vector3(0.018f, 0.1f, 0.045f), new Vector3(0, 0, 45), stitch);
-        Add(new BoxMesh { Size = new Vector3(0.022f, 0.006f, 0.006f) }, new Vector3(0.018f, 0.1f, 0.045f), new Vector3(0, 0, -45), stitch);
+        Add(Vis.Box(new Vector3(0.022f, 0.006f, 0.006f)), new Vector3(-0.018f, 0.1f, 0.045f), new Vector3(0, 0, 45), stitch);
+        Add(Vis.Box(new Vector3(0.022f, 0.006f, 0.006f)), new Vector3(-0.018f, 0.1f, 0.045f), new Vector3(0, 0, -45), stitch);
+        Add(Vis.Box(new Vector3(0.022f, 0.006f, 0.006f)), new Vector3(0.018f, 0.1f, 0.045f), new Vector3(0, 0, 45), stitch);
+        Add(Vis.Box(new Vector3(0.022f, 0.006f, 0.006f)), new Vector3(0.018f, 0.1f, 0.045f), new Vector3(0, 0, -45), stitch);
         _voodooLight = new OmniLight3D { OmniRange = 0.9f, LightColor = DamageTypes.Col(DamageType.Curse), LightEnergy = 0.25f, Position = new Vector3(0, 0.02f, 0.06f) };
         _voodoo.AddChild(_voodooLight);
         _voodoo.Visible = false;
@@ -3806,8 +4079,6 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
         bool rayCrit = RollCrit();
         float dmg = Base() * (0.4f + c * 2.0f) * ComboMul() * (rayCrit ? CritMult() : 1f);   // (BUFF 0.3+0.7→0.4+2.0) the sweep was Base×1.0 at full — absurdly weak; now Base×2.4, still the lowest charged burst but solo-viable
-        // NOTE: the mana refund is NOT predicted here — it fires only when the sweep's edge actually hits a foe
-        // (HolyGround -> OnHitDirect -> _chargedRefund). No hit → no refund.
 
         // (NEW) Bless is a FULL-CHARGE reward, delivered by the SWEEP — not at cast. Only the caster is blessed
         // here (she always is, on a full charge). Allies/minions get blessed by HolyGround as the ray's leading
@@ -3868,7 +4139,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     {
         var beam = new MeshInstance3D
         {
-            Mesh = new CylinderMesh { TopRadius = Mathf.Max(0.35f, half * 0.8f), BottomRadius = Mathf.Max(0.5f, half * 1.15f), Height = 34f }
+            Mesh = Vis.Cylinder(Mathf.Max(0.35f, half * 0.8f), Mathf.Max(0.5f, half * 1.15f), 34f)
         };
         beam.MaterialOverride = Game.HolyRayMat();   // warm additive shaft
         beam.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
@@ -3897,16 +4168,16 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
         float s = scale;
         // bladed tip (point at y=0, widening up)
-        Add(new CylinderMesh { TopRadius = 0.22f * s, BottomRadius = 0f, Height = 1.5f * s }, outer, new Vector3(0, 0.75f * s, 0));
+        Add(Vis.Cylinder(0.22f * s, 0f, 1.5f * s), outer, new Vector3(0, 0.75f * s, 0));
         // fluted shaft
-        Add(new CylinderMesh { TopRadius = 0.07f * s, BottomRadius = 0.12f * s, Height = 4.6f * s }, outer, new Vector3(0, 3.6f * s, 0));
+        Add(Vis.Cylinder(0.07f * s, 0.12f * s, 4.6f * s), outer, new Vector3(0, 3.6f * s, 0));
         // glowing inner core down the shaft
-        Add(new CylinderMesh { TopRadius = 0.04f * s, BottomRadius = 0.04f * s, Height = 6.2f * s }, core, new Vector3(0, 3.1f * s, 0));
+        Add(Vis.Cylinder(0.04f * s, 0.04f * s, 6.2f * s), core, new Vector3(0, 3.1f * s, 0));
         // crossguard
-        Add(new BoxMesh { Size = new Vector3(1.1f * s, 0.16f * s, 0.22f * s) }, outer, new Vector3(0, 1.7f * s, 0));
-        Add(new BoxMesh { Size = new Vector3(0.22f * s, 0.16f * s, 1.1f * s) }, outer, new Vector3(0, 1.7f * s, 0));
+        Add(Vis.Box(new Vector3(1.1f * s, 0.16f * s, 0.22f * s)), outer, new Vector3(0, 1.7f * s, 0));
+        Add(Vis.Box(new Vector3(0.22f * s, 0.16f * s, 1.1f * s)), outer, new Vector3(0, 1.7f * s, 0));
         // pommel
-        Add(new SphereMesh { Radius = 0.2f * s, Height = 0.4f * s }, core, new Vector3(0, 6.0f * s, 0));
+        Add(Vis.Sphere(0.2f * s, 0.4f * s), core, new Vector3(0, 6.0f * s, 0));
         return n;
     }
 
@@ -3917,6 +4188,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         var lance = BuildLanceModel(scale);
         Game.I.AddChild(lance);
         lance.Position = new Vector3(at.X, at.Y + 13f, at.Z);
+        // rides the TIP of this lance the whole way down. BuildLanceModel puts the blade's point at the node origin
+        // (y=0, widening upward), so attaching to the node IS attaching to the tip — no offset needed.
+        VfxPlay.Attach("fx_lance", lance, col, scale);
         var tw = lance.CreateTween();
         tw.TweenProperty(lance, "position", new Vector3(at.X, at.Y, at.Z), 0.16f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);   // plunge
         tw.TweenInterval(dur);
@@ -3938,7 +4212,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         Ring(at, DamageTypes.Col(DamageType.Holy), rad, 0.45f);
         var v = new Vfx(); Game.I.AddChild(v);
         v.GlobalPosition = new Vector3(at.X, 0.5f, at.Z);
-        v.Init(new SphereMesh { Radius = rad * 0.5f, Height = rad }, DamageTypes.Col(DamageType.Holy), 0.45f, 6f);
+        v.Init(Vis.Sphere(rad * 0.5f, rad), DamageTypes.Col(DamageType.Holy), 0.45f, 6f);
         Game.I.NetMgr?.BroadcastVfx(6, at, Vector3.Zero, rad, 0f, DamageTypes.Col(DamageType.Holy));   // (NEW) allies see the holy mote burst
         if (ModDivinity)   // lingering consecrated ground
         {
@@ -3951,7 +4225,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Radiant Halo: a holy nova around the witch — damages foes, heals her.
     private void FinHalo(float pow, int t)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         float rad = (8f + 1.2f * s1) * S.SpellArea, dmg = Base() * 1.4f * (1f + 0.18f * s0);   // Stat① Radiance / Stat② Corona
         var col = DamageTypes.Col(DamageType.Holy);
         void Bloom(float r, float scl)
@@ -3975,7 +4249,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Heaven's Lances: a fan of plunging holy lances ahead of the aim, each a small holy burst.
     private void FinLance(float pow, int t)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         var at = GroundAim();
         int n = 3 + s1;                                    // Stat② Legion
         float dmg = Base() * 1.2f * (1f + 0.18f * s0);     // Stat① Judgement
@@ -3994,6 +4268,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             }
         }
         Volley(1f);
+        // "the middle of where the lances land" — one burst at the volley's CENTRE (`at`), not one per lance.
+        // Its layer carries the 0.16s delay so it lands with the blades, not with the cast.
+        VfxPlay.Add("fx_lance_land", at, DamageTypes.Col(DamageType.Holy), lr);
         for (int v = 1; v <= e1; v++)   // Leg Rain of Heaven: +1 delayed volley each stack
         {
             var tw = CreateTween(); tw.TweenInterval(0.28f * v);
@@ -4005,7 +4282,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Blood Nova: a ring detonation around the witch — strong AoE + knockback. Scales with rarity (t) and pow.
     private void FinBloodNova(float pow, int t)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         float rad = (9f + 1.2f * s1) * S.SpellArea;       // Stat② Spatter
         float dmg = Base() * 2.4f * (1f + 0.18f * s0);    // Stat① Rupture
         if (e1 > 0) { float missing = S.MaxHp > 0f ? Mathf.Clamp(1f - Hp / S.MaxHp, 0f, 1f) : 0f; dmg *= 1f + missing * 0.25f * e1; }   // Leg Sanguine Surge: scales with missing HP
@@ -4026,7 +4303,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         Ring(GlobalPosition, col, rad, 0.5f);
         // blood detonation from the center — an expanding orb that pops, plus splatter (like the Crimson right-click, minus the sigils) (NEW)
         Game.I.NetMgr?.BroadcastVfx(2, GlobalPosition, Vector3.Zero, rad, 0f, col);   // (NEW) allies see the blood detonation orb + ring
-        var orb = new MeshInstance3D { Mesh = new SphereMesh { Radius = 1f, Height = 2f }, MaterialOverride = Game.BloodOrbMat() };
+        var orb = new MeshInstance3D { Mesh = Vis.Sphere(1f, 2f), MaterialOverride = Game.BloodOrbMat() };
         Game.I.AddChild(orb);
         orb.GlobalPosition = GlobalPosition + new Vector3(0, 1.2f, 0);
         orb.Scale = new Vector3(0.2f, 0.2f, 0.2f);
@@ -4046,7 +4323,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // barely rise) — a setup for air follow-ups (primary/charged/other combos mid-air).
     private void FinUpdraft(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         _vy = 23f + 3f * s2; _grounded = false; _jumps = JumpsMax; _noFall = Mathf.Max(_noFall, 3.5f);   // Stat③ Ascend: self-launch height
         float rad = (6f + s1) * S.SpellArea;                    // Stat② Wide Gust
         float up = 16f + 3f * s0 + pow * 2f;                    // Stat① Squall: lift force
@@ -4063,6 +4340,11 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         Ring(GlobalPosition, col, rad, 0.45f);
         Ring(GlobalPosition, col.Lerp(Colors.White, 0.4f), rad * 0.6f, 0.35f);
         Game.I.SpawnAirColumn(GlobalPosition, rad * 0.4f, 9f, 0.7f);   // (NEW) column of air swirling upward
+        // Plant the authored tornado on the GROUND, not at her feet. Its scene carries a `floorflash` node — a flat
+        // PlaneMesh with an alpha-THRESHOLD shader, so its edges are hard-cut with no falloff. That reads fine lying
+        // on the floor, which is what it is; cast mid-air it floated at her altitude and the plane's silhouette showed
+        // as a harsh square slab hanging in space. A tornado belongs on the ground regardless of where she launched.
+        _finFxAt = new Vector3(GlobalPosition.X, Game.I.SurfaceHeight(GlobalPosition, GlobalPosition.Y), GlobalPosition.Z);
         CamKick(0.5f);
         Game.I.Sfx?.Release(DamageType.Wind);
     }
@@ -4072,7 +4354,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     {
         dir.Y = 0f; dir = dir.LengthSquared() > 0.0001f ? dir.Normalized() : Vector3.Forward;
         var col = DamageTypes.Col(DamageType.Wind);
-        var puff = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.4f, 0.4f, 2.2f) } };
+        var puff = new MeshInstance3D { Mesh = Vis.Box(new Vector3(0.4f, 0.4f, 2.2f)) };
         var m = Game.ToonEmissive(col, 0.8f, 0f);
         m.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
         m.AlbedoColor = new Color(col.R, col.G, col.B, 0.4f);
@@ -4092,7 +4374,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // harder, hits a bit harder, and rushes farther. Damage/fling route via StormForce (client-safe).
     private void FinWindRush(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         Vector3 fwd = -_cam.GlobalTransform.Basis.Z; fwd.Y = 0; fwd = fwd.Normalized();
         float dist = 13f + 3f * s1 + pow * 2f;                  // Stat② Slipstream
         float dmg = Base() * 0.35f * (1f + 0.18f * s0);         // Stat① Buffet
@@ -4122,6 +4404,10 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 Game.I.AddChild(gf); gf.GlobalPosition = new Vector3(tp.X, 0.04f, tp.Z);
             }
         }
+        // The authored stack RIDES HER through the dash instead of being fired once where she launched — a wind spell
+        // that leaves its tornado behind at the start line is the thing that reads wrong. Held a touch past the dash
+        // so the gust trails off behind her rather than cutting out the instant she stops.
+        AttachFinFx(FinType.WindRush, _rushDur + 0.5f);
         Game.I.NetMgr?.BroadcastVfx(6, GlobalPosition, fwd, rad, 0f, col);
         Game.I.NetMgr?.BroadcastVfx(32, GlobalPosition, fwd, dist, _rushDur, col);   // (NEW) allies see the wind bullet streak past
         Ring(GlobalPosition, col, rad * 0.7f, 0.4f);
@@ -4134,7 +4420,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Wind Slice: hurl a travelling X of wind forward that pierces and damages every foe in its path.
     private void FinWindSlice(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         Vector3 fwd = (-_cam.GlobalTransform.Basis.Z).Normalized();   // (NEW) full aim incl. pitch → flies through the crosshair
         float dmg = Base() * 0.7f * (1f + 0.18f * s0);          // Stat① Edge
         float width = (4.5f + 0.8f * s1) * S.SpellArea;         // Stat② Broad Cut
@@ -4160,7 +4446,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Ice Spikes: a cone of ice erupts ahead (~12u), damaging foes and flinging the small/medium ones up.
     private void FinIceSpike(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         Vector3 o = GlobalPosition, fwd = AimDir(); fwd.Y = 0; fwd = fwd.LengthSquared() > 0.001f ? fwd.Normalized() : Vector3.Forward;
         float reach = (12f + 1.5f * s1) * S.SpellArea, cosArc = Mathf.Max(0.35f, 0.5f - 0.035f * s1);   // Stat② Wide Cone: reach & angle
         float dmg = Base() * (1.6f * (1f + 0.18f * s0));   // Stat① Frostbite
@@ -4202,7 +4488,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 var gp = o + fwd * depth + right * lat;
                 float gy = Game.I.SurfaceHeight(gp, gp.Y);
                 float h = 1.6f + GD.Randf() * 1.6f + r * 0.3f;
-                var spike = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.35f, Height = h, RadialSegments = 5 }, MaterialOverride = ice };
+                var spike = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.35f, h, 5), MaterialOverride = ice };
                 spike.RotationDegrees = new Vector3((GD.Randf() - 0.5f) * 16f, GD.Randf() * 360f, (GD.Randf() - 0.5f) * 16f);
                 Game.I.AddChild(spike);
                 spike.GlobalPosition = new Vector3(gp.X, gy - h * 0.5f, gp.Z);   // start buried
@@ -4218,7 +4504,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Frost Vault: kick off an icicle to launch UP + BACK to safety; the icicle stays and bursts to slow the foes left behind.
     private void FinFrostVault(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         Vector3 launchPos = GlobalPosition;
         Vector3 fwd = AimDir(); fwd.Y = 0; fwd = fwd.LengthSquared() > 0.001f ? fwd.Normalized() : Vector3.Forward;
         float up = 13f + pow * 2f, back = 8f + pow;
@@ -4246,9 +4532,10 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     private readonly System.Collections.Generic.List<FrostWall> _frostWalls = new();
     private void SpawnFrostWallMod(Vector3 pos, Modifier m)
     {
-        int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+        int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
         int limit = 1 + s2;                                          // Stat③ Permafrost: +1 live wall PER STACK (1→5)
         float dur = 5f + s2;                                        // …and +duration
+        ModFxFor(dur);   // the wall stands for `dur` — hold its authored VFX for the same
         // (FIX) this was `1 + s2 / 2` — integer division made stacks 1 and 3 change nothing, so the card's advertised
         // "+live-wall count" silently did nothing half the time you took it. Every stack now moves the count.
         // drop any freed refs, then evict the oldest if we're already at the limit (its shatter damages nearby foes)
@@ -4284,7 +4571,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     {
         float gy = Game.I.SurfaceHeight(at, at.Y);
         var ice = Game.Emissive(col, 2.4f);
-        var spike = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.6f, Height = 4.2f, RadialSegments = 6 }, MaterialOverride = ice };
+        var spike = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.6f, 4.2f, 6), MaterialOverride = ice };
         Game.I.AddChild(spike);
         spike.GlobalPosition = new Vector3(at.X, gy - 2f, at.Z);
         var tw = spike.CreateTween();
@@ -4307,7 +4594,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Glacial Vise: clap two ice walls together over a 10×10 square ahead, crushing foes between them for % of their max HP.
     private void FinFrostWalls(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         Vector3 fwd = AimDir(); fwd.Y = 0; fwd = fwd.LengthSquared() > 0.001f ? fwd.Normalized() : Vector3.Forward;
         var right = new Vector3(fwd.Z, 0, -fwd.X).Normalized();
         float half = (5f + 0.6f * s1) * S.SpellArea;                          // Stat② Wide Vise
@@ -4344,7 +4631,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         float gy = Game.I.SurfaceHeight(center, center.Y);
         foreach (float side in new[] { -1f, 1f })
         {
-            var wall = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(half * 2f, 5f, 0.6f) }, MaterialOverride = mat };
+            var wall = new MeshInstance3D { Mesh = Vis.Box(new Vector3(half * 2f, 5f, 0.6f)), MaterialOverride = mat };
             Game.I.AddChild(wall);
             var start = center + right * side * (half + 1.2f);
             wall.GlobalPosition = new Vector3(start.X, gy + 2.5f, start.Z);
@@ -4361,7 +4648,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
     private void FinCrimsonRush(float pow, int t)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         Vector3 fwd = -_cam.GlobalTransform.Basis.Z; fwd.Y = 0; fwd = fwd.Normalized();
         float dist = 9f + 2.5f * s1 + pow * 2f;            // Stat② Momentum: distance
         float dmg = Base() * 0.6f * (1f + 0.18f * s0);     // Stat① Onslaught
@@ -4406,7 +4693,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Each hex applied banks a Blood Stack.
     private void FinBloodCurse(float pow, int t)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         Vector3 o = _cam.GlobalPosition;
         Vector3 fwd = (-_cam.GlobalTransform.Basis.Z).Normalized();
         float reach = 12f * S.SpellArea, cosArc = Mathf.Max(0.35f, 0.6f - 0.04f * s1);   // Stat② Wide Maw
@@ -4435,7 +4722,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (curseKill) BloodReward(1f);       // +1 more if it secured a kill
         // misty blood cone VFX
         Game.I.NetMgr?.BroadcastVfx(3, new Vector3(o.X, o.Y, o.Z), fwd, 0f, 0f, DamageTypes.Col(DamageType.Blood));
-        var mist = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = reach * 0.7f, BottomRadius = 0.4f, Height = reach } };
+        var mist = new MeshInstance3D { Mesh = Vis.Cylinder(reach * 0.7f, 0.4f, reach) };
         mist.MaterialOverride = Game.ToonEmissive(DamageTypes.Col(DamageType.Blood), 1.2f, 0.05f);
         Game.I.AddChild(mist);
         mist.GlobalPosition = o + fwd * (reach * 0.5f);
@@ -4539,12 +4826,36 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     public void OnHitDirectNormal(Enemy e, bool killed, float dmg, DamageType dt)
         => OnHitCore(e, killed, dmg, dt, normal: true, charged: false, combo: true);
 
+    // (DOOM) the OnHitCore equivalent for damage that arrives without a hit — Doom detonations. Deliberately a subset:
+    // ult charge and the run tally, but NOT combo, mana-on-hit or on-hit mods, which belong to actual attacks.
+    public void CreditIndirectDamage(float dmg, bool killed)
+    {
+        if (dmg <= 0f) return;
+        var st = Game.I.MyStats;
+        st.DamageDealt += dmg;
+        if (dmg > st.BiggestHit) st.BiggestHit = dmg;
+        if (Ult != UltKind.None && !UltActive && UltLingerT <= 0f && _rushDashLingerT <= 0f)
+        {
+            float k = Mathf.Min(0.022f, dmg * 0.0004f);
+            if (killed) k += 0.012f;
+            UltCharge = Mathf.Min(1f, UltCharge + k * UltChargeMul * Game.I.UltGainMul);
+        }
+    }
+
     private void OnHitCore(Enemy e, bool killed, float dmg, DamageType dt, bool normal, bool charged, bool combo, bool crit = false)
     {
         DmgWindow += dmg;   // shared with allies as ult charge
         if (FervorWildfire > 0 && EmberFervorT > 0f && e != null && !e.Dead) e.AddBurn(1f, Base() * 0.05f * FervorWildfire, Base() * 3.2f, 0f, Game.I.LocalPeer);   // (OVERHAUL) Ember Fervor · Wildfire: your hits ignite
         var _st = Game.I.MyStats;   // (NEW) end-of-run tally (kills are host-authoritative — tracked in Enemy.Die, not here)
         _st.DamageDealt += dmg;
+        if (_finSrcT > 0f) Game.I.NoteFinisherDamage(_finSrc, dmg);   // (OBJECTIVE) per-finisher sampling + progress
+        // (FIX) "during your ult" is not the same as UltActive. An ult can be a TRANSFORMATION (UltActive runs its whole
+        // duration), a FIELD or SUMMON (UltActive is only a 0.6-1s cast flag while the real thing grinds for 12-16s on
+        // UltLingerT), an INSTANT burst, or a combination — and Moonwell sets no UltActive at all. Counting UltActive
+        // alone meant a Cyclone, Blizzard, Frost Elemental, Glacial Sunder, Moonwell or the Arcane field credited
+        // roughly one second of a fifteen-second ult. UltWorking is the same test the recharge gate on the next line
+        // already uses.
+        if (killed) { Game.I.NoteKill(e); if (UltWorking) Game.I.NoteUltKill(); }   // (OBJECTIVE) local per-warden kill tally
         if (dmg > _st.BiggestHit) _st.BiggestHit = dmg;
         if (e != null && e.IsBoss) _st.BossDamage += dmg;
         if (Ult != UltKind.None && !UltActive && UltLingerT <= 0f && _rushDashLingerT <= 0f)   // no recharge while a lingering ult effect is up (fields, transforms) OR a rush-dash field still burns — avoids the recharge-mid-ult feedback loop
@@ -4593,12 +4904,10 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             if (KillRefreshCombo) ComboT = Now;                 // the kill itself re-opens the combo window
             if (KillHeal > 0f) Heal(S.MaxHp * KillHeal);
         }
-        if (crit && CritMana > 0f) AddMana(CritMana);
+        // her passive folds into the SAME stat her cards and perks feed, so nothing double-dips
+        if (crit) { float cm = CritMana + (ArcaneWitch ? ArcaneCritMana + ArcaneCritManaBonus : 0f); if (cm > 0f) AddMana(cm); }
         if (normal) AddMana(S.ManaGain);
-        if (killed && charged) AddMana(0.5f);
-        if (_chargedRefund && charged) { AddMana(0.5f); _chargedRefund = false; }   // (EXPERIMENT) right-click returns 0.5 on connect (net −0.5 vs the 1 it cost)
         if (S.Lifesteal > 0) { Heal(dmg * S.Lifesteal); if (CrimsonWitch) _st.Highlight += dmg * S.Lifesteal; }   // Crimson highlight = health leeched
-        if (crit && ArcaneWitch && dmg > 0f && !Downed) Heal(dmg * (ArcaneCritHeal + ArcaneCritHealBonus));   // (NEW) Arcane passive: her crits heal her a slice of the damage
         if (killed && ArcaneChainReaction && ArcaneWitch && dt == DamageType.Arcane && !_inArcaneNova && e != null && GodotObject.IsInstanceValid(e))   // legendary: an arcane kill bursts in a nova
         {
             _inArcaneNova = true;   // guard: a nova's own kills can't spawn nested novas (bounds the cascade)
@@ -4628,15 +4937,64 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (combo)
         {
             AddCombo(charged ? 2 : 1, charged ? ComboAct.Charged : ComboAct.Light);
-            foreach (var f in Fin)
-            {
-                if (FinMeta.Passive(f.Type) || f.Armed) continue;
-                if (f.Type == FinType.EmberFervor && EmberFervorActive) { f.Charge = 0; continue; }   // (NEW) can't rebuild Ember Fervor while its buff is up
-                if (f.Type == FinType.FireWall && FireWallT > 0f) { f.Charge = 0; continue; }          // (NEW) can't rebuild Ring of Fire until the active wall expires
-                f.Charge++;
-                if (f.Charge >= f.Every) { f.Armed = true; f.Window = 3.2f; ProcFlash = 0.3f; }
-            }
+            ChargeFinishers();
         }
+    }
+
+    // ---- FINISHER CHARGE: ONE PER EMISSION, NEVER PER ENEMY --------------------------------------------------------
+    // `f.Charge++` used to sit inline in OnHitCore, so it counted CONTACTS rather than actions. Every multi-target
+    // source therefore multiplied finisher rate by crowd size: ButterflyDance.Slash loops the enemy list and calls
+    // OnHitDirect per foe at ~5 slashes/sec, so a pack of eight armed every equipped finisher inside one second and
+    // threw ~34 charges a second away. Heartbloom did 8/sec. FaeSkip through a pack armed everything in one cast.
+    // That made `Every` (the number printed on the card) mean "six casts" alone and "one cast" in a crowd.
+    //
+    // THE FRAME IS THE EMISSION. Every one of those cases is a single loop inside a single frame, so deduping per
+    // frame collapses each of them to one charge without touching a single call site — which matters, because the
+    // alternative was editing ~50 sites where a MISSED one silently stops charging forever. At 120fps a frame is 8ms;
+    // nothing a player does produces two genuine emissions that close together. Five slashes a second still pay five.
+    //
+    // CONTACT IS STILL REQUIRED and always was: this only runs from OnHitCore, which only runs on a landed hit.
+    private ulong _chargeFrame = ulong.MaxValue;
+    public void ChargeFinishers()
+    {
+        ulong fr = Engine.GetProcessFrames();
+        if (_chargeFrame == fr) return;   // this swing/cast/tick has already paid
+        _chargeFrame = fr;
+        foreach (var f in Fin)
+        {
+            if (FinMeta.Passive(f.Type) || f.Armed) continue;
+            if (f.Type == FinType.EmberFervor && EmberFervorActive) { f.Charge = 0; continue; }   // (NEW) can't rebuild Ember Fervor while its buff is up
+            if (f.Type == FinType.FireWall && FireWallT > 0f) { f.Charge = 0; continue; }          // (NEW) can't rebuild Ring of Fire until the active wall expires
+            f.Charge++;
+            if (f.Charge >= f.Every) { f.Armed = true; f.Window = 3.2f; ProcFlash = 0.3f; }
+        }
+    }
+
+    // PERSISTENT SOURCES — a placed field, an orbiting guardian, a laid road. These are not emissions: the player
+    // made ONE decision and it keeps connecting for the next ten seconds, so the per-frame rule is far too generous
+    // (a twelve-orb ring touching something every frame would charge ~60/sec). They share ONE budget of a charge a
+    // second between them, so stacking more sources never buys more finisher rate.
+    //
+    // STILL CONTACT-GATED: callers invoke this from inside their per-enemy hit branch, exactly where GroundField
+    // already calls ComboFromDot. A field burning empty ground charges nothing.
+    private float _persistChargeCd = 0f;
+    public void ChargePersistent()
+    {
+        if (_persistChargeCd > 0f) return;
+        _persistChargeCd = 1f;
+        ulong keep = _chargeFrame;
+        _chargeFrame = ulong.MaxValue;   // don't let the per-frame guard swallow this one…
+        ChargeFinishers();
+        _chargeFrame = keep;             // …and don't let it eat this frame's real emission either
+    }
+
+    // a hit from a placed/lingering source: everything OnHitDirect does, but the finisher charge goes through the
+    // shared once-a-second budget instead of counting as its own emission
+    public void OnHitPersistent(Enemy e, bool killed, float dmg, DamageType dt, bool crit = false)
+    {
+        OnHitCore(e, killed, dmg, dt, normal: false, charged: true, combo: false, crit: crit);
+        AddCombo(2, ComboAct.Charged);   // combo itself is UNCHANGED — it may still climb from every source
+        ChargePersistent();
     }
 
     // ---- charge modifiers (full-charge AoE at impact) ----
@@ -4677,19 +5035,69 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     public int ModUpg(ModType t, int path) { var m = Mods.Find(x => x.Type == t); if (m == null) return 0; return path < 3 ? m.Stat[path] : m.Evo[path - 3]; }
     public int FinUpg(FinType t, int path) { var f = Fin.Find(x => x.Type == t); if (f == null) return 0; return path < 3 ? f.Stat[path] : f.Evo[path - 3]; }
 
+    // ===== (RESPEC) unweaving an ability — see Respec.cs ========================================================
+    // "Levels invested" = the pick that equipped it, plus every path / evolution / mastery pick taken since. That is
+    // the number the Unweaving Stone hands back as fresh level-up rolls.
+    // Removal is a plain list-remove because ALL of an ability's power lives on its own slot object: Stat/Evo/Mastery
+    // are read at cast time (m.SVal(i), f.Evo[..]) and never copied into Player stats, so dropping the slot IS the
+    // full uninstall — there is nothing to unwind. SetModStats is the single exception and is undone explicitly.
+    public static int Invested(FinisherSlot f) => f == null ? 0 : 1 + f.Stat[0] + f.Stat[1] + f.Stat[2] + f.Evo[0] + f.Evo[1] + f.Mastery;
+    public static int Invested(Modifier m)     => m == null ? 0 : 1 + m.Stat[0] + m.Stat[1] + m.Stat[2] + m.Evo[0] + m.Evo[1] + m.Mastery;
+
+    public int DissolveFinisher(int idx)
+    {
+        if (idx < 0 || idx >= Fin.Count) return 0;
+        int back = Invested(Fin[idx]);
+        Fin.RemoveAt(idx);   // its bind key frees with it — EquipFinisher hands the next new spell the first open 1-5
+        return back;
+    }
+    public int DissolveModifier(int idx)
+    {
+        if (idx < 0 || idx >= Mods.Count) return 0;
+        var m = Mods[idx];
+        int back = Invested(m);
+        Mods.RemoveAt(idx);
+        if (m.Type == ModType.HexMark) { S.MarkJumps = 1; S.MarkAmp = 1.3f; }   // the one modifier that writes into Player stats — put the Stats defaults back
+        return back;
+    }
+
+    // ===== (MASTERY) the after-cap upgrade =====================================================================
+    // An ability whose five paths are all maxed drops out of the offer pool entirely — it has nothing left to give and
+    // simply stops appearing. Mastery is what it offers instead: it stacks forever, and because it rides on the three
+    // STAT paths it grows exactly the numbers that ability's own stats govern.
+    public bool ModMaxed(ModType t)
+    {
+        var m = Mods.Find(x => x.Type == t); if (m == null) return false;
+        for (int i = 0; i < 3; i++) if (m.Stat[i] < UpgCap) return false;
+        for (int i = 0; i < 2; i++) if (m.Evo[i] < UpgCap) return false;
+        return true;
+    }
+    public bool FinMaxed(FinType t)
+    {
+        var f = Fin.Find(x => x.Type == t); if (f == null) return false;
+        for (int i = 0; i < 3; i++) if (f.Stat[i] < UpgCap) return false;
+        for (int i = 0; i < 2; i++) if (f.Evo[i] < UpgCap) return false;
+        return true;
+    }
+    public int ModMastery(ModType t) { var m = Mods.Find(x => x.Type == t); return m?.Mastery ?? 0; }
+    public int FinMastery(FinType t) { var f = Fin.Find(x => x.Type == t); return f?.Mastery ?? 0; }
+    public void MasterMod(ModType t, int amt) { var m = Mods.Find(x => x.Type == t); if (m != null) m.Mastery += Mathf.Max(1, amt); }
+    public void MasterFin(FinType t, int amt) { var f = Fin.Find(x => x.Type == t); if (f != null) f.Mastery += Mathf.Max(1, amt); }
+
     public void ApplyChargedMods(Vector3 pos)
     {
         Game.I.PlayerSound(pos, 2.4f);   // charged right-click noise (2nd loudest)
         foreach (var m in Mods)
         {
             float mag = m.Mag;
+            _modFxDur = -1f;   // a modifier that leaves something standing sets this via ModFxFor
             switch (m.Type)
             {
                 case ModType.FrostWall:
                     SpawnFrostWallMod(pos, m); break;
                 case ModType.Bramble:
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float rootDur = 1.6f + 0.4f * s0;                  // Stat① Snare
                     float patchR = (6.5f + 0.8f * s1) * S.SpellArea;   // Stat② Thornfield
                     float patchDur = 3f + s2;                          // Stat③ Persistence
@@ -4697,6 +5105,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                         if (!e.Dead && Flat(e, pos) < patchR) { e.Root(rootDur); if (e0 > 0) e.Hurt(Base() * (0.5f + 0.4f * e0), DamageType.Nature, false); }   // Epic Thorn Snap: burst on spawn
                     Ring(pos, DamageTypes.Col(DamageType.Nature), patchR, 0.45f);
                     Game.I.SpawnBramblePatch(pos, patchR, patchDur);
+                    ModFxFor(patchDur);   // the patch stands — hold the VFX with it
                     for (int i = 1; i <= e1; i++)   // Leg Overgrowth: the patch spreads over time
                     {
                         float gr = patchR * (1f + 0.35f * i);
@@ -4708,7 +5117,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.Sunder:   // (OVERHAUL) stack-driven: cleave / shockwave / cinders + Shatter / Detonation
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float d = Base() * 0.9f * (0.8f * (1f + 0.2f * s0)), rad = (7f + 0.8f * s1) * S.SpellArea;   // Stat① Cleave / ② Shockwave
                     float sBurn = Base() * 0.06f * s2 + (e0 > 0 ? Base() * 0.08f * (1f + 0.4f * e0) : 0f);          // Stat③ Cinders + Evo A Shatter (adds burn)
                     foreach (var e in Game.I.Enemies.ToArray())
@@ -4724,7 +5133,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.Moonbeam:
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float mpow = Base() * 0.8f * (1f + 0.18f * s0);   // Stat① Radiance
                     float mrad = 3.2f + 0.6f * s1;                     // Stat② Wellspring (×SpellArea applied in field _Ready)
                     float mdur = 6f + 1.2f * s2;                       // Stat③ Waning
@@ -4746,7 +5155,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.HexMark:
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float amp = 1.25f + 0.1f * s0;                 // Stat① Vulnerability
                     int jumps = 1 + s1;                            // Stat② Contagion
                     float mrange = (8f + 2f * s2) * S.SpellRange;  // Stat③ Far Curse: range
@@ -4762,7 +5171,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.Consecrate:
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float crad = 3.4f + 0.6f * s1;   // Stat② Sanctum (×SpellArea in field _Ready)
                     var cf = new GroundField { Type = FieldType.Heal, HealAllies = true,
                         EnemyDmg = Base() * 0.4f * (1f + 0.18f * s0),   // Stat① Wrath
@@ -4777,7 +5186,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.Smite:
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     int targets = 1 + e1;                             // Leg Wrath of Heaven: +1 target each stack
                     float range = (10f + 1.5f * s1) * S.SpellRange;   // Stat② Far Reach
                     float smiteDmg = Base() * 1.4f * (1f + 0.18f * s0);   // Stat① Verdict
@@ -4798,7 +5207,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.Hemorrhage:
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float hDps = Base() * 0.25f * (1f + 0.18f * s0);   // Stat① Laceration
                     float hRad = (6.5f + 0.8f * s1) * S.SpellArea;      // Stat② Spray
                     float hDur = 4f + s2;                               // Stat③ Festering
@@ -4811,7 +5220,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.CrimsonPool:
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     var cpField = new GroundField { Type = FieldType.Hex, Radius = 4f + 0.6f * s1, Dur = 5f,   // Stat② Flood
                         Power = Base() * 0.4f * (1f + 0.18f * s0),                  // Stat① Coagulate
                         DType = DamageType.Blood, TintColor = DamageTypes.Col(DamageType.Blood), FromCombo = true,
@@ -4825,7 +5234,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.SanguineSpikes:
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float ssRad = (6f + 0.8f * s1) * S.SpellArea, ssDmg = Base() * 0.7f * (1f + 0.18f * s0);   // Stat②/Stat①
                     float bloodPer = 0.34f + 0.08f * s2;   // Stat③ Harvest
                     void Impale(float scl)
@@ -4848,7 +5257,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.Implosion:   // (OVERHAUL) stack-driven vortex: Rend/Event Horizon/Sustained + Crush / Singularity
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float irad = (8f + 0.8f * s1) * S.SpellArea;               // Stat② Event Horizon
                     float idmg = Base() * 0.35f * (1f + 0.3f * e0);           // opening hit (Epic Crush amplifies)
                     float idps = Base() * 0.45f * (1f + 0.18f * s0);         // Stat① Rend
@@ -4861,6 +5270,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     var orb = new WindOrb(); Game.I.AddChild(orb);
                     orb.Init(new Vector3(pos.X, 0f, pos.Z), irad, idur);
                     Game.I.NetMgr?.BroadcastVfx(15, new Vector3(pos.X, 0f, pos.Z), Vector3.Up, irad, idur, icol);
+                    ModFxFor(idur);   // the collapse grinds for idur — the ring+portal hold with it
                     if (e1 > 0)   // Leg Singularity: the vortex collapses into a final burst
                     {
                         var here = pos; float burst = Base() * (0.8f + 0.6f * e1);
@@ -4873,7 +5283,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.Whirlwind:   // (OVERHAUL) stack-driven tornado: Shred/Funnel/Enduring + Launch Pad / Roaming Twister
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float wrad = (3.2f + 0.4f * s1) * S.SpellArea;                                   // Stat② Funnel
                     float wdur = 6f + s2 + (e1 > 0 ? e1 : 0);                                        // Stat③ Enduring (+ Roaming Twister duration)
                     float wdps = Base() * 0.5f * (1f + 0.18f * s0) * (e0 > 0 ? 1f + 0.15f * e0 : 1f);   // Stat① Shred (+ Launch Pad damage)
@@ -4882,13 +5292,14 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     pad.LaunchMul = e0 > 0 ? 1f + 0.25f * e0 : 1f;      // Epic Launch Pad: higher launch
                     pad.Roam = e1 > 0 ? 2.5f + 1.5f * e1 : 0f;         // Leg Roaming Twister: wanders toward foes
                     Game.I.NetMgr?.BroadcastVfx(12, new Vector3(pos.X, 0f, pos.Z), Vector3.Up, wrad, wdur, DamageTypes.Col(DamageType.Wind));
+                    ModFxFor(wdur);   // the tornado STANDS for wdur and is a jump pad — it must persist, not blink
                     Ring(pos, DamageTypes.Col(DamageType.Wind), wrad, 0.5f);
                     Game.I.Sfx?.ModWind(pos);
                     break;
                 }
                 case ModType.Meteor:   // (OVERHAUL) always-Common base; the upgrade tree's stacks drive damage / blast / descent + the 2 evolutions
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float mrad = (6f + 0.8f * s1) * S.SpellArea;                       // Stat② Blast: +0.8 radius / stack
                     float mdmg = Base() * (2.2f * (1f + 0.18f * s0)) * ComboMul();      // Stat① Impact: +18% / stack
                     float fall = Mathf.Max(1.2f, 2.9f - 0.35f * s2);                    // Stat③ Descent: −0.35s fall / stack (snappier)
@@ -4911,7 +5322,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.Eruption:   // (NEW Ember) molten upheaval + flame ring; knocks back, higher rarity flings the small ones skyward
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float erad = (7f + 0.8f * s1) * S.SpellArea;                    // Stat② Caldera: +0.8 r / stack
                     float edmg = Base() * (1.2f * (1f + 0.18f * s0));              // Stat① Magma: +18% / stack
                     float power = 8f + 2f * s2, flingChance = Mathf.Min(0.9f, 0.2f + 0.18f * s2);   // Stat③ Upthrust: +knockback & fling / stack
@@ -4941,7 +5352,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.FrostNova:   // (OVERHAUL) stack-driven: coldsnap / whiteout / deep freeze + Bitter Cold / Flash Freeze
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float nr = (6f + 0.8f * s1) * S.SpellArea;                     // Stat② Whiteout
                     float ndmg = Base() * (0.6f * (1f + 0.18f * s0));             // Stat① Coldsnap
                     float freeze = e1 > 0 ? 100f : (1f + 0.6f * s2);             // Stat③ Deep Freeze; Evo B Flash Freeze → instant freeze
@@ -4968,7 +5379,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 // ---- the DOOM kit. All three BANK Doom; nothing but the charged release itself sets any of it off. ----
                 case ModType.Turncoat:   // one clean betrayal: the struck foe attacks its nearest ally, once
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float doom = Base() * 1.5f * (1f + 0.18f * s0) * ComboMul() * DoomPower;   // Stat① Barbs
                     float leash = 1.2f + 0.35f * s2 + (e0 > 0 ? 0.4f * e0 : 0f);   // Stat③ Deep Pin (+ Epic Crossed Pins)
                     var hit = NearestEnemy(6f + 1.2f * s1, pos);                   // Stat② Wide Pin: how far the mod reaches for its victim
@@ -4987,7 +5398,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.Fray:   // the threads snap outward — COPIES the bank onto a crowd (it loads, it never detonates)
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float fr = (6f + 0.9f * s1) * S.SpellArea;            // Stat② Reach
                     float frac = 0.5f + 0.08f * s0;                       // Stat① Copy: share of the source bank passed on
                     int cap = 6 + s2 + (e0 > 0 ? e0 : 0);                 // Stat③ Spread (+ Epic Wildfire) — capped so it can't sweep a whole horde
@@ -5014,7 +5425,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.Effigy:   // nail the doll: your damage to ANYTHING ELSE banks Doom on one chosen foe
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     var tgt2 = NearestEnemy(7f, pos);
                     if (tgt2 != null)
                     {
@@ -5029,7 +5440,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.Spore:   // (OVERHAUL) stack-driven poison cloud + field: Toxin/Billow/Lingering + Bursting Spores/Fungal Bloom
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float pr = 6f + 0.8f * s1;               // Stat② Billow (raw; field _Ready ×SpellArea)
                     float phit = pr * S.SpellArea;
                     float pdps = Base() * 0.3f * (1f + 0.18f * s0);   // Stat① Toxin
@@ -5050,7 +5461,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.Cursefield:   // (OVERHAUL) stack-driven cursed field: Blight/Pall/Enfeeble + Deep Curse / Withering Field
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float cr = 5.5f + 0.8f * s1;             // Stat② Pall (raw; field _Ready ×SpellArea)
                     float chit = cr * S.SpellArea;
                     float cdps = Base() * 0.4f * (1f + 0.18f * s0);   // Stat① Blight
@@ -5067,7 +5478,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.Moonfall:   // (OVERHAUL) stack-driven Lunar nova: Crater/Impact/Moonlight + Afterglow/Nightfall
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float mrBase = 6.5f + 0.8f * s1, mr = mrBase * S.SpellArea;                 // Stat② Impact
                     float mdmg = Base() * 1.0f * (1f + 0.18f * s0) * (1f + LunarBonus);         // Stat① Crater
                     void Crater(Vector3 cp, float scl)
@@ -5094,7 +5505,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.ArcaneVortex:   // (OVERHAUL) stack-driven vortex: Maelstrom/Expanse/Drag + Singularity / Unstable Core
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float vr = 5f + 0.8f * s1;                         // Stat② Expanse (raw; field _Ready ×SpellArea)
                     float vdps = Base() * 0.5f * (1f + 0.18f * s0);   // Stat① Maelstrom
                     var vf = new GroundField { Type = FieldType.Hex, Radius = vr, Dur = 5f, Power = vdps, DType = DamageType.Arcane, TintColor = DamageTypes.Col(DamageType.Arcane), FromCombo = true,
@@ -5113,7 +5524,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 case ModType.ArcStorm:   // (OVERHAUL) stack-driven chain lightning: Voltage/Arc/Conductance + Overcharge / Chain Reaction
                 {
-                    int s0 = m.Stat[0], s1 = m.Stat[1], s2 = m.Stat[2], e0 = m.Evo[0], e1 = m.Evo[1];
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     int jumps = 2 + s1 + e0;                               // Stat② Arc (+ Epic Overcharge: +1 jump / stack)
                     float stormDmg = Base() * 1.4f * (1f + 0.18f * s0);   // Stat① Voltage
                     float forkRange = (14f + 2f * s2) * S.SpellRange;      // Stat③ Conductance: fork range
@@ -5147,8 +5558,16 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     break;
                 }
             }
+            // (NEW) the authored modifier composition, additive. Fired AFTER the case so a modifier that leaves
+            // something standing (a bramble patch, a whirlwind, a frost wall) can hold its VFX for that long via
+            // ModFxFor, instead of popping for a frame over an effect that lasts six seconds.
+            VfxPlay.Add($"mod_{m.Type}", pos, DamageTypes.Col(ModMeta.DType(m.Type)), S.SpellArea, _modFxDur);
         }
     }
+
+    // How long the current modifier's authored VFX should hold. Cleared before every case; see _finFxDur.
+    private float _modFxDur = -1f;
+    private void ModFxFor(float dur) { if (dur > 0f) _modFxDur = dur; }
 
     private static float Flat(Enemy e, Vector3 p) => new Vector2(e.GlobalPosition.X - p.X, e.GlobalPosition.Z - p.Z).Length();
 
@@ -5324,9 +5743,53 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         FireFinisher(idx);
     }
 
+    // ================= (DEV) VFX COMPOSER PREVIEWS =================
+    // The composer needs to replay a finisher / right-click mod / primary the way the game really fires it, not a
+    // stand-in. These call the SAME code the live cast does; they only skip the cost and arming checks, which live
+    // one level up in FireFinisher / the input handler. Dev-only: nothing in a run calls them.
+    public void DevCastFinisher(FinType t)
+    {
+        var slot = new FinisherSlot { Type = t, Rarity = Rarity.Rare, Pow = 1f, Every = 6, Armed = true };
+        var owned = Fin.Find(x => x.Type == t);
+        if (owned != null) { slot.Stat = owned.Stat; slot.Evo = owned.Evo; slot.Rarity = owned.Rarity; slot.Pow = owned.Pow; }
+        Execute(slot);   // the real thing, aimed from where you are standing
+    }
+
+    // one mod at a time: ApplyChargedMods walks the EQUIPPED list, so swap it, fire, put it back
+    public void DevCastMod(ModType t, Vector3 pos)
+    {
+        var saved = new System.Collections.Generic.List<Modifier>(Mods);
+        var owned = Mods.Find(m => m.Type == t);
+        Mods.Clear();
+        Mods.Add(owned ?? new Modifier { Type = t, Mag = 1f, Rarity = Rarity.Rare });
+        try { ApplyChargedMods(pos); }
+        finally { Mods.Clear(); Mods.AddRange(saved); }
+    }
+
+    // (LAB/DEV) fire the CURRENT witch's real primary/charged release. Fae does not route through FireBolt at all, so
+    // without this branch her lab slots would silently preview a generic bolt instead of her actual kit.
+    public void DevFirePrimary(float charge = 0f)
+    {
+        if (FaeWitch) { if (charge >= 0.12f) CastFaeGuardians(charge); else FireFaeBoomerang(); return; }
+        FireBolt(charge);
+    }
+
+    // (NEW) A finisher whose effect is a TIMED STATE on the witch attaches its authored composition instead of firing
+    // it once — the layers parent to her and follow, then free when the buff ends. Fired as a one-shot these sit at
+    // the spot she cast from and outlive nothing, which is the bug the enemy wards had.
+    public void AttachFinFx(FinType t, float dur)
+    {
+        var h = VfxPlay.Attach($"fin_{t}", this, FinMeta.Col(t));
+        if (h == null) return;
+        var timer = GetTree()?.CreateTimer(dur);
+        if (timer == null) { h.QueueFree(); return; }
+        timer.Timeout += () => { if (GodotObject.IsInstanceValid(h)) h.QueueFree(); };
+    }
+
     private void FireFinisher(int idx)
     {
         if (idx >= Fin.Count) return;
+        if (DanceActive) return;   // (FAE) Dance owns her completely — no spells come out of a streak of light
         var f = Fin[idx];
         if (FinMeta.Passive(f.Type)) return;   // Crescendo is passive — occupies a slot, never key-fired
         Game.I.PlayerSound(GlobalPosition, 1.6f);   // spell-combo noise
@@ -5344,20 +5807,63 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         CamKick(0.6f);
     }
 
-    private void SetArm(string kind, float dur) { _animKind = kind; _animT = 0; _animDur = dur; Game.I.NetMgr?.BroadcastArm(kind, dur); }   // (NEW) broadcast → all cast poses sync in MP
+    // (NEW) broadcast → all cast poses sync in MP. Also mirrored onto the tp3 floating avatar: it has hands and a pose
+    // system, it just was never told, so in third person her hands idled through every spell she cast.
+    private void SetArm(string kind, float dur)
+    {
+        _animKind = kind; _animT = 0; _animDur = dur;
+        if (_favatar != null && GodotObject.IsInstanceValid(_favatar)) _favatar.PlayArm(kind, dur);
+        _tp3Puppet?.PlayArm(kind, dur);
+        Game.I.NetMgr?.BroadcastArm(kind, dur);
+    }
 
     private FinisherSlot _curFin;   // (OVERHAUL) slot currently executing — converted Fin* methods read its Stat/Evo stacks
+    // (OBJECTIVE CALIBRATION) damage is attributed to a finisher by a short window after it fires, not by tagging every
+    // projectile and field it can spawn. That's an approximation — a long-lived field's later ticks fall outside it —
+    // but the SAME rule sets the target and scores the progress, so the objective stays self-consistent. Finishers whose
+    // damage arrives mostly outside the window simply measure low and never qualify as a target.
+    public const float FinSrcWindow = 2.5f;
+    private FinType _finSrc; private float _finSrcT = 0f;
+    public bool FinSrcLive => _finSrcT > 0f;
+    public FinType FinSrc => _finSrc;
+
+    // (HARNESS) fire an equipped finisher through its REAL execution path, bypassing only the combo gate. Used to prove
+    // a mastery stack actually reaches the spell's numbers rather than just sitting in the data.
+    public bool DebugFireFinisher(FinType t)
+    {
+        var f = Fin.Find(x => x.Type == t);
+        if (f == null) return false;
+        Execute(f);
+        return true;
+    }
+
+    // (HARNESS) FaeSkip lane override — see FinFaeSkip. Lets a scenario fire the REAL finisher along a lane that
+    // crosses the camera, so all of its bounces are judgeable in one frame instead of vanishing toward the horizon.
+    private Vector3? _skOrigin, _skHeading;
+    public bool DevFaeSkipAt(Vector3 origin, Vector3 heading)
+    {
+        var f = Fin.Find(x => x.Type == FinType.FaeSkip);
+        if (f == null) return false;
+        _skOrigin = origin; _skHeading = heading;
+        Execute(f);
+        _skOrigin = null; _skHeading = null;   // cleared unconditionally — a leak here would redirect the next cast
+        return true;
+    }
+
     private void Execute(FinisherSlot f)
     {
         _curFin = f;
+        _finSrc = f.Type; _finSrcT = FinSrcWindow;
+        Game.I?.NoteFinisherUse(f.Type);
         int t = Tier(f.Rarity); float pow = f.Pow;
         var col = FinMeta.Col(f.Type);
+        _finFxAt = null; _finFxDur = -1f;   // a finisher that lands elsewhere / lasts a while sets these via FinFxAt / FinFxFor
         switch (f.Type)
         {
             case FinType.Wave: FinWave(pow, t, col); SetArm("raise", 0.45f); break;
             case FinType.Beam: StartBeam(pow, t); SetArm("thrust", 0.3f); break;
             case FinType.Volley: FinVolley(pow, t, col); SetArm("thrust", 0.5f); break;
-            case FinType.Fullmod: FinFull(pow, col); SetArm("together", 0.42f); break;
+            case FinType.Fullmod: FinFull(pow, col); SetArm("together", 0.42f); break;   // (RETIRED — "Witching Hour" is unobtainable; kept for save/state compat only, see FinType)
             case FinType.Heal: FinHeal(pow, t); SetArm("palmsup", 0.6f); break;
             case FinType.Root: FinRoot(pow, t, col); SetArm("slam", 0.45f); break;
             case FinType.Swarm: FinSwarm(pow, t, col); SetArm("thrust", 0.5f); break;
@@ -5389,14 +5895,36 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             case FinType.CrescentStorm: FinCrescentStorm(pow, t, col); SetArm("thrust", 0.5f); break;  // (NEW Lunar)
             case FinType.ArcaneBlink: FinArcaneBlink(pow, t, col); SetArm("flick", 0.3f); break;        // (NEW Arcane)
             case FinType.ArcaneBlast: FinArcaneBlast(pow, t, col); SetArm("channel", 0.85f); break;      // (NEW Arcane)
+            case FinType.FaeSkip: FinFaeSkip(pow, t, col); SetArm("thrust", 0.45f); break;             // (NEW Fae)
+            case FinType.FairyRing: FinFairyRing(pow, t, col); SetArm("conjure", 0.55f); break;        // (NEW Fae) — "conjure" is the summon pose; "cast" is not a case in ANY of the three pose switches and animates nothing
+            case FinType.WispRoad: FinWispRoad(pow, t, col); SetArm("thrust", 0.45f); break;           // (NEW Fae) — she looses the wisp forward, same release read as FaeSkip
         }
+        // (NEW) the authored composition for this finisher, if one exists. Additive — the finisher's own look still
+        // runs underneath until a slot is marked replace (`keep=false`) in the lab. Size is the area multiplier: the
+        // stacks are authored at SpellArea 1, so a wide build scales the whole stack with the spell.
+        // Fired AFTER the switch so a finisher that lands somewhere other than the caster (Danse Macabre aims at the
+        // reticle) can redirect it with FinFxAt — otherwise the whole stack played on the witch, not on the AoE.
+        // Ember Fervor is excluded: it is a timed buff ON her, so it ATTACHES for its duration instead.
+        // WindRush is excluded for the same reason: it is a DASH, and firing its stack once at the cast point left a
+        // tornado standing where she launched from while she was already 13 units away. It attaches and rides instead.
+        if (f.Type != FinType.EmberFervor && f.Type != FinType.WindRush)
+            VfxPlay.Add($"fin_{f.Type}", _finFxAt ?? GlobalPosition, col, S.SpellArea, _finFxDur);
     }
+
+    // WHERE and HOW LONG this finisher's authored VFX should play, when that is not "at her feet, for a moment".
+    // Set inside a Fin* method before it returns; both are cleared at the start of every Execute so they can never
+    // leak into the next cast. A duration > 0 becomes the layers' EMISSION window, so a finisher that leaves
+    // something standing for N seconds shows something for N seconds instead of a one-frame pop.
+    private Vector3? _finFxAt;
+    private float _finFxDur = -1f;
+    private void FinFxAt(Vector3 at, float dur = -1f) { _finFxAt = at; if (dur > 0f) _finFxDur = dur; }
+    private void FinFxFor(float dur) { if (dur > 0f) _finFxDur = dur; }
 
     // ===== Arcane finishers (NEW) — universal =====
     // A blink: teleport in your move direction (reach 9u common → 23u legendary), leaving a rift at BOTH ends that erupts ~1s later.
     private void FinArcaneBlink(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         float maxDist = 9f + 3f * s2;   // Stat③ Phase: blink distance
         Vector3 startPos = GlobalPosition;
         Vector3 dir = InputDir();                                              // blink in the direction you're MOVING
@@ -5431,7 +5959,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Arcane Torrent: a wide raw-arcane beam-burst straight ahead — hits everything in a broad corridor + shoves them back.
     private void FinArcaneBlast(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         Vector3 eye = EyePos, dir = AimDir();
         float len = (26f + 4f * s2) * S.SpellRange, halfW = (2.0f + 0.3f * s1) * S.SpellArea;   // Stat③ Distance / Stat② Breadth
         float dmg = Base() * 3.0f * (1f + 0.18f * s0) * ComboMul(), push = 0.8f + 0.25f * s2;   // Stat① Surge
@@ -5464,7 +5992,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // ===== Lunar finishers (NEW) — Lunar only had Fullmod; these lean into the moon/crescent fantasy =====
     private void FinLunarNova(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         float dmg = Base() * 2.6f * (1f + 0.18f * s0) * (1f + LunarBonus);   // Stat① Waxing
         float radius = (9f + 1.5f * s1) * S.SpellArea;                        // Stat② Full Moon
         if (e1 > 0 && Game.I.IsNight) { radius *= 1f + 0.15f * e1; dmg *= 1f + 0.2f * e1; }   // Leg Blood Moon: swells at night
@@ -5488,7 +6016,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     }
     private void FinCrescentStorm(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         int baseCount = 6 + s1, count = baseCount + e1; var aim = AimDir();   // Stat② Gibbous + Leg Waxing Horde orbiters
         var alive = new System.Collections.Generic.List<Enemy>();
         foreach (var e in Game.I.Enemies.ToArray()) if (e != null && !e.Dead && GodotObject.IsInstanceValid(e)) alive.Add(e);
@@ -5530,16 +6058,22 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
     // Turn a doomed foe on its nearest neighbour. Shared by Danse Macabre and Turncoat so "who does it hit" is decided
     // in exactly one place. Skips bosses (never turned) and anything already dancing to someone else's tune.
+    // Who a turned foe swings at. PRIORITISES anything not already turned or risen — plain nearest made a pack of
+    // dancers pair off with each other while an un-possessed miniboss stood two metres away untouched, which read as
+    // "they ignore bosses". Bosses and minibosses are valid VICTIMS (they simply can't be puppeted themselves), so
+    // aggression now lands on the part of the crowd that is still fighting for the other side.
     private Enemy NearestFoeTo(Enemy e, float within)
     {
-        Enemy best = null; float bd = within * within;
+        Enemy best = null, fallback = null; float bd = within * within, fd = within * within;
         foreach (var o in Game.I.Enemies.ToArray())
         {
             if (o == null || o == e || o.Dead || o.Remote || !GodotObject.IsInstanceValid(o)) continue;
             float d = (o.GlobalPosition - e.GlobalPosition).LengthSquared();
-            if (d < bd) { bd = d; best = o; }
+            bool taken = o.Puppeted || o.IsRisen;
+            if (!taken) { if (d < bd) { bd = d; best = o; } }
+            else if (d < fd) { fd = d; fallback = o; }
         }
-        return best;
+        return best ?? fallback;   // everyone nearby is already turned → fine, they can fight each other
     }
 
     // DANSE MACABRE — aimed. Dooms the area, then every doomed foe in it turns on whoever is nearest and fights with its
@@ -5547,7 +6081,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // that Doom is applied at DoomMaxGen: infighting must never SEED a fresh detonation chain on top of the splash one.
     private void FinDanseMacabre(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         float radius = (9f + 1f * s1) * S.SpellArea;                 // Stat② Ballroom
         // (RETUNE) a FRACTION of each foe's max HP, not a flat number. Flat Doom exceeded a shade's entire health, so a
         // trash crowd executed itself instantly and chain-splashed the rest — the dance could literally never happen on
@@ -5558,7 +6092,11 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         float doomCap = Base() * (3f + 0.6f * s0) * ComboMul() * DoomPower;       // …and the ceiling minibosses/bosses hit
         float dur = 3f + 1f * s2 + (e0 > 0 ? 0.5f * e0 : 0f);        // Stat③ Tempo (+ Epic Encore lengthens it too)
         Vector3 at = ReticlePoint(38f * S.SpellRange);
-        int dancers = 0, cap = Mathf.Max(4, MaxLinks + 2);            // capped per cast — this is the fan-out shape that froze MP once
+        // (BALANCE) turning foes is the ULT's job now, so the finisher gets a hard, low base: THREE dancers, +1 per
+        // Ballroom stack. It used to ride MaxLinks for a cap of ~6-8, which is ult-scale — the Hex Circle takes every
+        // foe in its ring, uncapped, and nothing else should come close to that. Also still the fan-out cap that
+        // froze MP once, so it can never be removed entirely.
+        int dancers = 0, cap = DanseBaseDancers + s1;
         foreach (var e in Game.I.Enemies.ToArray())
         {
             if (dancers >= cap) break;
@@ -5575,13 +6113,16 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         Ring(at, col, radius, 0.5f);
         Game.I.NetMgr?.BroadcastVfx(64, at, Vector3.Zero, radius, 0f, col);
         Game.I.Sfx?.CurseCrush(at);
+        // The dance happens at the RETICLE, not at her feet, and it LASTS: the dancers are leashed for `dur`,
+        // banking more Doom on everything they hit the whole time. A one-frame pop said none of that.
+        FinFxAt(at, dur);
     }
 
     // ROUT — self-centred, defensive. Dooms the ring and scatters it. Deliberately low damage: the space is the payoff,
     // and a fleeing foe carries its bomb back into its own pack, so scattering them is also delivery.
     private void FinRout(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         float radius = (11f + 1.2f * s1) * S.SpellArea;               // Stat② Stampede
         float doom = Base() * 1.2f * (1f + 0.15f * s2) * ComboMul() * DoomPower;  // Stat③ Trample
         float dur = 2.5f + 0.5f * s0 + (e0 > 0 ? 0.4f * e0 : 0f);     // Stat① Terror (+ Epic Contagious Panic)
@@ -5597,13 +6138,14 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         Ring(GlobalPosition, col, radius, 0.5f);
         Game.I.NetMgr?.BroadcastVfx(64, GlobalPosition, Vector3.Zero, radius, 0f, col);
         Game.I.Sfx?.CurseCrush(GlobalPosition);
+        FinFxFor(dur);   // the payoff is the SPACE it buys — hold the pall for as long as they stay scattered
     }
 
     // CURTAIN CALL — an aimed cone on the Ice Spike template. The heaviest Doom load in the kit, so it's the fast route
     // to an execute, and the kneel is the window to detonate into.
     private void FinCurtainCall(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         Vector3 o = GlobalPosition, fwd = AimDir(); fwd.Y = 0;
         fwd = fwd.LengthSquared() > 0.001f ? fwd.Normalized() : Vector3.Forward;
         float reach = (12f + 1.5f * s1) * S.SpellArea, cosArc = Mathf.Max(0.35f, 0.5f - 0.035f * s1);   // Stat② Stage
@@ -5629,7 +6171,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
     private void FinSoulReap(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         float radius = (8f + 0.8f * s1) * S.SpellArea, baseDmg = Base() * 1.2f * (1f + 0.18f * s0), healTotal = 0f;   // Stat②/①
         float exec = 1.6f + 0.5f * s2;                     // Stat③ Execution: missing-HP scaling
         float steal = 0.05f * (1f + 0.6f * e0);            // Epic Glut: stronger lifesteal
@@ -5657,7 +6199,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Hex Chains: bind the nearest foes into a temporary shared-pain web — a share of ALL damage any of them takes bleeds to the rest.
     private void FinHexChains(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         float radius = (10f + 1f * s1) * S.SpellArea; int maxLinks = 4 + s1;   // Stat② Weave: reach + link count
         float share = Mathf.Min(0.85f, 0.4f + 0.08f * s2 + (e1 > 0 ? 0.1f * e1 : 0f));   // Stat③ Sympathy (+ Leg Torment)
         float slowF = e0 > 0 ? Mathf.Max(0.3f, 0.7f - 0.08f * e0) : 0f;   // Epic Bind: chained foes slowed
@@ -5688,7 +6230,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         flat = flat.LengthSquared() > 0.001f ? flat.Normalized() : Vector3.Forward;
         var at = GlobalPosition + flat * 6f;
         at = new Vector3(at.X, Game.I.SurfaceHeight(at, 1e9f) + 0.05f, at.Z);
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         float radius = (6f + 0.7f * s1) * S.SpellArea, dmg = Base() * 2.4f * (1f + 0.18f * s0);   // Stat②/①
         int branded = 0;
         foreach (var e in Game.I.Enemies.ToArray())
@@ -5703,7 +6245,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
     private void SpawnSoulWisp(Vector3 at, Color col)   // a soul mote drawn back to the caster (Soul Reap heal visual)
     {
-        var w = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.12f, Height = 0.24f }, MaterialOverride = Game.ToonEmissive(col.Lerp(new Color(0.45f, 1f, 0.6f), 0.4f), 3f, 0f) };
+        var w = new MeshInstance3D { Mesh = Vis.Sphere(0.12f, 0.24f), MaterialOverride = Game.ToonEmissive(col.Lerp(new Color(0.45f, 1f, 0.6f), 0.4f), 3f, 0f) };
         Game.I.AddChild(w); w.GlobalPosition = at;
         var tw = w.CreateTween(); tw.SetParallel(true);
         tw.TweenProperty(w, "global_position", EyePos, 0.45f).SetTrans(Tween.TransitionType.Sine).SetEase(Tween.EaseType.In);
@@ -5714,7 +6256,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     private void SpawnCurseChain(Vector3 a, Vector3 b, Color col)   // a fading cursed chain between the caster and a bound foe
     {
         float len = (b - a).Length(); if (len < 0.2f) return;
-        var chain = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.05f, BottomRadius = 0.05f, Height = len, RadialSegments = 6 } };
+        var chain = new MeshInstance3D { Mesh = Vis.Cylinder(0.05f, 0.05f, len, 6) };
         var mm = Game.Emissive(col, 2.6f); mm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; chain.MaterialOverride = mm;
         Game.I.AddChild(chain);
         chain.LookAtFromPosition((a + b) * 0.5f, b, Vector3.Up);
@@ -5729,7 +6271,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Ring of Fire: a planted ring of flame that EATS incoming enemy projectiles and burns foes standing in it.
     private void FinFireWall(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         float radius = (5f + 0.7f * s1) * S.SpellArea, dur = 2.5f + 0.4f * s2, dps = Base() * 0.5f * (1f + 0.18f * s0);   // Stat① Blaze / ② Wide Ring / ③ Everburn
         float burnPer = Base() * 0.08f * (1f + 0.4f * e0);   // Evo A Roaring Flames: +40% burn / stack
         FireWallT = dur;   // block re-arming until the wall burns out
@@ -5750,7 +6292,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Fireball: hurl a med-speed fireball at the cursor — heavy direct hit + a medium blast on impact.
     private void FinFireball(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         float dmgMul = 1f + 0.18f * s0;                                          // Stat① Scorch: +18% direct+blast / stack
         float directDmg = Base() * 3.2f * dmgMul * ComboMul(), blastDmg = Base() * 1.6f * dmgMul * ComboMul();
         float blastR = (4.5f + 0.6f * s1) * S.SpellArea;                         // Stat② Detonation: +0.6 radius / stack
@@ -5769,10 +6311,165 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         Game.I.Sfx?.Cast(DamageType.Ember);
     }
 
+    // FaeSkip (FAE): solve a bounce path from the reticle, then skip a faelight along it. The path is solved HERE,
+    // once, and handed to the projectile + broadcast to allies — see the header of FaeSkip.cs for why re-simulating
+    // it per machine would desync the nova.
+    private void FinFaeSkip(float pow, int t, Color col)
+    {
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        float dmgMul = 1f + 0.18f * s0;                              // Stat① Starfall: +18% pass-through & nova / stack
+        float fieldR = 5f + 0.6f * s1;                               // Stat② Event Horizon (GroundField applies SpellArea)
+        float fieldDur = 6f + 0.8f * s2;                             // Stat③ Red Shift: +duration…
+        float slow = Mathf.Max(0.14f, 0.30f - 0.03f * s2);           // …and the same path deepens the slow
+        int hops = FaeSkip.BaseHops + e0;                           // Evo A Perihelion: +1 bounce / stack
+        // (HARNESS) a scenario can redirect the lane so it runs ACROSS the camera instead of away from it — a 39u lane
+        // viewed down its own axis is too foreshortened to judge. Null in normal play.
+        Vector3 org = _skOrigin ?? GlobalPosition;
+        Vector3 head = _skHeading ?? AimDir();
+        // Hop length rides SpellArea so the WHOLE pattern scales together: the fields grow by SpellArea too, so a wide
+        // build keeps the same clean gap between them instead of smearing the pools into one.
+        float hop = FaeSkip.HopLen * S.SpellArea;
+
+        var pts = new List<Vector3>(); var bnc = new List<bool>();
+        FaeSkip.SolvePath(org, head, hop, hops, pts, bnc);
+
+        var sk = new FaeSkip
+        {
+            Pts = pts.ToArray(), Bounce = bnc.ToArray(),
+            // (BALANCE) 2.2 -> 1.6 and 4.0 -> 2.8. These were set before the slow, the yank and the ally mana existed,
+            // and were never re-checked once they did: at 2.2/4.0 this out-damaged Fireball — its peer finisher at the
+            // same rarities — at every tier WHILE also dropping its fields, a 70% slow, a 30u gather and the only
+            // mana regen in the game. Now a lazy cast lands just under Fireball (4.4x vs 4.8x) and a threaded lane
+            // that passes the same pack on both bounces earns 6.0x (7.6x once Merry Dance adds the third). The
+            // utility is untouched — that IS the ability.
+            PassDmg = Base() * 1.6f * dmgMul * ComboMul(),
+            NovaDmg = Base() * 2.8f * dmgMul * ComboMul(),
+            FieldDmg = Base() * 0.10f * dmgMul,
+            FieldRadius = fieldR, FieldDur = fieldDur, FieldSlow = slow,
+            AllyMana = 0.10f,   // (BALANCE) halved — see FaeSkip.AllyMana
+            Changeling = e1,                                        // Evo B Changeling: earlier fields erupt on expiry
+            Src = this, OwnerPeer = Game.I.LocalPeer,
+        };
+        Game.I.AddChild(sk);
+
+        if (Game.I.NetMgr != null)
+        {
+            int n = pts.Count;
+            var px = new float[n]; var py = new float[n]; var pz = new float[n]; var bb = new int[n];
+            for (int i = 0; i < n; i++) { px[i] = pts[i].X; py[i] = pts[i].Y; pz[i] = pts[i].Z; bb[i] = bnc[i] ? 1 : 0; }
+            Game.I.NetMgr.BroadcastFaeSkip(px, py, pz, bb, fieldR * S.SpellArea, fieldDur * S.SpellDur);
+        }
+        _finFxAt = pts.Count > 0 ? pts[pts.Count - 1] : GlobalPosition;   // the authored stack plays on the NOVA, not on her
+        Game.I.Sfx?.Cast(DamageType.Fae);
+    }
+
+    // FAIRY RING (FAE): a circle of summoned one-shot guardians. Every witch can equip it, so nothing here reads her
+    // guardian bookkeeping — the orbs are owned by the FairyRing node (see its header for why).
+    private void FinFairyRing(float pow, int t, Color col)
+    {
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        float dmgMul = 1f + 0.20f * s0;                     // Stat① Ringlead: +20% per-orb damage / stack
+        float radMul = 1f + 0.10f * s1;                     // Stat② Wider Ring: a broader circle (Spell Area still applies on top)
+        float dur = 6f + 0.9f * s2;                         // Stat③ Revelry: the circle holds longer…
+        float wild = 0.10f + 0.04f * s2;                    // …and each orb carries a heavier curse
+        int rings = 1 + (e0 > 0 ? 1 : 0);                   // Evo A Second Circle: a second ring one row further out
+        int per = 6 + (e0 > 1 ? 2 * (e0 - 1) : 0);          // further Second Circle stacks widen both rings instead
+
+        // THE ROW. For the Fae witch, land just outside her live rows so the circle never interpenetrates her court;
+        // for everyone else there is nothing to avoid, so take the innermost row and orbit close.
+        int row = 0;
+        if (FaeWitch)
+            row = FaeGuardian.RowsFor(MaxFaeGuardians);
+
+        var fr = new FairyRing
+        {
+            Caster = this,
+            Count = per,
+            Rings = rings,
+            // per-orb, and each orb only ever lands ONE hit — six clean connections is the whole cast
+            Dmg = Base() * 1.15f * pow * dmgMul * ComboMul(),
+            Dur = dur * S.SpellDur,
+            WildChance = wild,
+            Rebirths = 6 * e1,                              // Evo B Unending Revel: spent guardians are replaced
+            RadiusMul = radMul,
+            Row = row,
+        };
+        fr.OwnerPeer = Game.I.LocalPeer;
+        Game.I.AddChild(fr);
+        fr.GlobalPosition = GlobalPosition;
+        // Allies get the picture only — every hit stays on this machine, credited through Game.HurtCredit(…, this),
+        // which stamps AttackerPeer so souls, the kill tally and MP kill credit all land on the caster. Ghost orbs deal
+        // nothing, so there is no second source of damage to double-count.
+        // Spell Area is folded into the ghost's radius here: a ghost has no Caster to read S.SpellArea from, so its
+        // FaeGuardian.Area falls back to 1.0 and a wide-area ally's circle would draw at stock size on every other
+        // screen. Pre-multiplying is the only place the two can't double-apply.
+        Game.I.NetMgr?.BroadcastFairyRing(fr.Count, fr.Rings, fr.Row, fr.RadiusMul * S.SpellArea, fr.Dur);
+        _finFxAt = GlobalPosition;
+        Game.I.Sfx?.Cast(DamageType.Fae);
+    }
+
+    // WISP ROAD (FAE): a lantern-wisp wanders forward laying a road that hastes and shelters whoever runs it. Like
+    // FaeSkip the path is solved HERE and handed to the node + broadcast — the wander is random, so re-simulating it
+    // per machine would put an ally's road somewhere it isn't (see WispRoad.cs's header).
+    private void FinWispRoad(float pow, int t, Color col)
+    {
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        // Stat① Fair Wind: the buff itself. It does NOT ride `pow` — a utility ceiling is what makes it safe for the
+        // tree and the card pool to both feed this ability (see the Court of Wings clamp for the same reasoning), and
+        // it has to stay under Heartbloom's 0.20 shelter and the Dance's x1.50 haste at the bottom of its range.
+        float haste = 1.30f + 0.04f * s0;
+        float resist = 0.20f + 0.03f * s0;
+        // EVERY GENERIC STAT FEEDS THIS ABILITY, and each one feeds exactly one thing so none of them double-apply:
+        //   RANGE  -> how much road      AREA -> how wide it is      DUR -> how long it survives + the afterglow
+        //   SPEED  -> how fast it draws  ATK  -> the flat half of the wisp's touch (the tithe is deliberately not)
+        // Travel TIME is derived from length/speed rather than being its own number, so Long Road and projectile
+        // speed stay independent: range buys road, speed buys the pace it is laid at.
+        float length = WispRoad.BaseLength * (1f + 0.13f * s1) * S.SpellRange;   // Stat② Long Road
+        float speed = WispRoad.MoteSpeed * S.ProjSpeed;
+        float travel = length / Mathf.Max(1f, speed);
+        float roadDur = (WispRoad.BaseRoadDur + 0.9f * s2) * S.SpellDur;         // Stat③ Slow Fade: it lingers…
+        float linger = (WispRoad.BaseLinger + 0.10f * s2) * S.SpellDur;          // …and holds on you after you leave it
+        float halfW = WispRoad.BaseHalfW * S.SpellArea;
+
+        Vector3 org = GlobalPosition;
+        Vector3 head = AimDir();
+        var pts = new List<Vector3>();
+        WispRoad.SolvePath(org, head, length, pts);
+        if (pts.Count < 2) return;
+
+        var wr = new WispRoad
+        {
+            Pts = pts.ToArray(),
+            HalfW = halfW, MoteLife = travel, RoadDur = roadDur, Linger = linger,
+            Haste = haste, Resist = resist,
+            // TWO HALVES. The flat part rides Atk and the combo like every other ability, so damage cards are not
+            // dead on this finisher. The TITHE is a fraction of max health — nearly nothing on fodder, real on
+            // elites — which gives it anti-tank teeth without trivialising the horde. Rarity rides both, not the buff.
+            Dmg = Base() * 0.9f * pow * ComboMul(),
+            Tithe = 0.05f * pow, BossTithe = 0.015f * pow,
+            MoteWild = e0 > 0 ? 1f : 0.20f,                       // Evo A Wild Hunt: the wisp's touch never misses
+            MoteReachMul = 1f + 0.15f * Mathf.Max(0, e0 - 1),     // …and further stacks widen what it brushes past
+            RoadWild = e1 > 0 ? 0.20f + 0.08f * (e1 - 1) : 0f,    // Evo B Trooping Ground: the road curses whoever lingers
+            Caster = this,
+            OwnerPeer = Game.I.LocalPeer,
+        };
+        Game.I.AddChild(wr);
+
+        if (Game.I.NetMgr != null)
+        {
+            int n = pts.Count;
+            var px = new float[n]; var py = new float[n]; var pz = new float[n];
+            for (int i = 0; i < n; i++) { px[i] = pts[i].X; py[i] = pts[i].Y; pz[i] = pts[i].Z; }
+            Game.I.NetMgr.BroadcastWispRoad(px, py, pz, halfW, travel, roadDur, linger, haste, resist);
+        }
+        _finFxAt = GlobalPosition;   // the authored stack plays where she released it, not at the far end
+        Game.I.Sfx?.Cast(DamageType.Fae);
+    }
+
     // Ember Fervor: self-buff — crit + move speed for a few seconds; fists/feet blaze; can't recharge until it fades.
     private void FinEmberFervor(float pow, int t)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         float dur = 5f + 0.9f * s0;                      // Stat① Frenzy: +0.9s / stack
         _emberFervorCrit = 0.10f + 0.03f * s1;          // Stat② Fervour: +3% crit / stack
         _emberFervorSpeed = 0.15f + 0.03f * s2;         // Stat③ Swiftness: +3% move / stack
@@ -5780,6 +6477,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         FervorPhoenix = e1;                             // Evo B Phoenix Heart: heal over the buff (rate scales)
         EmberFervorT = dur; _fervorNetT = 0f;
         ShowFervorFlames(true);
+        AttachFinFx(FinType.EmberFervor, dur);   // (NEW) authored composition rides the witch for the whole buff
         Ring(GlobalPosition, DamageTypes.Col(DamageType.Ember), 3f, 0.5f);
         Game.I.SpawnEmberBurst(GlobalPosition + Vector3.Up * 1f, 3f);
         Game.I.NetMgr?.BroadcastVfx(70, GlobalPosition, Vector3.Zero, 3f, 0f, DamageTypes.Col(DamageType.Ember));
@@ -5803,7 +6501,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         foreach (var (parent, pos, r) in mounts)
         {
             if (parent == null || !GodotObject.IsInstanceValid(parent)) continue;
-            var fl = new MeshInstance3D { Mesh = new SphereMesh { Radius = r, Height = r * 2f, RadialSegments = 6, Rings = 4 } };
+            var fl = new MeshInstance3D { Mesh = Vis.Sphere(r, r * 2f, 6, 4) };
             var mm = Game.Emissive(col, 3.2f); mm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; mm.AlbedoColor = new Color(1f, 0.5f, 0.15f, 0.75f); fl.MaterialOverride = mm;
             parent.AddChild(fl); fl.Position = pos;
             fl.AddChild(new OmniLight3D { OmniRange = 2f, LightColor = col, LightEnergy = 1.4f });
@@ -5827,7 +6525,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 for (int i = 0; i < 4; i++)
                 {
                     var b = new Vector3((GD.Randf() - 0.5f) * 0.16f, (GD.Randf() - 0.5f) * 0.16f, (GD.Randf() - 0.5f) * 0.16f);
-                    var sp = new MeshInstance3D { Mesh = new BoxMesh { Size = Vector3.One * 0.03f }, MaterialOverride = Game.Emissive(col.Lerp(Colors.White, 0.2f), 2.4f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+                    var sp = new MeshInstance3D { Mesh = Vis.Box(Vector3.One * 0.03f), MaterialOverride = Game.Emissive(col.Lerp(Colors.White, 0.2f), 2.4f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
                     hand.AddChild(sp); sp.Position = b;
                     _arcaneHandFx.Add(sp); _arcaneHandBase.Add(b);
                 }
@@ -5859,13 +6557,13 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (_arcaneOrb == null || !GodotObject.IsInstanceValid(_arcaneOrb))
         {
             _arcaneOrb = new Node3D(); Game.I.AddChild(_arcaneOrb);
-            _arcaneOrb.AddChild(new MeshInstance3D { Mesh = new SphereMesh { Radius = 1f, Height = 2f }, MaterialOverride = Game.ArcaneEnergyMat(), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off });   // shader-driven plasma core
-            var halo = new MeshInstance3D { Mesh = new SphereMesh { Radius = 1.6f, Height = 3.2f }, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+            _arcaneOrb.AddChild(new MeshInstance3D { Mesh = Vis.Sphere(1f, 2f), MaterialOverride = Game.ArcaneEnergyMat(), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off });   // shader-driven plasma core
+            var halo = new MeshInstance3D { Mesh = Vis.Sphere(1.6f, 3.2f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
             _arcaneOrbHalo = new StandardMaterial3D { AlbedoColor = new Color(col.R, col.G, col.B, 0.25f), EmissionEnabled = true, Emission = col, EmissionEnergyMultiplier = 1.6f, Transparency = BaseMaterial3D.TransparencyEnum.Alpha, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, CullMode = BaseMaterial3D.CullModeEnum.Disabled };
             halo.MaterialOverride = _arcaneOrbHalo; _arcaneOrb.AddChild(halo);
             _arcaneOrbShards = new Node3D(); _arcaneOrb.AddChild(_arcaneOrbShards);
             var smat = Game.Emissive(col.Lerp(Colors.White, 0.2f), 2.2f);
-            for (int i = 0; i < 6; i++) { var sp = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.12f, Height = 1.8f + GD.Randf(), RadialSegments = 4 }, MaterialOverride = smat, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off }; sp.RotationDegrees = new Vector3(GD.Randf() * 360f, GD.Randf() * 360f, GD.Randf() * 360f); _arcaneOrbShards.AddChild(sp); }
+            for (int i = 0; i < 6; i++) { var sp = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.12f, 1.8f + GD.Randf(), 4), MaterialOverride = smat, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off }; sp.RotationDegrees = new Vector3(GD.Randf() * 360f, GD.Randf() * 360f, GD.Randf() * 360f); _arcaneOrbShards.AddChild(sp); }
             _arcaneOrb.AddChild(new OmniLight3D { OmniRange = 3f, LightColor = col, LightEnergy = 1.6f, ShadowEnabled = false });
         }
         Vector3 pos = (_handMeshL != null && _handMeshR != null && GodotObject.IsInstanceValid(_handMeshL) && GodotObject.IsInstanceValid(_handMeshR))
@@ -5882,11 +6580,17 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         _arcaneOrbArcT -= dt;
         if (_arcaneOrbArcT <= 0f)
         {
-            _arcaneOrbArcT = Mathf.Max(0.03f, 0.09f - amt * 0.05f);   // faster crackle as it grows
-            float pick = GD.Randf();
-            Vector3 tgt = (pick < 0.4f && _handMeshL != null) ? _handMeshL.GlobalPosition
-                : (pick < 0.8f && _handMeshR != null) ? _handMeshR.GlobalPosition
-                : pos + new Vector3(GD.Randf() - 0.5f, GD.Randf() - 0.5f, GD.Randf() - 0.5f) * (0.3f + amt * 0.55f);   // …or arc into the air around it
+            _arcaneOrbArcT = Mathf.Max(0.05f, 0.12f - amt * 0.05f);   // faster crackle as it grows
+            // The arcs stay ON the orb — hand-to-orb in first person, contained inside it otherwise.
+            // They used to also throw bolts into the open AIR up to 0.85u out, ~5x the orb's own size and up to 33 a
+            // second. That reads as lightning STRIKING around her — a damaging attack — instead of a charge-up tell.
+            // It was worst in third person: _handMeshL/R are the first-person viewmodel hands, so in tp3 they're null
+            // and every single arc took the air branch.
+            float orbR = Mathf.Max(0.06f, _arcaneOrb.Scale.X * 1.6f);
+            Node3D hand = GD.Randf() < 0.5f ? _handMeshL : _handMeshR;
+            Vector3 tgt = (hand != null && GodotObject.IsInstanceValid(hand))
+                ? hand.GlobalPosition
+                : pos + new Vector3(GD.Randf() - 0.5f, GD.Randf() - 0.5f, GD.Randf() - 0.5f).Normalized() * orbR;
             Game.I.SpawnArcaneSpark(pos, tgt);
         }
     }
@@ -5933,7 +6637,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
     private void FinWave(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         float dmg = Base() * 2.4f * (1f + 0.18f * s0);      // Stat① Wither
         float radius = (10f + 1.5f * s1) * S.SpellArea;     // Stat② Expanse
         float markAmp = 1.15f + 0.12f * s2;                 // Stat③ Malediction: curse potency applied
@@ -5961,7 +6665,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
     private void StartBeam(float pow, int t)
     {
-        int s0 = _curFin != null ? _curFin.Stat[0] : 0, s1 = _curFin != null ? _curFin.Stat[1] : 0, s2 = _curFin != null ? _curFin.Stat[2] : 0;
+        int s0 = _curFin != null ? _curFin.SVal(0) : 0, s1 = _curFin != null ? _curFin.SVal(1) : 0, s2 = _curFin != null ? _curFin.SVal(2) : 0;
         _beamOverload = _curFin != null ? _curFin.Evo[0] : 0; int prism = _curFin != null ? _curFin.Evo[1] : 0;   // Epic Overload / Leg Prism
         _beamPow = Base() * 7f * (1f + 0.18f * s0);      // Stat① Bore
         _beamWidth = (2.2f + 0.3f * s1) * S.SpellArea;   // Stat② Beamwidth
@@ -5985,7 +6689,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 // each layer is a square-section box built length-along-local-Y (rotated 90° X) so SegBeam can stretch/bend it
                 void Layer(float g, Color c, float energy, float alpha)
                 {
-                    var mi = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(g, 1f, g) } };
+                    var mi = new MeshInstance3D { Mesh = Vis.Box(new Vector3(g, 1f, g)) };
                     var m = Game.Emissive(c, energy);
                     if (alpha < 1f) { m.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; var ac = m.AlbedoColor; ac.A = alpha; m.AlbedoColor = ac; }
                     mi.MaterialOverride = m; mi.RotationDegrees = new Vector3(90, 0, 0); seg.AddChild(mi);
@@ -6004,7 +6708,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             var pseg = new SegBeam(SpellLanceSegs);
             pseg.Build(Game.I, s =>
             {
-                var mi = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.9f, 1f, 0.9f) } };
+                var mi = new MeshInstance3D { Mesh = Vis.Box(new Vector3(0.9f, 1f, 0.9f)) };
                 var m = Game.Emissive(pcol.Lerp(Colors.White, 0.4f), 3.2f); m.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; var ac = m.AlbedoColor; ac.A = 0.65f; m.AlbedoColor = ac;
                 mi.MaterialOverride = m; mi.RotationDegrees = new Vector3(90, 0, 0); s.AddChild(mi);
             });
@@ -6063,7 +6767,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             {
                 float ss = GD.Randf() * _beamLen;
                 var p = eye + dir * ss + new Vector3((GD.Randf() - 0.5f) * 0.6f, -0.25f, (GD.Randf() - 0.5f) * 0.6f);
-                var drop = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.12f, Height = 0.24f }, MaterialOverride = Game.Emissive(arc.Lerp(Colors.White, 0.3f), 3.5f) };
+                var drop = new MeshInstance3D { Mesh = Vis.Sphere(0.12f, 0.24f), MaterialOverride = Game.Emissive(arc.Lerp(Colors.White, 0.3f), 3.5f) };
                 Game.I.AddChild(drop);
                 drop.GlobalPosition = p;
                 float gy = Game.I.SurfaceHeight(p, p.Y);
@@ -6102,7 +6806,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
     private void FinVolley(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         int count = 5 + s1 + e0;                            // Stat② Salvo (+ Seeking adds a bolt)
         float bdmg = Base() * 1.4f * (1f + 0.18f * s0);     // Stat① Volley
         float speed = 48f * (1f + 0.15f * s2);              // Stat③ Velocity
@@ -6129,7 +6833,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
     private void FinSwarm(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         int count = 7 + s1;                                // Stat② Coven
         float bdmg = Base() * 1.2f * (1f + 0.18f * s0);    // Stat① Spellbite
         var aim = AimDir();
@@ -6155,6 +6859,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         }
     }
 
+    // (RETIRED) "Witching Hour". Unreachable in a real run — no card, no vendor, no roll path grants Fullmod. Left in
+    // place for save/state compat. Its S.Pierce + 2 is the reason a pierce audit LOOKS like it reaches every witch;
+    // it does not, because this never fires.
     private void FinFull(float pow, Color col)
     {
         // dynamic: unleash a FULLY-charged right-click of whatever element is equipped in the secondary
@@ -6167,7 +6874,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
     private void FinHeal(float pow, int t)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         var f = new GroundField {
             Type = FieldType.Heal, HealAllies = true,
             Radius = 5f + 0.8f * s1,                                          // Stat② Grove
@@ -6177,11 +6884,13 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             FromCombo = true,
             Cap = 4,
             Follow = e1 > 0,                                                  // Leg Wellspring: the field follows you
-            DType = DamageType.Holy
+            DType = DamageType.Holy,
+            // (FIX) Wellspring never worked: GroundField gates Follow on `Src != null`, and this was the one field
+            // construction in the game that never set it. Src also enables the Verdant ents-heal branch.
+            Src = this
         };
         Game.I.AddChild(f); f.GlobalPosition = new Vector3(GlobalPosition.X, 0.04f, GlobalPosition.Z);
         Game.I.RegisterComboField(f);
-        Game.I.NetMgr?.BroadcastField((int)FieldType.Heal, new Vector3(GlobalPosition.X, 0.04f, GlobalPosition.Z), f.Radius, f.Dur, false, DamageTypes.Col(DamageType.Holy), (int)DamageType.Holy);   // (NEW) allies see the field
         Game.I.SpawnMeadow(GlobalPosition, f.Radius, DamageTypes.Col(DamageType.Holy), f.Dur);       // (NEW) holy meadow pops up in the AoE
         Game.I.SpawnPollen(GlobalPosition, f.Radius, DamageTypes.Col(DamageType.Holy), 14, f.Dur);   // (NEW) holy pollen drifting around
         Game.I.Sfx?.HolyRush(GlobalPosition);                                                        // (NEW) calm rushing holy sound
@@ -6194,14 +6903,13 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         var f = new GroundField { Type = FieldType.Hex, Radius = 5f + t * 0.6f, Dur = 4f + t * 0.5f, Power = Base() * 1.2f * pow, FromCombo = true, Cap = Mathf.Clamp(t, 1, 4), DType = DamageType.Curse };
         Game.I.AddChild(f); f.GlobalPosition = new Vector3(at.X, 0.04f, at.Z);
         Game.I.RegisterComboField(f);
-        Game.I.NetMgr?.BroadcastField((int)FieldType.Hex, new Vector3(at.X, 0.04f, at.Z), f.Radius, f.Dur, false, DamageTypes.Col(DamageType.Curse), (int)DamageType.Curse);   // (NEW) allies see the field
         Game.I.SpawnGroundSigil(GlobalPosition, f.Radius * 1.2f, DamageTypes.Col(PrimaryType));   // (NEW) sigil flares around the caster in her element
         Game.I.Sfx?.HexWeave(GlobalPosition);                                                     // dark curse incantation (was the scratchy WitchCackle record-scratch)
     }
 
     private void FinRoot(float pow, int t, Color col)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         float radius = (12f + 2f * s1) * S.SpellArea, dur = 2.4f + 0.5f * s2, dmg = Base() * 1.0f * (1f + 0.18f * s0);   // Stat②/③/①
         void Snare(float r, float scl)
         {
@@ -6221,7 +6929,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Creeping Blight: a poison field at your feet that keeps stacking additive poison on whoever stands in it.
     private void FinPoisonField(float pow, int t)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         var f = new GroundField
         {
             Type = FieldType.Hex,
@@ -6238,7 +6946,6 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         };
         Game.I.AddChild(f); f.GlobalPosition = new Vector3(GlobalPosition.X, 0.04f, GlobalPosition.Z);
         Game.I.RegisterComboField(f);
-        Game.I.NetMgr?.BroadcastField((int)FieldType.Hex, new Vector3(GlobalPosition.X, 0.04f, GlobalPosition.Z), f.Radius, f.Dur, false, DamageTypes.Col(DamageType.Nature), (int)DamageType.Nature);   // (NEW) allies see the field
         Game.I.SpawnBlightFlower(GlobalPosition, DamageTypes.Col(DamageType.Nature), f.Dur);          // (NEW) grotesque flower at the center
         Game.I.SpawnPollen(GlobalPosition, f.Radius, DamageTypes.Col(DamageType.Nature), 16, f.Dur);  // (NEW) noxious pollen in the AoE
         Game.I.Sfx?.GasHiss(GlobalPosition);                                                          // (NEW) gas releasing hiss
@@ -6247,7 +6954,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Seed Mines: scatter proximity mines that detonate when a foe steps near. Count + damage scale with rarity.
     private void FinSeedMine(float pow, int t)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         int count = 4 + 2 * s1;                          // Stat② Sowing
         float dmg = Base() * 1.4f * (1f + 0.18f * s0);   // Stat① Yield
         float spread = 2f + 4.5f + s1;
@@ -6271,7 +6978,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // BURSTS for Nature damage around you when it pops (see Hurt). Mirrors the Crimson blood-shield pattern.
     private void FinThornSkin(float pow, int t)
     {
-        int s0 = _curFin.Stat[0], s1 = _curFin.Stat[1], s2 = _curFin.Stat[2], e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
         _thornBurstRad = 5f + 0.8f * s1;                        // Stat② Bramble: burst radius
         _thornRoot = e0 > 0 ? 0.8f + 0.4f * e0 : 0f;            // Epic Snare Bark: the burst roots
         if (e1 > 0) { _thornResistT = 6f; _thornResistAmt = 0.08f * e1; }   // Leg Ironbark: briefly gain damage resist
@@ -6416,9 +7123,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             {
                 _frostNock = new Node3D(); _armR.AddChild(_frostNock);
                 var ice = Game.Emissive(new Color(0.72f, 0.9f, 1f), 2.6f);
-                var shaft = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.012f, BottomRadius = 0.014f, Height = 0.5f, RadialSegments = 6 }, MaterialOverride = ice };
+                var shaft = new MeshInstance3D { Mesh = Vis.Cylinder(0.012f, 0.014f, 0.5f, 6), MaterialOverride = ice };
                 shaft.RotationDegrees = new Vector3(90, 0, 0); shaft.Position = new Vector3(0, 0, -0.25f); _frostNock.AddChild(shaft);
-                var head = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.045f, Height = 0.14f, RadialSegments = 4 }, MaterialOverride = ice };
+                var head = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.045f, 0.14f, 4), MaterialOverride = ice };
                 head.RotationDegrees = new Vector3(90, 0, 0); head.Position = new Vector3(0, 0, -0.52f); _frostNock.AddChild(head);
             }
             _frostNock.Visible = Charging;
@@ -6469,6 +7176,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     private void ActivateUlt()
     {
         UltCharge = 0f;
+        Game.I.UltUses++;   // (OBJECTIVE) sample size for the "kill N foes during your ult" calibration
         UltMax = 0f;   // (ULT METERS) each ult that has a timed window sets this in its case → the generic HUD duration bar only shows for those
         // (NEW) anti-chain recharge lock. Reset here; the FIELD/SUMMON ult cases below set this to their EXACT lingering
         // duration (in-scope value → precise). Transform/aura ults keep UltActive true for their whole window, so the
@@ -6482,6 +7190,63 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (Game.I.UltOverlay != null && Game.I.UltOverlay.SoloTest) Game.I.UltOverlay.TriggerLocal(this, Ult);   // (dev) single-player self-preview
         switch (Ult)
         {
+            // ---- THE FAE WITCH ------------------------------------------------------------------------------------
+            case UltKind.ButterflyDanceUlt:
+            {
+                // THE METER AND THE NODE MUST AGREE. UltActiveT drains at dt/DurMul (Spell Duration slows the drain),
+                // so a node handed the RAW value ends while the HUD still shows time left — the effect vanishes and the
+                // countdown keeps running. The node gets the EFFECTIVE duration; the meter keeps the base as its scale.
+                UltActive = true; UltActiveT = ButterflyDance.BaseDur + UltTier * 1.4f; UltMax = UltActiveT;
+                var bd = new ButterflyDance
+                {
+                    Caster = this,
+                    Radius = ButterflyDance.BaseRadius * S.SpellArea * (1f + UltTier * 0.06f),
+                    Dur = UltActiveT * DurMul,
+                    SlashDmg = Base() * 0.5f * (1f + UltTier * 0.18f),
+                    ContactDmg = Base() * 0.35f * (1f + UltTier * 0.18f),
+                };
+                Game.I.AddChild(bd);
+                bd.GlobalPosition = new Vector3(GlobalPosition.X, Game.I.SurfaceHeight(GlobalPosition, GlobalPosition.Y), GlobalPosition.Z);
+                Dance = bd;
+                BeginButterflyDance();
+                break;
+            }
+            case UltKind.Glamour:
+            {
+                UltActive = true; UltActiveT = FaeGlamour.BaseDur; UltMax = UltActiveT;
+                UltLingerT = UltActiveT * DurMul + 7f;   // its fields outlive the illusions
+                var gl = new FaeGlamour
+                {
+                    Caster = this,
+                    Dur = UltActiveT * DurMul,   // see the note on ButterflyDance above
+                    Count = Mathf.Min(FaeGlamour.MaxCount, FaeGlamour.BaseCount + UltTier),
+                    Cadence = Mathf.Lerp(FaeGlamour.BaseCadence, FaeGlamour.FastCadence, UltTier / 4f),
+                    SkipDmg = Base() * 2.8f * (1f + UltTier * 0.15f),
+                };
+                Game.I.AddChild(gl);
+                gl.GlobalPosition = GlobalPosition;
+                Glam = gl;
+                break;
+            }
+            case UltKind.Heartbloom:
+            {
+                UltActive = true; UltActiveT = Heartbloom.BaseDur; UltMax = UltActiveT; UltLingerT = UltActiveT * DurMul;
+                var hb = new Heartbloom
+                {
+                    Caster = this,
+                    Dur = UltActiveT * DurMul,   // see the note on ButterflyDance above
+                    Radius = Heartbloom.BaseRadius * S.SpellArea * (1f + UltTier * 0.07f),
+                    ManaPerSec = Mathf.Lerp(Heartbloom.BaseMana, Heartbloom.TierMana, UltTier / 4f),
+                };
+                Game.I.AddChild(hb);
+                // ANCHORED just in front of her, on the ground — a placed zone, not something that rides her
+                Vector3 fwd = -_cam.GlobalTransform.Basis.Z; fwd.Y = 0f;
+                Vector3 at = GlobalPosition + (fwd.LengthSquared() > 0.01f ? fwd.Normalized() : Vector3.Forward) * 4f;
+                hb.GlobalPosition = new Vector3(at.X, Game.I.SurfaceHeight(at, at.Y + 4f), at.Z);
+                Game.I.NetMgr?.BroadcastVfx(75, hb.GlobalPosition, Vector3.Up, hb.Radius, hb.Dur, DamageTypes.Col(DamageType.Fae));   // allies run their own copy → they get the shelter
+                Bloom = hb;
+                break;
+            }
             case UltKind.Eclipse:
                 // (REWORK) NO MORE ×2 damage. Instead: an inverted black/white transform — ×2 move, ×3 jump, +crit, an
                 // arcane-blink dash, and every LUNAR hit detonates a shadow-nova. UltDmgMul stays 1.
@@ -6560,7 +7325,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     Ring(at, Colors.White, rad * 0.5f, 0.6f);
                     Game.I.FallingMotes(at, rad * 0.85f, DamageTypes.Col(DamageType.Holy), 26, 15f);   // the heavens open over the strike
                     var v = new Vfx(); Game.I.AddChild(v); v.GlobalPosition = new Vector3(at.X, 0.5f, at.Z);
-                    v.Init(new SphereMesh { Radius = rad * 0.6f, Height = rad * 1.2f }, DamageTypes.Col(DamageType.Holy), 0.5f, 8f);
+                    v.Init(Vis.Sphere(rad * 0.6f, rad * 1.2f), DamageTypes.Col(DamageType.Holy), 0.5f, 8f);
                     float pulseR = (12f + t * 1.6f) * S.SpellArea;   // (REWORK) bigger base, scales with area cards
                     var pulse = new HolyPulse
                     {
@@ -6569,7 +7334,6 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                         PulseHeal = S.MaxHp * 0.05f, Interval = 0.8f
                     };
                     Game.I.AddChild(pulse); pulse.GlobalPosition = new Vector3(at.X, 0.06f, at.Z);
-                    Game.I.NetMgr?.BroadcastField((int)FieldType.Heal, new Vector3(at.X, 0.04f, at.Z), pulseR, fieldDur, false, DamageTypes.Col(DamageType.Holy), (int)DamageType.Holy);
                     CamKick(1.0f);
                     Game.I.Sfx?.Release(DamageType.Holy);
                     Game.I.Hud?.Banner("JUDGEMENT");
@@ -6646,7 +7410,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     {
                         float spread = (GD.Randf() - 0.5f) * 1.6f;
                         var dir = fwd.Rotated(Vector3.Up, spread);
-                        var drop = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.18f + GD.Randf() * 0.28f, Height = 0.4f }, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = Game.ToonEmissive(bcol, 1.6f, 0.03f) };
+                        var drop = new MeshInstance3D { Mesh = Vis.Sphere(0.18f + GD.Randf() * 0.28f, 0.4f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = Game.ToonEmissive(bcol, 1.6f, 0.03f) };
                         Game.I.AddChild(drop); drop.GlobalPosition = basePos + Vector3.Up * (GD.Randf() * 1.4f);
                         float reach = 6f + GD.Randf() * 14f;
                         var land = basePos + dir * reach; land.Y = 0.1f;
@@ -6682,13 +7446,13 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     Ring(GlobalPosition, bcol, rad, 0.7f);
                     Ring(GlobalPosition, bcol.Lerp(Colors.White, 0.35f), rad * 0.55f, 0.5f);
                     var v = new Vfx(); Game.I.AddChild(v); v.GlobalPosition = GlobalPosition + new Vector3(0, 1f, 0);
-                    v.Init(new SphereMesh { Radius = rad * 0.6f, Height = rad * 1.2f }, bcol, 0.7f, 8f);
+                    v.Init(Vis.Sphere(rad * 0.6f, rad * 1.2f), bcol, 0.7f, 8f);
                     Game.I.SpawnGroundSigil(GlobalPosition, rad, bcol);          // a blood sigil lingers on the ground
                     Game.I.SpawnBloodMist(GlobalPosition, rad * 0.7f);           // a burst of gore
 
                     // a TOWERING, churning column of drawn blood erupts and writhes up out of her (~2.5s, not a half-second flash)
                     float ch = rad * 0.9f + 9f;
-                    var col3 = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.7f, BottomRadius = 2.6f, Height = ch, RadialSegments = 16 }, MaterialOverride = Game.ElementBoltMat(bcol, DamageType.Blood), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+                    var col3 = new MeshInstance3D { Mesh = Vis.Cylinder(0.7f, 2.6f, ch, 16), MaterialOverride = Game.ElementBoltMat(bcol, DamageType.Blood), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
                     Game.I.AddChild(col3); col3.GlobalPosition = GlobalPosition + new Vector3(0, ch * 0.5f - 0.5f, 0);
                     col3.Scale = new Vector3(0.15f, 0.3f, 0.15f);
                     var ct = col3.CreateTween();
@@ -6697,7 +7461,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     ct.TweenProperty(col3, "scale", new Vector3(0.04f, 1.25f, 0.04f), 0.7f).SetEase(Tween.EaseType.In); // thin out + draw up as it dissipates (additive shader → fade by scale, not alpha)
                     ct.TweenCallback(Callable.From(() => { if (GodotObject.IsInstanceValid(col3)) col3.QueueFree(); }));
                     // a bright inner core so the column reads hot even from afar
-                    var core = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.28f, BottomRadius = 1.0f, Height = ch, RadialSegments = 10 }, MaterialOverride = Game.ToonEmissive(bcol.Lerp(Colors.White, 0.35f), 2.8f, 0.03f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+                    var core = new MeshInstance3D { Mesh = Vis.Cylinder(0.28f, 1.0f, ch, 10), MaterialOverride = Game.ToonEmissive(bcol.Lerp(Colors.White, 0.35f), 2.8f, 0.03f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
                     Game.I.AddChild(core); core.GlobalPosition = col3.GlobalPosition; core.Scale = new Vector3(0.15f, 0.3f, 0.15f);
                     var cot = core.CreateTween();
                     cot.TweenProperty(core, "scale", new Vector3(1f, 1f, 1f), 0.3f).SetEase(Tween.EaseType.Out);
@@ -6710,7 +7474,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                         float a0 = rb / 12f * Mathf.Tau;
                         float rr = rad * 0.42f;
                         var start = GlobalPosition + new Vector3(Mathf.Cos(a0) * rr, ch * 0.32f, Mathf.Sin(a0) * rr);
-                        var ribbon = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.34f, Height = ch * 0.7f, RadialSegments = 6 }, MaterialOverride = Game.ToonEmissive(bcol, 1.9f, 0.03f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+                        var ribbon = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.34f, ch * 0.7f, 6), MaterialOverride = Game.ToonEmissive(bcol, 1.9f, 0.03f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
                         Game.I.AddChild(ribbon); ribbon.GlobalPosition = start;
                         ribbon.RotationDegrees = new Vector3((GD.Randf() - 0.5f) * 40f, GD.Randf() * 360f, (GD.Randf() - 0.5f) * 40f);
                         var rt = ribbon.CreateTween(); rt.SetParallel(true);
@@ -6745,7 +7509,6 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 }
                 var f = new GroundField { Type = FieldType.Hex, Radius = radBase, Dur = fieldDur, Power = dps * 0.4f, FromCombo = true, DType = DamageType.Blood, TintColor = DamageTypes.Col(DamageType.Blood), RotDps = dps, RotPersist = ModRot };
                 Game.I.AddChild(f); f.GlobalPosition = new Vector3(GlobalPosition.X, 0.04f, GlobalPosition.Z);
-                Game.I.NetMgr?.BroadcastField((int)FieldType.Hex, new Vector3(GlobalPosition.X, 0.04f, GlobalPosition.Z), rad, fieldDur, false, DamageTypes.Col(DamageType.Blood), (int)DamageType.Blood);   // (NEW) allies see the rot field
                 {
                     var rcol = DamageTypes.Col(DamageType.Blood);
                     Ring(GlobalPosition, rcol, rad, 0.7f);
@@ -6753,7 +7516,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     for (int b = 0; b < 7; b++)
                     {
                         float a = GD.Randf() * Mathf.Tau, rr = GD.Randf() * rad;
-                        var bub = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.5f + GD.Randf() * 0.7f, Height = 1f }, MaterialOverride = Game.ToonEmissive(rcol, 1.8f, 0.04f) };
+                        var bub = new MeshInstance3D { Mesh = Vis.Sphere(0.5f + GD.Randf() * 0.7f, 1f), MaterialOverride = Game.ToonEmissive(rcol, 1.8f, 0.04f) };
                         Game.I.AddChild(bub);
                         bub.GlobalPosition = GlobalPosition + new Vector3(Mathf.Cos(a) * rr, 0.2f, Mathf.Sin(a) * rr);
                         var bt = bub.CreateTween();
@@ -6795,7 +7558,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     {
                         float a = i / 9f * Mathf.Tau, rr = 2.5f + GD.Randf() * 3f;
                         var rp = new Vector3(at.X + Mathf.Cos(a) * rr, 0f, at.Z + Mathf.Sin(a) * rr);
-                        var root = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.35f, Height = 2.4f }, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = Game.ToonEmissive(ncol, 0.8f, 0.05f) };
+                        var root = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.35f, 2.4f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = Game.ToonEmissive(ncol, 0.8f, 0.05f) };
                         Game.I.AddChild(root); root.GlobalPosition = new Vector3(rp.X, -1f, rp.Z);
                         root.RotationDegrees = new Vector3((GD.Randf() - 0.5f) * 25f, GD.Randf() * 360f, (GD.Randf() - 0.5f) * 25f);
                         var rt = root.CreateTween();
@@ -6824,7 +7587,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     {
                         float spread = (GD.Randf() - 0.5f) * 1.5f;
                         var dir = fwd2.Rotated(Vector3.Up, spread);
-                        var puff = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.3f + GD.Randf() * 0.5f, Height = 0.7f }, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = Game.ToonEmissive(ncol.Lerp(new Color(0.4f, 0.3f, 0.2f), 0.5f), 0.5f, 0.05f) };
+                        var puff = new MeshInstance3D { Mesh = Vis.Sphere(0.3f + GD.Randf() * 0.5f, 0.7f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = Game.ToonEmissive(ncol.Lerp(new Color(0.4f, 0.3f, 0.2f), 0.5f), 0.5f, 0.05f) };
                         Game.I.AddChild(puff); puff.GlobalPosition = new Vector3(GlobalPosition.X, 0.3f, GlobalPosition.Z) + dir * (2f + GD.Randf() * 2f);
                         var land = puff.GlobalPosition + dir * (5f + GD.Randf() * 8f) + Vector3.Up * (1f + GD.Randf());
                         var pt = puff.CreateTween(); pt.SetParallel(true);
@@ -6855,7 +7618,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     for (int i = 0; i < 8; i++)
                     {
                         float a = i / 8f * Mathf.Tau;
-                        var plate = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.5f, 1.7f, 0.28f) }, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = Game.ToonEmissive(ncol.Lerp(new Color(0.35f, 0.24f, 0.12f), 0.65f), 0.4f, 0.05f) };
+                        var plate = new MeshInstance3D { Mesh = Vis.Box(new Vector3(0.5f, 1.7f, 0.28f)), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = Game.ToonEmissive(ncol.Lerp(new Color(0.35f, 0.24f, 0.12f), 0.65f), 0.4f, 0.05f) };
                         Game.I.AddChild(plate);
                         var seat = GlobalPosition + new Vector3(Mathf.Cos(a) * 1.05f, 1.0f, Mathf.Sin(a) * 1.05f);
                         plate.GlobalPosition = GlobalPosition + new Vector3(Mathf.Cos(a) * 1.8f, -1.2f, Mathf.Sin(a) * 1.8f);
@@ -6893,7 +7656,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 // themselves are Y-synced now, so allies still see the chaos even if the funnel doesn't track.
                 float radius = (10f + t * 1.5f) * S.SpellArea;
                 var cy = new Cyclone(); Game.I.AddChild(cy);
-                cy.Init(this, new Vector3(GlobalPosition.X, _hurriBaseY, GlobalPosition.Z), radius, UltActiveT + 0.5f, 0f, true, true);  // visualOnly funnel we reposition each frame
+                cy.Init(this, new Vector3(GlobalPosition.X, _hurriBaseY, GlobalPosition.Z), radius, UltActiveT + 0.5f, 0f, true, true, tier: t);  // visualOnly funnel we reposition each frame; same tier-density read as the Cyclone ult
                 _hurriVfx = cy;
                 Game.I.NetMgr?.BroadcastVfx(46, new Vector3(GlobalPosition.X, _hurriBaseY, GlobalPosition.Z), Vector3.Up, radius, UltActiveT, col);   // trackable funnel for allies
                 {
@@ -6920,7 +7683,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 float dps = Base() * (2.6f + t * 0.5f);                    // (REWORK) more base damage; grinds bosses/single targets too
                 var cy = new Cyclone();
                 Game.I.AddChild(cy);
-                cy.Init(this, pos, radius, dur, dps, ModCyclone, false, eatsProjectiles: true);   // (NEW) its wall eats enemy projectiles
+                cy.Init(this, pos, radius, dur * DurMul, dps, ModCyclone, false, eatsProjectiles: true, tier: t);   // (DURATION) node gets the EFFECTIVE duration — the meter drains at dt/DurMul, so a raw value ends early   // (NEW) its wall eats enemy projectiles; tier drives how FULL the funnel reads
                 Game.I.NetMgr?.BroadcastVfx(11, pos, Vector3.Up, radius, dur, DamageTypes.Col(DamageType.Wind));  // allies see a visual-only twister
                 {
                     var wcol = DamageTypes.Col(DamageType.Wind);
@@ -6964,7 +7727,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 UltLingerT = dur; UltMax = dur;   // the blizzard field lingers `dur` s (UltActive is a 1s flag); drives the HUD meter
                 float dps = Base() * (1.2f + t * 0.3f) * (ModBlizzard ? 1.35f : 1f);          // (REWORK) more base damage
                 float freezeChance = ModBlizzard ? 1f : Mathf.Min(0.5f, 0.10f + t * 0.10f);   // Whiteout: icicles always freeze
-                var bz = new Blizzard(); Game.I.AddChild(bz); bz.Init(this, pos, radius, dur, dps, freezeChance, false);
+                var bz = new Blizzard(); Game.I.AddChild(bz); bz.Init(this, pos, radius, dur * DurMul, dps, freezeChance, false);   // (DURATION) node gets the EFFECTIVE duration — the meter drains at dt/DurMul, so a raw value ends early
                 Game.I.NetMgr?.BroadcastVfx(51, pos, Vector3.Up, radius, dur, DamageTypes.Col(DamageType.Frost));
                 {
                     var fcol = DamageTypes.Col(DamageType.Frost);
@@ -6983,7 +7746,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 UltLingerT = dur; UltMax = dur;   // the elemental fights for `dur` s (UltActive is a 1s flag); drives the HUD meter
                 float size = (2.6f + t * 0.4f) * (ModFrostElem ? 1.4f : 1f) * S.SpellArea;
                 float dmg = Base() * (1.5f + t * 0.35f);                                        // (REWORK) a bit more base damage
-                var fe = new FrostElemental(); Game.I.AddChild(fe); fe.Init(this, GlobalPosition, size, dur, dmg, false, ModFrostElem);   // Avalanche: splits on melt
+                var fe = new FrostElemental(); Game.I.AddChild(fe); fe.Init(this, GlobalPosition, size, dur * DurMul, dmg, false, ModFrostElem);   // (DURATION) node gets the EFFECTIVE duration — the meter drains at dt/DurMul, so a raw value ends early   // Avalanche: splits on melt
                 Game.I.NetMgr?.BroadcastVfx(53, GlobalPosition, Vector3.Zero, size, dur, DamageTypes.Col(DamageType.Frost));
                 {
                     // the golem coalesces out of the ground — shards of ice heave up and lock together where it forms
@@ -6996,7 +7759,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                         float a = i / (float)shards * Mathf.Tau, rr = size * (0.8f + GD.Randf() * 1.1f);
                         var sp = gp + new Vector3(Mathf.Cos(a) * rr, 0f, Mathf.Sin(a) * rr);
                         float h = 1.4f + GD.Randf() * (size * 0.9f);
-                        var shard = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.28f + GD.Randf() * 0.22f, Height = h, RadialSegments = 5 }, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = Game.ToonEmissive(fcol.Lerp(Colors.White, 0.35f), 1.1f, 0.06f) };
+                        var shard = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.28f + GD.Randf() * 0.22f, h, 5), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = Game.ToonEmissive(fcol.Lerp(Colors.White, 0.35f), 1.1f, 0.06f) };
                         Game.I.AddChild(shard); shard.GlobalPosition = new Vector3(sp.X, -h, sp.Z);
                         shard.RotationDegrees = new Vector3((GD.Randf() - 0.5f) * 25f, GD.Randf() * 360f, (GD.Randf() - 0.5f) * 25f);
                         var st = shard.CreateTween();
@@ -7021,7 +7784,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 UltLingerT = dur; UltMax = dur;   // the sunder keeps erupting spears for `dur` s; drives the HUD meter
                 float thrust = Base() * (2.2f + t * 0.6f);     // emergence hit — hits hard, can crit
                 float cold = Base() * (0.25f + t * 0.1f);      // per cold-tick, slight
-                var df = new DeepFreeze(); Game.I.AddChild(df); df.Init(this, pos, area, dur, false, ModDeepFreeze, t, thrust, cold);
+                var df = new DeepFreeze(); Game.I.AddChild(df); df.Init(this, pos, area, dur * DurMul, false, ModDeepFreeze, t, thrust, cold);   // (DURATION) node gets the EFFECTIVE duration — the meter drains at dt/DurMul, so a raw value ends early
                 Game.I.NetMgr?.BroadcastVfx(52, pos, Vector3.Up, area, dur, DamageTypes.Col(DamageType.Frost));
                 {
                     var fcol = DamageTypes.Col(DamageType.Frost);
@@ -7040,7 +7803,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 float radius = (12f + t * 0.8f) * (ModPlague ? 1.4f : 1f) * S.SpellArea;
                 _hexGroup = ++_curseGroupSeq;                 // one shared mega-group so damage cascades across everyone inside
                 UltActive = true; UltActiveT = 15f + t * 1.0f; UltMax = UltActiveT;   // (REWORK) base 15s + HUD meter
-                _hexTickT = 0f; _hexNetT = 0f;
+                _hexTickT = 0f; _hexNetT = 0f; _hexHeld.Clear();   // (FINALE) fresh roster — never carry a previous cast's crowd
                 if (_hexVfx != null && GodotObject.IsInstanceValid(_hexVfx)) _hexVfx.QueueFree();
                 _hexVfx = BuildHexField(radius); Game.I.AddChild(_hexVfx);
                 _hexVfx.GlobalPosition = new Vector3(GlobalPosition.X, 0.05f, GlobalPosition.Z);
@@ -7093,7 +7856,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     Ring(feet, ecol, 6f, 0.6f);
                     Ring(feet, ecol.Lerp(Colors.White, 0.4f), 3.5f, 0.5f);
                     // a roaring column of fire hurls her aloft
-                    var column = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 1.4f, BottomRadius = 2.4f, Height = 16f }, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = Game.ToonEmissive(ecol, 2.4f, 0.03f) };
+                    var column = new MeshInstance3D { Mesh = Vis.Cylinder(1.4f, 2.4f, 16f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = Game.ToonEmissive(ecol, 2.4f, 0.03f) };
                     Game.I.AddChild(column); column.GlobalPosition = feet + Vector3.Up * 7f;
                     column.Scale = new Vector3(0.2f, 1f, 0.2f);
                     var colt = column.CreateTween(); colt.SetParallel(true);
@@ -7123,7 +7886,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     for (int i = 0; i < 8; i++)
                     {
                         float a = i / 8f * Mathf.Tau, rr = 0.9f + GD.Randf() * 0.9f;
-                        var jet = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.3f, Height = 1.6f + GD.Randf() * 1.2f }, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = Game.ToonEmissive(ecol, 2.2f, 0.03f) };
+                        var jet = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.3f, 1.6f + GD.Randf() * 1.2f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = Game.ToonEmissive(ecol, 2.2f, 0.03f) };
                         Game.I.AddChild(jet);
                         jet.GlobalPosition = GlobalPosition + new Vector3(Mathf.Cos(a) * rr, 0.3f, Mathf.Sin(a) * rr);
                         jet.Scale = new Vector3(1f, 0.1f, 1f);
@@ -7245,7 +8008,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 float baseDmg = Base() * (1.0f + t * 0.25f);         // per bolt
                 float hpScale = 0.03f + t * 0.008f;                  // + this fraction of the target's max HP per bolt
                 float bossCapMul = 2.5f + t * 0.3f;                  // bosses: hp-bonus capped at base×this (strong but bounded)
-                Game.I.FireArcaneStorm(this, pos, radius, dur, ModArcUnbound, t, baseDmg, hpScale, bossCapMul, CritChanceNow, CritMultPublic());
+                Game.I.FireArcaneStorm(this, pos, radius, dur * DurMul, ModArcUnbound, t, baseDmg, hpScale, bossCapMul, CritChanceNow, CritMultPublic());   // (DURATION) node gets the EFFECTIVE duration — the meter drains at dt/DurMul, so a raw value ends early
                 UltActive = true; UltActiveT = 1f; UltLingerT = dur; UltMax = dur;   // brief cast flag + the field-linger duration meter (no recharge until it fades)
                 var ocol = DamageTypes.Col(DamageType.Arcane);
                 Ring(pos, ocol, radius, 0.7f);
@@ -7258,7 +8021,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     }
 
     // Arcane ULT 1 — Ascension: free flight (Space up / Ctrl down); LMB rains massive chain-lightning that hits several
-    // foes at once and arcs to their neighbours; crits heal (passive) and kills lightly heal (this ult).
+    // foes at once and arcs to their neighbours; crits return mana (passive) and kills lightly heal (this ult).
     private void UpdateArcaneAscend(float dt)
     {
         if (Downed || !Game.I.SimActive) { EndArcaneAscend(); return; }
@@ -7275,7 +8038,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         _grounded = false; _vy = 0f; _noFall = 1f;
         _arcaneAscendFireT -= dt;
         if (Input.IsActionPressed("cast") && _arcaneAscendFireT <= 0f) { _arcaneAscendFireT = Mathf.Max(0.14f, S.FireCd) * 1.15f; FireArcaneUltLightning(); }
-        UltActiveT -= dt;
+        UltActiveT -= dt / DurMul;
         if (UltActiveT <= 0f) EndArcaneAscend();
     }
     private void EndArcaneAscend() { _arcaneAscend = false; UltActive = false; UltDmgMul = 1f; _noFall = 3f; _iframe = Mathf.Max(_iframe, 0.3f); if (_arcaneAura != null && GodotObject.IsInstanceValid(_arcaneAura)) { _arcaneAura.QueueFree(); _arcaneAura = null; } }
@@ -7350,7 +8113,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     {
         var col = DamageTypes.Col(DamageType.Curse);
         var root = new Node3D();
-        var dome = new MeshInstance3D { Mesh = new SphereMesh { Radius = radius, Height = radius * 2f } };
+        var dome = new MeshInstance3D { Mesh = Vis.Sphere(radius, radius * 2f) };
         var dm = Game.ToonEmissive(col, 1.1f, 0f); dm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; dm.AlbedoColor = new Color(col.R, col.G, col.B, 0.11f);
         dome.MaterialOverride = dm; root.AddChild(dome);
         root.AddChild(new OmniLight3D { OmniRange = radius * 1.2f, LightColor = col, LightEnergy = 2.2f });
@@ -7362,7 +8125,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // other. (DOOM REWORK) it's the ult-scale Danse Macabre: stand in the ring and the pack loads up and eats itself.
     private void UpdateHexCircle(float dt)
     {
-        UltActiveT -= dt;
+        UltActiveT -= dt / DurMul;
         int t = UltTier;
         float radius = (12f + t * 0.8f) * (ModPlague ? 1.4f : 1f) * S.SpellArea;
         if (_hexVfx != null && GodotObject.IsInstanceValid(_hexVfx))
@@ -7378,9 +8141,16 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 e.AddDoom(Base() * (0.5f + t * 0.12f) * DoomPower);   // (DOOM) the ring loads every bank inside it, fast
                 e.Hurt(Base() * (0.22f + t * 0.06f), DamageType.Curse, true);                 // (REWORK) the ring itself gnaws — more base dps, scales with tiers
                 if (ModPlague) e.Hurt(Base() * (0.32f + t * 0.08f), DamageType.Curse, true);  // Plaguebearer: the ring also festers harder
-                // …and turns them on each other for as long as they stand in it. Re-issued on the same 0.25s tick, so a
-                // foe that wanders out simply stops being refreshed and comes back to its senses.
-                if (!e.Puppeted) { var v = NearestFoeTo(e, radius); if (v != null) e.Puppet(v, 1.2f, 0, Base() * 0.3f * DoomPower); }
+                // (REWORK) TOTAL POSSESSION, not a leash. Her charged Doom Cloud already does "a ground area that loads
+                // banks and sets them squabbling" — if the ult were only a bigger version of that it would be the
+                // weakest kind of ult. So the ring OWNS everything inside it outright: re-issued every tick even on a
+                // foe that's already turned, with a leash covering the rest of the ult, so nobody drifts back to their
+                // senses mid-field. The cloud borrows them for half a second; this takes them.
+                {
+                    var v = NearestFoeTo(e, radius);
+                    if (v != null) e.Puppet(v, UltActiveT + 1.5f, 0, Base() * 0.3f * DoomPower);
+                }
+                if (!_hexHeld.Contains(e)) _hexHeld.Add(e);   // remember everyone it ever took — the finale claims them all
             }
         }
         _hexNetT -= dt;
@@ -7389,13 +8159,47 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         {
             UltActive = false;
             if (_hexVfx != null && GodotObject.IsInstanceValid(_hexVfx)) { _hexVfx.QueueFree(); _hexVfx = null; }
+            HexFinale(radius);
         }
+    }
+
+    private readonly System.Collections.Generic.List<Enemy> _hexHeld = new();
+    public static int HexFinalePopped = 0;   // (HARNESS) how many banks the last finale set off
+    // (REWORK) THE GRAND FINALE. The ring spends its whole duration loading banks; this is where she pulls the trigger
+    // on all of them at once. It's the agency the Doom Cloud deliberately gave up — the cloud only ever builds, the
+    // fuse decides on its own schedule, and this is the one moment she chooses when a whole field goes off together.
+    // Safe to fire on a crowd: DetonateDoom has a per-frame ceiling that DEFERS the overflow to the next frame rather
+    // than dropping it, so a fifty-foe finale spreads over a few frames instead of stalling one.
+    private void HexFinale(float radius)
+    {
+        var col = DamageTypes.Col(DamageType.Curse);
+        int popped = 0;
+        // NO distance gate. A possessed crowd CHASES EACH OTHER, so it drifts — measured in the scenario, the ring took
+        // all eight and they'd wandered clear of it by the time the music stopped, and a radius check at the finale
+        // skipped every one of them. Membership in _hexHeld is the right test: she took them, so they go off, wherever
+        // their feet carried them. It also stops the ult being defeated by its own possession.
+        foreach (var e in _hexHeld.ToArray())
+        {
+            if (e == null || e.Dead || e.Remote || !GodotObject.IsInstanceValid(e)) continue;
+            if (!e.Doomed) continue;
+            e.DetonateDoom(1f, RollCrit(), (1.2f + 0.5f * UltTier) * S.SpellArea);
+            popped++;
+        }
+        _hexHeld.Clear();
+        HexFinalePopped = popped;
+        Vector3 at = GlobalPosition;
+        Game.I.SpawnGroundSigil(at, radius, col);
+        Ring(at + Vector3.Up * 0.5f, col, radius * 1.1f, 0.6f);
+        Ring(at + Vector3.Up * 0.5f, col.Lerp(Colors.White, 0.5f), radius * 0.6f, 0.45f);
+        Game.I.NetMgr?.BroadcastVfx(58, at, Vector3.Up, radius, 0f, col);
+        Game.I.Sfx?.CurseCrush(at);
+        if (popped > 0) Game.I.Hud?.Banner($"the music stops — {popped} go off at once");
     }
 
     // Life Drain: free flight + drain-link everything in range, banking the stolen life; on end, detonate for the bank.
     private void UpdateLifeDrain(float dt)
     {
-        UltActiveT -= dt;
+        UltActiveT -= dt / DurMul;
         int t = UltTier;
         float radius = (11f + t * 1.5f) * S.SpellArea;
         // ---- free flight (Rammatra): rise to a hover, Space climbs, Ctrl descends, movement keys drift ----
@@ -7490,7 +8294,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     {
         var col = DamageTypes.Col(DamageType.Curse);
         var root = new Node3D();
-        var shell = new MeshInstance3D { Mesh = new SphereMesh { Radius = 1.4f, Height = 2.8f } };
+        var shell = new MeshInstance3D { Mesh = Vis.Sphere(1.4f, 2.8f) };
         var sm = Game.ToonEmissive(col, 1.3f, 0f); sm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; sm.AlbedoColor = new Color(col.R, col.G, col.B, 0.14f);
         shell.MaterialOverride = sm; shell.Position = new Vector3(0, 1.0f, 0); root.AddChild(shell);
         root.AddChild(new OmniLight3D { OmniRange = 4.5f, LightColor = col, LightEnergy = 2.4f, Position = new Vector3(0, 1.2f, 0), ShadowEnabled = false });
@@ -7575,6 +8379,36 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     private int _attuneEarned = 0;
     private readonly HashSet<int> _perkLit = new();      // nodes ACTIVATED this run (with attribute points)
     private readonly HashSet<int> _routesDone = new();
+    // (HIDDEN ROUTES) the attune screen TRACES a completed route across the tree, so the payoff is drawn where the
+    // player is actually looking — PurchasePerk is only reachable from that popup, so completion always happens there.
+    // A banner fires once and is gone; the trace is the standing record of what the run found.
+    public bool RouteDone(int ri) => _routesDone.Contains(ri);
+    public int RouteJustDone = -1;      // most recently completed route — its path is revealed node by node
+    public ulong RouteDoneMs = 0;       // wall-clock stamp, NOT a ticking timer: the attune popup pauses the sim, so a _Process countdown would never run
+    // The reveal: each node of the path ignites in turn, a shine sweeps the finished path, then the whole thing rings.
+    public const float RouteStepSec = 0.15f;    // per node
+    public const float RouteShineSec = 0.75f;
+    public const float RouteRingSec = 1.7f;
+    public float RouteAnimAge => RouteJustDone < 0 ? 999f : (Time.GetTicksMsec() - RouteDoneMs) / 1000f;
+    public float RouteAnimTotal
+    {
+        get
+        {
+            if (RouteJustDone < 0) return 0f;
+            var rs = Perks.Routes(WitchIndex);
+            if (RouteJustDone >= rs.Length) return 0f;
+            return rs[RouteJustDone].Req.Length * RouteStepSec + RouteShineSec + RouteRingSec;
+        }
+    }
+    public bool RouteAnimPlaying => RouteJustDone >= 0 && RouteAnimAge < RouteAnimTotal;
+    // Skip = jump the clock past the end. Everything downstream reads off the age, so the finished state falls out for
+    // free and any sound the sequence still owed fires on the next draw rather than being lost.
+    public void SkipRouteAnim()
+    {
+        if (RouteJustDone < 0) return;
+        ulong span = (ulong)(RouteAnimTotal * 1000f) + 50;
+        RouteDoneMs = Time.GetTicksMsec() > span ? Time.GetTicksMsec() - span : 0;
+    }
     public bool PerkLit(int id) => _perkLit.Contains(id);
     public List<int> PerkAvailable()                     // gold-OWNED nodes that are graph-reachable from the lit set (or roots)
     {
@@ -7582,7 +8416,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         foreach (int n in Perks.Available(WitchIndex, _perkLit)) if (Perks.Owned(WitchIndex, n)) outl.Add(n);
         return outl;
     }
-    public void ResetPerks() { _perkLit.Clear(); _routesDone.Clear(); AttunePoints = 1; _attuneEarned = 1; }   // start with 1 point
+    public void ResetPerks() { _perkLit.Clear(); _routesDone.Clear(); RouteJustDone = -1; RouteDoneMs = 0; AttunePoints = 1; _attuneEarned = 1; }   // start with 1 point
 
     // Every witch-specific scalar back to its DECLARED default. Perk nodes, hidden routes and affinity cards all apply
     // their effect imperatively (`Apply(p)` just mutates a field), so clearing the bookkeeping in ResetPerks does NOT
@@ -7598,7 +8432,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         BlessBonus = 0f; MoteFork = 0; Interventions = 0; MartyrGrace = false; RadiantMote = false; GuardianAegis = false;
         // Crimson
         AuraBonusR = 0f; AuraHealMul = 1f; FinHpCost = 0.18f; MaxArmor = 3;
-        SanguineFrenzy = false; Hemoclast = false; Bloodbath = false; CrimsonFrenzy = false;
+        SanguineFrenzy = false; FrenzyPeak = 0.25f; Hemoclast = false; Bloodbath = false; CrimsonFrenzy = false;
         // Verdant
         GroveEvery = 14; GroveBonusEnts = 0; MinionDmgMul = 1f; PoisonMul = 1f;
         MinionChain = false; AncientGrove = false; VerdantVitality = false;
@@ -7612,15 +8446,22 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         // Forsaken
         MaxLinks = 6; CurseRate = 2.5f; CurseShareFrac = 0.5f; CurseSpreadRange = 18f;
         CurseBonusMul = 1.5f; CurseStackCap = 5f; CurseBeamLifesteal = 0.13f;
+        BloodStackBonus = 0;   // run-scoped like every other witch scalar — miss this and it compounds across restarts
         CurseBonusType = DamageType.Curse; CurseBonusType2 = -1; SoulTether = false; WitheringPresence = false;
-        DoomPower = 1f; DoomFocus = 1f; DoomRate = 0.2f; DoomSpreadRadius = 5f;                          // (DOOM) …or a witch swap carries her wind-up and perk scaling over
+        DoomPower = 1f; DoomFocus = 1f; DoomRate = 0.2f; DoomSpreadRadius = 5f; DoomSplashBonus = 0f;     // (DOOM) …or a witch swap carries her wind-up and perk scaling over
+        // (WITCH LADDER) the element bonus is earned on WITCH-GATED cards, and ElementDmgMul keys off the CURRENT
+        // witch's type — leaving it set would silently re-point a Forsaken's +Curse% onto whatever she swapped into.
+        ElementBonus = 0f;
         EffigyTgt = null; EffigyT = 0f; EffigyShare = 0f; EffigyBurst = 0;        // and the doll never survives the swap either
         // Ember
         EmberBurnMul = 1f; FlameReachMul = 1f; LivingBombMul = 1f;
         EmberInferno = false; FervorWildfire = 0; FervorPhoenix = 0;
         // Arcane
-        ArcanePowerMul = 1f; ArcaneCritHealBonus = 0f; ArcaneMarkDur = 3f;
+        ArcanePowerMul = 1f; ArcaneCritManaBonus = 0f; ArcaneMarkDur = 3f; ArcaneChainMax = 6;
         ArcaneChainReaction = false; ArcanePersistMarks = false; ArcaneLiving = false;
+        // Fae — the guardian cap was NEVER reset here, so a Fae→other→Fae swap kept every Court of Wings she had banked
+        MaxFaeGuardians = 12; EndlessRevel = false; Wyrd = false;
+        WildMagicBonus = 0f; WildMagicIcdMul = 1f; WildMagicPower = 1f;
         // (CARDS) situational bonuses + on-hit behaviours are run-scoped too — miss these and the leak comes straight back
         SitNight = SitAirborne = SitLowHp = SitHighHp = SitComboCap = SitPostDash = SitGrove = SitStill = SitFullMana = 0f;
         KillRefreshCombo = false; KillHeal = 0f; CritMana = 0f;
@@ -7647,9 +8488,11 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             bool all = true; foreach (int n in r.Req) if (!_perkLit.Contains(n)) { all = false; break; }
             if (!all) continue;
             _routesDone.Add(ri); r.Apply?.Invoke(this);
+            RouteJustDone = ri; RouteDoneMs = Time.GetTicksMsec();
             Perks.MarkDiscovered(WitchIndex, ri);
-            Game.I?.Hud?.Banner($"HIDDEN KEYSTONE — {r.Name}");
-            Game.I?.Sfx?.WardComplete();
+            // No banner and no sound here any more. Both used to fire the instant the set closed — a line of text over
+            // the tree the player was already staring at, and a chime with nothing on screen to match it. The attune
+            // view now owns the whole reveal, so the ring lands ON the moment the path finishes tracing.
         }
     }
 
@@ -7733,23 +8576,10 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 Game.I.SpawnPollen(GlobalPosition + Vector3.Up * 0.7f, r, new Color(1f, 0.6f, 0.25f), 2, 0.7f, net: false);
             }
         }
-        else if (ArcaneWitch)
-        {
-            // Arcane Feedback: her homing missiles occasionally shoot down an incoming enemy bolt that's close by
-            EnemyBolt best = null; float bd = 5.5f;
-            foreach (var b in EnemyBolt.All)
-            {
-                if (b == null || b.Remote || !GodotObject.IsInstanceValid(b)) continue;
-                float d = b.GlobalPosition.DistanceTo(GlobalPosition);
-                if (d < bd) { bd = d; best = b; }
-            }
-            if (best != null)
-            {
-                var bp = best.GlobalPosition; best.QueueFree();
-                Game.I.SpawnArcaneRupture(bp, 1.6f);
-                Game.I.Sfx?.ArcaneBlast(bp, false);
-            }
-        }
+        // (REMOVED) Arcane's bolt intercept. It deleted the nearest incoming enemy bolt within 5.5u on every 0.25s
+        // tick — uncapped, four times a second — which against any ranged pack was close to blanket immunity to
+        // projectiles, on top of a passive that already healed her. She keeps her damage identity; she no longer gets
+        // free defence she never has to aim.
     }
 
     private void UpdateUlt(float dt)
@@ -7774,12 +8604,26 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (_windBoonT > 0f) _windBoonT -= dt;   // Eyewall buff decays (NEW)
         if (Cloudfeather && Airborne && !Downed && Hp < S.MaxHp) Heal(S.MaxHp * 0.025f * dt);   // Cloudfeather: mend while aloft (NEW)
         if (_barkT > 0f) { _barkT -= dt; if (_barkT <= 0f) BarkBurst(); }   // Barkskin expiry burst
-        if (UltActive && (Ult == UltKind.GroveGuardian || Ult == UltKind.WildSwarm || Ult == UltKind.Barkskin
-            || Ult == UltKind.Cyclone || Ult == UltKind.Blizzard || Ult == UltKind.FrostElemental || Ult == UltKind.DeepFreeze))   // simple-countdown ults (NEW)
+        // (DURATION) Two groups, and they must drain differently.
+        //   SCALED: the effect's own lifetime was multiplied by DurMul at cast, so the meter matches at dt/DurMul.
+        //   RAW: the Guardian's stomps and the Swarm's charge are ANIMATION-driven — Spell Duration cannot add slams,
+        //   so scaling their meter just leaves the bar running after the entity has finished and left.
+        if (UltActive && (Ult == UltKind.Barkskin || Ult == UltKind.Cyclone || Ult == UltKind.Blizzard
+            || Ult == UltKind.FrostElemental || Ult == UltKind.DeepFreeze))
+        {
+            UltActiveT -= dt / DurMul;
+            if (UltActiveT <= 0f) UltActive = false;
+        }
+        if (UltActive && (Ult == UltKind.GroveGuardian || Ult == UltKind.WildSwarm))
         {
             UltActiveT -= dt;
             if (UltActiveT <= 0f) UltActive = false;
         }
+        // (FAE) the three Fae ults drain the generic HUD duration meter, but do NOT end here: each one is owned by its
+        // own node (ButterflyDance/FaeGlamour/Heartbloom), which calls back into End*. Flipping UltActive from here
+        // as well would end the ult a frame out of step with the thing still standing on the ground.
+        if (UltActive && (Ult == UltKind.ButterflyDanceUlt || Ult == UltKind.Glamour || Ult == UltKind.Heartbloom))
+            UltActiveT = Mathf.Max(0f, UltActiveT - dt / DurMul);
         if (UltActive && Ult == UltKind.Stormform)   // (REWORK) Wind Rush charges: the window runs down; ends when it's spent or empty
         {
             _windWindowT -= dt; UltActiveT = _windWindowT;
@@ -7787,7 +8631,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         }
         if (UltActive && Ult == UltKind.Hurricane)   // Hurricane: when it ends she falls; clear the funnel + suppress fall damage (NEW)
         {
-            UltActiveT -= dt;
+            UltActiveT -= dt / DurMul;
             if (UltActiveT <= 0f)
             {
                 UltActive = false;
@@ -7800,18 +8644,18 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             UltActive = false;
         if (UltActive && (Ult == UltKind.Eclipse || Ult == UltKind.LunarLight))
         {
-            UltActiveT -= dt;
+            UltActiveT -= dt / DurMul;
             if (UltActiveT <= 0f) { UltActive = false; UltDmgMul = 1f; ClearUltAura(); }
         }
         if (_exsang)   // (REWORK) Exsanguinate channel: DoT aura ticks + kill-pop-heal, and the timer runs down
         {
             UpdateExsanguinate(dt);
-            UltActiveT -= dt;
+            UltActiveT -= dt / DurMul;
             if (UltActiveT <= 0f) { _exsang = false; UltActive = false; ClearUltAura(); }
         }
         if (UltActive && (Ult == UltKind.ArcaneEruption || Ult == UltKind.ArcaneOvercharge))   // (NEW) instant eruption flag + overcharge steroid countdown
         {
-            UltActiveT -= dt;
+            UltActiveT -= dt / DurMul;
             if (UltActiveT <= 0f) { UltActive = false; if (Ult == UltKind.ArcaneOvercharge && _arcaneAura != null && GodotObject.IsInstanceValid(_arcaneAura)) { _arcaneAura.QueueFree(); _arcaneAura = null; } }
         }
         if (BurnLifestealT > 0f) BurnLifestealT -= dt;   // (NEW) Wildfire Rush lifesteal window
@@ -7832,6 +8676,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (UltActive && Ult == UltKind.PhoenixAscend) { UltActiveT -= dt; if (UltActiveT <= 0f) UltActive = false; }   // (REWORK) brief ACTIVE window while the phoenix bird flies — gates recharge, then clears
         if (_rushDashLingerT > 0f) _rushDashLingerT -= dt;   // (REWORK) HUD: time left on the LAST dash's lingering field (flame trail / wind area)
         if (UltActive && Ult == UltKind.HexCircle) UpdateHexCircle(dt);   // (NEW) Forsaken curse field
+        if (_clouds.Count > 0) UpdateDoomClouds(dt);                       // (DOOM CLOUD) her charged release
         if (_specter) UpdateSpecter(dt);                                   // (REWORK) LifeCurse immaterial projection drift
         if (EffigyT > 0f)   // (EFFIGY) the doll's leash. It drops early if its host dies — the bank goes with it.
         {
@@ -7846,7 +8691,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (UltActive && Ult == UltKind.Crescent)
         {
             UpdateCrescentControl(dt);
-            UltActiveT -= dt;
+            UltActiveT -= dt / DurMul;
             if (UltActiveT <= 0f)   // duration over — blades vanish
             {
                 foreach (var o in _crescents.ToArray()) if (GodotObject.IsInstanceValid(o)) o.QueueFree();
@@ -7885,13 +8730,13 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         Game.I.NetMgr?.BroadcastVfx(6, new Vector3(at.X, 0.5f, at.Z), Vector3.Zero, 9f, 0f, DamageTypes.Col(DamageType.Lunar));
         var lun = DamageTypes.Col(DamageType.Lunar);
         // the shaft of moonlight is now living plasma — flowing veins of light pouring from the heavens
-        var pillar = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = f.Radius * 0.5f, BottomRadius = f.Radius * 0.85f, Height = 30f }, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+        var pillar = new MeshInstance3D { Mesh = Vis.Cylinder(f.Radius * 0.5f, f.Radius * 0.85f, 30f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
         pillar.MaterialOverride = Game.ElementEnergyMat(lun);
         pillar.Position = new Vector3(0, 15f, 0);
         f.AddChild(pillar);
         // (REWORK) a FAINTER, moonlit-blue inner shaft — the old one was a near-white column that whited-out your view from
         // inside the well. Lower alpha + blue tint + gentler emission so you can actually SEE the fight while standing in it.
-        var core = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = f.Radius * 0.16f, BottomRadius = f.Radius * 0.26f, Height = 30f }, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        var core = new MeshInstance3D { Mesh = Vis.Cylinder(f.Radius * 0.16f, f.Radius * 0.26f, 30f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(lun.R, lun.G, lun.B, 0.18f), EmissionEnabled = true, Emission = lun, EmissionEnergyMultiplier = 0.8f, Transparency = BaseMaterial3D.TransparencyEnum.Alpha, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded } };
         core.Position = new Vector3(0, 15f, 0); f.AddChild(core);
         f.AddChild(new OmniLight3D { OmniRange = f.Radius * 2.2f, LightColor = lun, LightEnergy = 1.7f, ShadowEnabled = false, Position = new Vector3(0, 2f, 0) });
@@ -7922,7 +8767,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     public void GrantBark(float dur)
     {
         if (dur <= 0f || Downed) return;
-        _barkT = dur; _barkMax = dur;
+        // (DURATION) _barkT ticks RAW dt while the ult meter drains at dt/DurMul — scale the window itself so the
+        // immunity lasts exactly as long as the bar says it does.
+        _barkT = dur * DurMul; _barkMax = _barkT;
         _barkDmg = Base() * (4.5f + UltTier * 1.0f);   // (REWORK) a LOT more burst damage on expiry
         Shield = MaxShield;
         Game.I.Hud?.Banner("Barkskin — thorns up!");
@@ -7947,7 +8794,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             foreach (var e in Game.I.Enemies.ToArray())
                 if (e != null && !e.Dead && GodotObject.IsInstanceValid(e) && new Vector2(e.GlobalPosition.X - sp.X, e.GlobalPosition.Z - sp.Z).Length() < 2.0f + e.Radius)
                 { e.Hurt(_barkDmg * 0.4f, DamageType.Nature, true); e.Poison(Base() * 0.18f, 3.5f); break; }
-            var spike = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.28f, Height = 1.8f }, MaterialOverride = Game.ToonEmissive(col, 1.0f, 0.03f) };
+            var spike = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.28f, 1.8f), MaterialOverride = Game.ToonEmissive(col, 1.0f, 0.03f) };
             Game.I.AddChild(spike); spike.GlobalPosition = new Vector3(sp.X, 0.2f, sp.Z);
             var tw = spike.CreateTween(); tw.TweenProperty(spike, "position", new Vector3(sp.X, 1.1f, sp.Z), 0.12f);
             tw.TweenInterval(0.35f); tw.TweenProperty(spike, "transparency", 1f, 0.3f);
@@ -7990,7 +8837,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             _crescents.Add(orb);
             // each blade is forged from a flash of moonlight at its orbit point
             var forge = GlobalPosition + new Vector3(Mathf.Cos(ang) * 4.5f, 1.1f, Mathf.Sin(ang) * 4.5f);
-            var flash = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.5f, Height = 1f }, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            var flash = new MeshInstance3D { Mesh = Vis.Sphere(0.5f, 1f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
                 MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(1, 1, 1, 0.9f), EmissionEnabled = true, Emission = lun.Lerp(Colors.White, 0.6f), EmissionEnergyMultiplier = 4f, Transparency = BaseMaterial3D.TransparencyEnum.Alpha, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded } };
             Game.I.AddChild(flash); flash.GlobalPosition = forge;
             var ft = flash.CreateTween(); ft.SetParallel();
@@ -8055,7 +8902,341 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     }
 
     public void AddMana(float amt) { Mana = Mathf.Clamp(Mana + amt, 0, S.ManaMax); }
+
+    // (FAESKIP) Fae fields BID a mana-per-second rate instead of each paying it out, and the highest bid is
+    // granted once per frame. Three overlapping fields therefore pay 0.2/s total, not 0.6/s — which matters because
+    // FaeSkip drops its three fields close enough together that their edges touch by design.
+    private float _fieldManaBid = 0f;
+    public void BidFieldMana(float perSec) { if (perSec > _fieldManaBid) _fieldManaBid = perSec; }
     public void TryBurnLifesteal(float dmg) { if (BurnLifestealT > 0f && !Downed && Hp < S.MaxHp) Heal(dmg); }   // (NEW) Wildfire Rush: 100% of burn-tick damage heals her while the window is live
+
+    // ================= THE FAE WITCH =================================================================================
+    // Primary = FaeBoomerang (out-and-back, hits twice). Secondary = a charged summon of orbiting FaeGuardians.
+    // Passive = Wild Magic. See docs/ai/handoffs/fae-witch.md for the decisions behind the numbers.
+
+    public int MaxFaeGuardians = 12;                       // 12 base (2 rows of 6) → 20 game max, raised by cards
+    // (LEGENDARY CARDS) both are RULE CHANGES rather than numbers, which is why they live here and not on a perk node:
+    // PerkTree's rule 4 keeps legendary-card gates off the tree so a 550-gold keystone can't delete a card from the pool.
+    public bool EndlessRevel = false;   // guardians feed their own batch timer on contact — the ring lives while she fights
+    public bool Wyrd = false;           // Wild Magic fires far more often and can never roll the enemy-heal
+    public const float FaeGuardianBaseDur = 6f;
+    // (CARDS) "Lingering Weave" (+spell duration) has to reach the guardians — the ring IS her secondary's duration,
+    // and without this the card is dead weight for the only witch whose secondary has a timer at all.
+    public float FaeGuardianDur => FaeGuardianBaseDur * Mathf.Max(0.25f, S.SpellDur);
+    private readonly List<FaeBatch> _faeBatches = new();
+    private readonly List<FaeGuardian> _faeOrbs = new();
+    private readonly bool[] _faeSlots = new bool[FaeGuardian.GameMax];
+    private readonly FaeBatch[] _slotBatch = new FaeBatch[FaeGuardian.GameMax];   // slot -> owning batch (HUD readout)
+    public int FaeGuardianCount => _faeOrbs.Count;
+
+    // (PERF) ONE shared list of foes near the ring, rebuilt once per frame. Every orb used to call
+    // Game.Enemies.ToArray() itself — 20 copies of the whole enemy list per frame, all garbage — and then test every
+    // foe on the map. Filtering once turns O(orbs x allEnemies) into O(allEnemies + orbs x nearby), and nearby is
+    // usually 0-5 even in a horde. Invisible to the look; it was most of the cost.
+    public readonly List<Enemy> FaeNear = new();
+
+    // Batch clocks tick HERE rather than on the orbs, so every guardian of one cast expires together and the litter
+    // stays a unit. Orbs free themselves when their batch runs out.
+    private void UpdateFaeGuardians(float dt)
+    {
+        for (int i = _faeBatches.Count - 1; i >= 0; i--)
+        {
+            _faeBatches[i].Left -= dt;
+            if (_faeBatches[i].RevelCd > 0f) _faeBatches[i].RevelCd -= dt;   // (LEGENDARY) Endless Revel's per-litter refill throttle
+            if (_faeBatches[i].Left <= 0f) _faeBatches.RemoveAt(i);
+        }
+        for (int i = _faeOrbs.Count - 1; i >= 0; i--)
+        {
+            var o = _faeOrbs[i];
+            if (o == null || !GodotObject.IsInstanceValid(o)) { _faeOrbs.RemoveAt(i); continue; }
+            if (o.Batch == null || o.Batch.Left <= 0f)
+            {
+                if (o.Slot >= 0 && o.Slot < _faeSlots.Length) { _faeSlots[o.Slot] = false; _slotBatch[o.Slot] = null; }
+                _faeOrbs.RemoveAt(i);
+                if (GodotObject.IsInstanceValid(o)) o.QueueFree();
+            }
+        }
+        RebuildFaeNear();
+    }
+
+    // (PERF) the shared near-foe list the orbs sweep against. Radius is the OUTERMOST live row plus the hit pad and a
+    // margin, so nothing that could touch an orb is ever filtered out.
+    private void RebuildFaeNear()
+    {
+        FaeNear.Clear();
+        if (_faeOrbs.Count == 0 || Game.I == null) return;
+        int rows = FaeGuardian.RowsFor(MaxFaeGuardians);
+        float reach = (FaeGuardian.RowRadius(rows - 1) + FaeGuardian.HitPad) * S.SpellArea + 3f;   // pad scales too
+        var c = GlobalPosition;
+        foreach (var e in Game.I.Enemies)
+        {
+            if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) continue;
+            float dx = e.GlobalPosition.X - c.X, dz = e.GlobalPosition.Z - c.Z;
+            float rr = reach + e.Radius;
+            if (dx * dx + dz * dz > rr * rr) continue;
+            FaeNear.Add(e);
+        }
+    }
+
+    // charge 0..1 → how many orbs this cast summons. Tap = 1, full = whatever her cap allows right now.
+    public void CastFaeGuardians(float charge)
+    {
+        int cap = Mathf.Clamp(MaxFaeGuardians, 1, FaeGuardian.GameMax);
+        int want = Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(1f, cap, Mathf.Clamp(charge, 0f, 1f))), 1, cap);
+        bool full = charge >= 0.95f;
+
+        // AT CAP, EVICT THE OLDEST. A tap at a full ring must never feel like a dead button, so we make room rather
+        // than refusing the cast — and evicting oldest-first also lets her deliberately refresh a stale ring.
+        int free = FreeFaeSlots(cap);
+        while (free < want && _faeBatches.Count > 0)
+        {
+            var oldest = _faeBatches[0];
+            oldest.Left = 0f;
+            UpdateFaeGuardians(0f);
+            int now = FreeFaeSlots(cap);
+            if (now <= free) break;      // nothing was reclaimed — bail rather than spin
+            free = now;
+        }
+        want = Mathf.Min(want, Mathf.Max(1, free));
+
+        var batch = new FaeBatch { Left = FaeGuardianDur, Max = FaeGuardianDur, ModPending = full && Mods.Count > 0 };
+        _faeBatches.Add(batch);
+        // (CARDS) "Overcharge" (+max charged damage, S.MaxCharge) is otherwise a COMPLETELY DEAD card on her: it only
+        // multiplies charged-bolt damage, and her charged right-click deals none — it summons. Routing guardian damage
+        // through it keeps the card honest, and reads correctly too: a harder charge makes fiercer guardians.
+        // Normalised on the 3.0 base so stock Fae is unchanged and each Overcharge card is ~+13%.
+        float dmg = Base() * 0.30f * (S.MaxCharge / 3f);
+        for (int i = 0; i < want; i++)
+        {
+            int slot = NextFaeSlot(cap);
+            if (slot < 0) break;
+            _faeSlots[slot] = true; _slotBatch[slot] = batch;
+            var o = new FaeGuardian { Caster = this, Batch = batch, Slot = slot, Dmg = dmg };
+            Game.I.AddChild(o);
+            _faeOrbs.Add(o);
+            batch.Count++;   // count what actually SPAWNED — the loop can break early if slots ran out
+        }
+        Game.I.Sfx?.Release(DamageType.Fae);
+    }
+
+    // (HUD) seconds left on each orbit SLOT, 0 = empty. Exposed per-slot rather than per-batch so the HUD can mirror
+    // the real ring (rows of 6) without knowing anything about batching, and so "which pips are about to wink out"
+    // falls straight out of the numbers. Reuses one array — this is read every frame.
+    private readonly float[] _faeSlotLeft = new float[FaeGuardian.GameMax];
+    public float[] FaeSlotLeft()
+    {
+        for (int i = 0; i < _faeSlotLeft.Length; i++)
+            _faeSlotLeft[i] = (_faeSlots[i] && _slotBatch[i] != null) ? Mathf.Max(0f, _slotBatch[i].Left) : 0f;
+        return _faeSlotLeft;
+    }
+
+    private int FreeFaeSlots(int cap) { int n = 0; for (int i = 0; i < cap; i++) if (!_faeSlots[i]) n++; return n; }
+    private int NextFaeSlot(int cap) { for (int i = 0; i < cap; i++) if (!_faeSlots[i]) return i; return -1; }
+
+    private void FireFaeBoomerang()
+    {
+        Vector3 fwd = -_cam.GlobalTransform.Basis.Z;
+        var b = new FaeBoomerang
+        {
+            Caster = this,
+            Dir = fwd.Normalized(),
+            Range = 18f * S.SpellArea,
+            // 0.34 PER HIT, so a foe caught both ways takes ~0.68 Base against the 0.5 a single-target primary bolt
+            // deals. NO ComboMul: no other witch's NORMAL primary applies it (only their charged release does), and
+            // leaving it in gave her a multiplier the whole roster pays a charge-up for.
+            // The real weight is the PIERCE — this hits everything in the lane, twice — so per-target it must sit low.
+            Dmg = Base() * 0.34f,
+        };
+        Game.I.AddChild(b);
+        b.GlobalPosition = FireOrigin(fwd);
+        Game.I.Sfx?.Cast(DamageType.Fae);
+    }
+
+    // ---- WILD MAGIC (passive) ----------------------------------------------------------------------------------
+    // 15% of every Fae damage instance applies a random debuff. The PER-ENEMY COOLDOWN is load-bearing: her kit is a
+    // piercing double-hit primary plus up to 20 persistent orbs, so an uncapped 15% fires dozens of times a second —
+    // a slot machine on screen and an RPC storm over the wire.
+    // (CARDS/PERKS) the rate is now FED FROM TWO SOURCES — her upgrade cards and, later, the tree's Wild Magic column —
+    // so it needs a real ceiling the way GustPower and DmgResist have one. Without it two sources stack to a certainty.
+    // The ceiling is deliberately low: with a 1.5s per-foe ICD the DICE stop being the governor well before 100%, so
+    // everything above ~0.6 would be paying for a stat that the cooldown quietly eats.
+    public const float WildMagicBaseChance = 0.15f;
+    public const float WildMagicChanceCeil = 0.60f;
+    public float WildMagicBonus = 0f;
+    // (CEILING) this was the one SILENT ceiling in the game: the grant (`WildMagicBonus += f`) was uncapped and the
+    // clamp lived here, on the read. Past 0.45 of bonus every further perk node and the Wyrd legendary did nothing,
+    // with no signal anywhere — the field kept climbing and the behaviour did not. Now it tapers instead of stopping.
+    public float WildMagicChance => WitchCap.WildMagic.Add(WildMagicBaseChance, WildMagicBonus);
+    // (PERKS) potency, kept separate from RATE so the tree's Wild Magic column has two honest knobs instead of one.
+    // Scales what the rolls APPLY (the burn/poison/bleed/Living-Bomb amounts, all derived from Base()); the rolls that
+    // are pure control — freeze, root, puppet, the damage-amp mark — carry no number for this to touch.
+    public float WildMagicPower = 1f;
+    public const float WildMagicBaseIcd = 1.5f;
+    public float WildMagicIcdMul = 1f;
+    public float WildMagicIcd => Mathf.Max(0.5f, WildMagicBaseIcd * WildMagicIcdMul);   // floor: the ICD is the only thing bounding the RPC/VFX rate
+    private readonly Dictionary<ulong, float> _wildCd = new();
+    private float _wildClock = 0f;
+    // The cooldown map is keyed by ENEMY INSTANCE ID, so left alone it grows by one entry for every foe she ever
+    // touches and never gives any of it back — a slow leak across a long run, and an ever-slower dictionary with it.
+    // Entries are only meaningful for WildMagicIcd seconds, so anything already expired is dead weight: sweep them.
+    private const float WildPrunePeriod = 4f;
+    private float _wildPruneT = WildPrunePeriod;
+    private readonly List<ulong> _wildDead = new();   // reused — the sweep itself must not allocate
+
+    private void PruneWildMagic(float dt)
+    {
+        _wildPruneT -= dt;
+        if (_wildPruneT > 0f) return;
+        _wildPruneT = WildPrunePeriod;
+        if (_wildCd.Count == 0) return;
+        _wildDead.Clear();
+        foreach (var kv in _wildCd) if (_wildClock >= kv.Value) _wildDead.Add(kv.Key);
+        for (int i = 0; i < _wildDead.Count; i++) _wildCd.Remove(_wildDead[i]);
+        _wildDead.Clear();
+    }
+
+    public void WildMagic(Enemy e)
+    {
+        if (!FaeWitch || e == null || e.Dead || !GodotObject.IsInstanceValid(e)) return;
+        ulong id = e.GetInstanceId();
+        if (_wildCd.TryGetValue(id, out float until) && _wildClock < until) return;
+        if (GD.Randf() >= WildMagicChance) return;
+        _wildCd[id] = _wildClock + WildMagicIcd;
+        ApplyWildMagic(e, Wyrd);   // (LEGENDARY) Wyrd reuses Heartbloom's existing noHeal path — the enemy-heal roll is simply never drawn
+    }
+
+    // guaranteed variant (Heartbloom's per-second tick) — the heal roll is excluded there, so a support ult can never
+    // mend the thing it is meant to be killing
+    // `noHeal` is now ONLY ever true for the Wyrd legendary. Abilities used to pass it so a "support" ult could
+    // not mend what it struck, but that quietly removed the one bad outcome and turned Wild Magic into a pure buff.
+    public void ApplyWildMagic(Enemy e, bool noHeal)
+    {
+        if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) return;
+        long me = Game.I?.LocalPeer ?? 0L;
+        float b = Base() * WildMagicPower;
+        // Weighted, not uniform. Fling/knockback are weighted DOWN because yanking a foe out of an ally's melee is
+        // anti-social in co-op; the enemy-heal is a deliberate wild-magic downside and stays rare.
+        int roll = WeightedWild(noHeal);
+        switch (roll)
+        {
+            case 0:  e.AddBurn(2.5f, b * 0.25f, b * 0.5f, 0f, (int)me); break;
+            case 1:  e.Slow(3f, 0.55f); break;                                    // chilled
+            case 2:  e.AddFreeze(e.FreezeThreshold, FreezeThreshMul, FrostDurBonus); break;   // frozen — the game's hard stun
+            case 3:  e.Root(2f); break;
+            case 4:  e.Stun(1.4f); break;                                         // STUNNED — a real stun now; this was a Slow(_, 0.05f) wearing the label, which let a "stunned" foe keep shooting
+            case 5:  e.AddDoom(e.MaxHp * 0.10f, me); break;
+            case 6:  PuppetNearby(e, 2f, me); break;
+            case 7:  e.Poison(b * 0.20f, 4f, (int)me); break;
+            case 8:  e.MarkConduit(3f); break;                                    // arcane marked
+            case 9:  e.Fling(new Vector3(0, 14f, 0)); break;
+            case 10: e.Knockback(GlobalPosition, 14f); break;
+            case 11: e.AddBurn(e.LivingBombThreshold, b * 0.25f, b * 0.6f, 0f, (int)me); break;   // straight to Living Bomb
+            case 12: if (!e.IsBoss) e.Heal(e.MaxHp * 0.10f); break;               // the bad roll (never on bosses/minibosses)
+            case 13: e.Bleed(b * 0.22f, 4f, false, (int)me); break;
+            case 14: e.Mark(4f, 1.25f, 1); break;                                 // damage-amp mark
+        }
+        Fx.Sparks(e.GlobalPosition + new Vector3(0, e.Radius * 0.9f, 0), DamageTypes.Col(DamageType.Fae), 0.26f, 8, 4.5f);
+        if (FaeWitch && Game.I != null) Game.I.MyStats.Highlight++;   // Fae highlight = curses woven (RunStats.HighlightLabel)
+    }
+
+    // THE WILD MAGIC TABLE. Weights and names are parallel to the switch above, INDEX FOR INDEX, and the keyword
+    // panel's definition text is generated from them (StatusReg) rather than retyped — so a retuned or reordered
+    // roll can't leave the card lying about what Wild Magic does. Adding a case means adding a weight AND a name;
+    // the guard below is what catches you if you don't.
+    public static readonly int[] WildWeights = { 10, 10, 6, 9, 8, 7, 4, 10, 8, 3, 3, 5, 3, 10, 9 };
+    public static readonly string[] WildNames = {
+        "Burning", "Slowed", "Frozen", "Rooted", "Stunned", "Doomed", "Puppeted", "Poisoned",
+        "Conduit", "launched skyward", "knocked back", "Living Bomb", "healed (the bad roll)", "Bleeding", "Marked",
+    };
+    public const int WildHealRoll = 12;   // the enemy-heal — the DOWNSIDE that makes Wild Magic a gamble. Only the
+                                        // Wyrd legendary suppresses it; no ability does, or it stops being a gamble.
+    static Player()
+    {
+        if (WildNames.Length != WildWeights.Length)
+            GD.PushError($"[status] Wild Magic table mismatch: {WildWeights.Length} weights vs {WildNames.Length} names — the keyword panel will misdescribe the roll.");
+    }
+    private int WeightedWild(bool noHeal)
+    {
+        int total = 0;
+        for (int i = 0; i < WildWeights.Length; i++) { if (noHeal && i == 12) continue; total += WildWeights[i]; }
+        int r = (int)(GD.Randf() * total);
+        for (int i = 0; i < WildWeights.Length; i++)
+        {
+            if (noHeal && i == WildHealRoll) continue;
+            r -= WildWeights[i];
+            if (r < 0) return i;
+        }
+        return 0;
+    }
+
+    // Puppet needs a victim to swing at — without another foe in reach the roll would silently do nothing, so it
+    // falls through to a root instead of being wasted.
+    private void PuppetNearby(Enemy e, float dur, long owner)
+    {
+        if (e.IsBoss) { e.Root(dur); return; }   // bosses/minibosses are never puppeted (PuppetTgt retargeting them is a mess)
+        Enemy best = null; float bd = 26f;
+        foreach (var o in Game.I.Enemies)
+        {
+            if (o == null || o == e || o.Dead || !GodotObject.IsInstanceValid(o)) continue;
+            float d = o.GlobalPosition.DistanceTo(e.GlobalPosition);
+            if (d < bd) { bd = d; best = o; }
+        }
+        if (best != null) e.Puppet(best, dur, owner); else e.Root(dur);
+    }
+    // ---- FAE ULTS ------------------------------------------------------------------------------------------------
+    public ButterflyDance Dance;
+    public FaeGlamour Glam;
+    public Heartbloom Bloom;
+    public bool DanceActive => Dance != null && GodotObject.IsInstanceValid(Dance);
+
+    // Dance takes over the camera AND the body. The camera is made TopLevel so it stops inheriting her transform —
+    // she is zigzagging at 28 u/s, and a camera parented to that is unwatchable. TopLevel is also trivially
+    // reversible, which matters because anything that leaves the camera detached on an early exit softlocks the view.
+    private Vector3 _danceCamRestore;
+    private bool _danceArmsWere;
+    private void BeginButterflyDance()
+    {
+        _danceCamRestore = _cam.Position;
+        _cam.TopLevel = true;
+        // SetPrimitiveFpVisible hides the FP body AND BOTH GLOVE ARMS. Hiding _bodyModel alone left her hands floating
+        // in frame while she was supposed to BE the light. Remember what they were, because tp3 already hides them.
+        _danceArmsWere = _armR != null && GodotObject.IsInstanceValid(_armR) && _armR.Visible;
+        SetPrimitiveFpVisible(false);
+        _tp3Puppet?.Hide();
+        _favatar?.Hide();   // tp3 uses the FLOATING AVATAR, so hiding only _bodyModel left her whole body on screen
+        GrantUltAura(DamageTypes.Col(DamageType.Fae), 2.6f);
+    }
+
+    public void EndButterflyDance()
+    {
+        _cam.TopLevel = false;
+        _cam.Position = _danceCamRestore;
+        _cam.Rotation = Vector3.Zero;
+        SetPrimitiveFpVisible(_danceArmsWere);   // restore what they WERE — tp3 keeps the viewmodel hidden
+        _tp3Puppet?.Show();
+        _favatar?.Show();
+        ClearUltAura();
+        Dance = null;
+        UltActive = false; UltActiveT = 0f;
+        _iframe = Mathf.Max(_iframe, 0.4f);   // a grace beat as she re-forms, or she can be hit mid-transition
+        _noFall = 1.5f;
+    }
+
+    public void EndGlamour() { Glam = null; UltActive = false; UltActiveT = 0f; }
+    public void EndHeartbloom() { Bloom = null; UltActive = false; UltActiveT = 0f; }
+
+    // Fixed overhead: park the lens straight above the ring and look down. LookAtFromPosition works in GLOBAL space —
+    // feeding it a local offset silently teleports the camera to the world origin, which has bitten this codebase
+    // before (see the memory note on the Haunt's ambient lightning).
+    private void UpdateDanceCamera(float dt)
+    {
+        if (!DanceActive) return;
+        Vector3 c = Dance.GlobalPosition;
+        Vector3 eye = c + new Vector3(0.01f, ButterflyDance.CamHeight, 0.01f);   // tiny offset: a perfectly vertical look-at is degenerate
+        _cam.GlobalPosition = _cam.GlobalPosition.Lerp(eye, Mathf.Clamp(dt * 6f, 0f, 1f));
+        _cam.LookAtFromPosition(_cam.GlobalPosition, c, Vector3.Forward);
+    }
+    // ================= END FAE WITCH =================================================================================
     // (NEW) hard teleport: place + zero vertical velocity + a brief no-fall grace + refill jumps (sky-ritual entry/exit, re-ride)
     public void TeleportReset(Vector3 pos) { GlobalPosition = pos; _vy = 0f; _grounded = false; _noFall = 1.5f; _jumps = JumpsMax; _vineRising = false; }
     private bool _vineRising = false; private float _vineTargetY = 0f; private float _vineFling = 20f;
@@ -8137,7 +9318,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     private void UpdateVenom(float dt)
     {
         if (VenomT <= 0f) { VenomDps = 0f; return; }
-        if (BlessedT > 0f) { VenomT = 0f; VenomDps = 0f; _venomTick = 0f; Game.I?.Hud?.Banner("the blessing burns the venom away"); return; }   // instant purge
+        if (BlessedT > 0f) { VenomT = 0f; VenomDps = 0f; _venomTick = 0f; return; }   // purged by CleanseWhileBlessed; kept here so the DoT can't tick in the same frame
         if (VenomHold > 0f) { VenomHold -= dt; return; }   // still in the circle — the field damage is doing the work
         VenomT -= dt;
         _venomTick -= dt;
@@ -8150,7 +9331,10 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Everything else — resistance, Tailwind, armor charges, shields — still applies exactly as normal.
     public void Hurt(float dmg, Vector3? src = null, bool ignoreIFrame = false)
     {
-        if ((!ignoreIFrame && _iframe > 0) || _divFalling || Divinity || BarkActive || _specter || Downed || Game.I == null || !Game.I.WorldRunning) return;   // _specter: immaterial Specter is untouchable
+        // Read FullyImmune rather than re-listing its members. This line used to enumerate Divinity/BarkActive/_specter
+        // by hand, which meant every new full-immunity state had to be added in TWO places — and Dance of the Butterfly
+        // was only ever added to one, so she shrugged off grabs, stuns and knockback while still taking damage.
+        if ((!ignoreIFrame && _iframe > 0) || _divFalling || Downed || FullyImmune || Game.I == null || !Game.I.WorldRunning) return;
         if (Game.I.MenuImmune || InsideFaithShield) return;   // (MP) untouchable inside her elemental bubble; and ALL damage is nullified inside a Faith Shield dome
         _combatT = 0f;   // taking fire = in combat; gates fast out-of-combat shield regen (NEW)
         if (Armor.Count > 0)   // one shared armor charge eats this whole hit, then pops (thorn charges also burst)
@@ -8181,7 +9365,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         _iframe = 0.7f;
         HurtT = 1f;
         if (src.HasValue) { DmgDirWorld = src.Value - GlobalPosition; DmgDirWorld.Y = 0; DmgDirT = 1.4f; }
-        dmg *= Mathf.Clamp(1f - S.DmgResist, 0.1f, 1f);   // damage resistance
+        // ADDITIVE with her own resist, then clamped once — applying the bonus as a second multiplier would make it
+        // worth far more on an already-tanky warden than on the squishy one it is meant to protect.
+        dmg *= Mathf.Clamp(1f - (S.DmgResist + ResistBonus), 0.1f, 1f);   // damage resistance (+ Heartbloom's shelter)
         if (_thornResistT > 0f) dmg *= Mathf.Max(0.3f, 1f - _thornResistAmt);   // (OVERHAUL) Ironbark: brief thorn damage resist
         if (_galeGuard > 0f) dmg *= 0.55f;   // Tailwind: ~45% less damage in the window after a dash (Gale) (NEW)
         bool hadShield = Shield > 0f;

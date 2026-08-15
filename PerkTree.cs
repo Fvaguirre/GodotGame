@@ -25,7 +25,9 @@ public class HiddenRoute { public string Name, Desc; public int[] Req; public Sy
 
 public static class Perks
 {
-    public const int WitchCount = 9;
+    public const int WitchCount = 10;   // 0-8 the original coven, 9 = the Fae witch. GenericDefs/GenericRoutes are now
+                                        // unreachable (every witch has a bespoke tree) — they stay only as the default
+                                        // arm, so adding witch 10 boots with a placeholder instead of throwing.
     public const int NodeCount = 36;          // 32 normal + 4 keystones
     public const int AttuneCap = 14;
     public static readonly int[] Roots = { 0, 1, 2, 3 };
@@ -85,6 +87,25 @@ public static class Perks
             if (ok) outl.Add(n);
         }
         return outl;
+    }
+
+    // The order a run would actually LIGHT a route: greedy from the roots using the game's own availability rule — the
+    // same walk the perk audit uses to prove a set is completable. The reveal animation traces in this order so the
+    // path grows outward from a root instead of flickering on in arbitrary node-id order.
+    public static int[] WalkOrder(int witch, int[] req)
+    {
+        var want = new HashSet<int>(req);
+        var order = new List<int>();
+        var lit = new HashSet<int>();
+        while (lit.Count < want.Count)
+        {
+            int next = -1;
+            foreach (int cand in Available(witch, lit)) if (want.Contains(cand) && !lit.Contains(cand)) { next = cand; break; }
+            if (next < 0) break;
+            order.Add(next); lit.Add(next);
+        }
+        foreach (int n in req) if (!lit.Contains(n)) order.Add(n);   // defensive — an unreachable set still animates rather than vanishing
+        return order.ToArray();
     }
 
     // ---- per-witch data (built once) ----
@@ -156,14 +177,14 @@ public static class Perks
         _routes = new HiddenRoute[WitchCount][];
         for (int w = 0; w < WitchCount; w++)
         {
-            var defs = w switch { 0 => LunarDefs(), 1 => DivineDefs(), 2 => CrimsonDefs(), 3 => VerdantDefs(), 4 => GaleDefs(), 5 => FrostDefs(), 6 => ForsakenDefs(), 7 => EmberDefs(), 8 => ArcaneDefs(), _ => GenericDefs(w) };
+            var defs = w switch { 0 => LunarDefs(), 1 => DivineDefs(), 2 => CrimsonDefs(), 3 => VerdantDefs(), 4 => GaleDefs(), 5 => FrostDefs(), 6 => ForsakenDefs(), 7 => EmberDefs(), 8 => ArcaneDefs(), 9 => FaeDefs(), _ => GenericDefs(w) };
             // a SHORT table throws below; a LONG one would silently drop its tail, so say so out loud
             if (defs.Length != NodeCount) GD.PushError($"[perks] witch {w} declares {defs.Length} node defs, expected {NodeCount}");
             var arr = new PerkNode[NodeCount];
             for (int i = 0; i < NodeCount; i++)
                 arr[i] = new PerkNode { Id = i, Name = defs[i].n, Desc = defs[i].d, Col = POS[i].c, Row = POS[i].r, Keystone = i >= 32, Apply = defs[i].a };
             _nodes[w] = arr;
-            _routes[w] = w switch { 0 => LunarRoutes(), 1 => DivineRoutes(), 2 => CrimsonRoutes(), 3 => VerdantRoutes(), 4 => GaleRoutes(), 5 => FrostRoutes(), 6 => ForsakenRoutes(), 7 => EmberRoutes(), 8 => ArcaneRoutes(), _ => GenericRoutes(w) };
+            _routes[w] = w switch { 0 => LunarRoutes(), 1 => DivineRoutes(), 2 => CrimsonRoutes(), 3 => VerdantRoutes(), 4 => GaleRoutes(), 5 => FrostRoutes(), 6 => ForsakenRoutes(), 7 => EmberRoutes(), 8 => ArcaneRoutes(), 9 => FaeRoutes(), _ => GenericRoutes(w) };
         }
     }
 
@@ -171,22 +192,25 @@ public static class Perks
     // These are the vocabulary the trees are written in. The rule for a node: its EFFECT must be the thing its
     // NAME promises. A perk called "Blink Step" moves you further per dash; it does not quietly grant walk speed.
     private static void A(Player p, float d) => p.S.Atk += d;
-    private static void Crit(Player p, float c) => p.S.CritChance = Mathf.Min(1f, p.S.CritChance + c);
+    // (CEILINGS) every one of these now reads StatCap, NOT its own literal. They used to disagree with the card pool's
+    // copies — tree crit capped at 1.0 vs Keen Eye's 0.6, tree speed 18 vs Quicksilver's 16.5 — and since both sides
+    // ASSIGN a Mathf.Min, the lower copy actively pulled the stat back down. See the header of Stats.cs.
+    private static void Crit(Player p, float c) => p.S.CritChance = StatCap.CritChance.Add(p.S.CritChance, c);
     private static void CritD(Player p, float c) => p.S.CritDamage += c;
     private static void HP(Player p, float h) => p.S.MaxHp += h;
-    private static void Res(Player p, float r) => p.S.DmgResist = Mathf.Min(0.8f, p.S.DmgResist + r);
-    private static void Area(Player p, float a) => p.S.SpellArea += a;
-    private static void Ult(Player p, float u) => p.UltChargeMul = Mathf.Min(2.5f, p.UltChargeMul + u);
+    private static void Res(Player p, float r) => p.S.DmgResist = StatCap.DmgResist.Add(p.S.DmgResist, r);
+    private static void Area(Player p, float a) => p.S.SpellArea = StatCap.SpellArea.Add(p.S.SpellArea, a);
+    private static void Ult(Player p, float u) => p.UltChargeMul = WitchCap.UltCharge.Add(p.UltChargeMul, u);
     // mobility
-    private static void Dash(Player p, float d) => p.S.DashDist += d;             // ALSO lengthens Arcane's blink (max(9, DashDist*2.2))
+    private static void Dash(Player p, float d) => p.S.DashDist = StatCap.DashDist.Add(p.S.DashDist, d);   // ALSO lengthens Arcane's blink (max(9, DashDist*2.2))
     private static void DashCut(Player p, float f) => p.S.DashCd = Mathf.Max(0.9f, p.S.DashCd * f);
     private static void Jmp(Player p, float j) => p.S.JumpMul += j;
     // casting / projectiles
     private static void Cast(Player p, float f) => p.S.FireCd = Mathf.Max(0.08f, p.S.FireCd * f);
-    private static void Chg(Player p, float c) => p.S.ChargeSpeed = Mathf.Min(2.5f, p.S.ChargeSpeed + c);   // fill RATE (the engine caps reads at 2.5)
-    private static void Pow(Player p, float c) => p.S.MaxCharge = Mathf.Min(6f, p.S.MaxCharge + c);          // full-charge damage ceiling
-    private static void Rng(Player p, float r) => p.S.SpellRange += r;
-    private static void Prj(Player p, float s) => p.S.ProjSpeed = Mathf.Min(2.4f, p.S.ProjSpeed + s);
+    private static void Chg(Player p, float c) => p.S.ChargeSpeed = StatCap.ChargeSpeed.Add(p.S.ChargeSpeed, c);   // fill RATE (the charge loop caps its reads at the same limit)
+    private static void Pow(Player p, float c) => p.S.MaxCharge = StatCap.MaxCharge.Add(p.S.MaxCharge, c);          // full-charge damage ceiling
+    private static void Rng(Player p, float r) => p.S.SpellRange = StatCap.SpellRange.Add(p.S.SpellRange, r);
+    private static void Prj(Player p, float s) => p.S.ProjSpeed = StatCap.ProjSpeed.Add(p.S.ProjSpeed, s);
     private static void Prc(Player p, int n) => p.S.Pierce += n;                  // BOLT witches only (Lunar/Divine/Crimson/Verdant/Gale) — a no-op for beam/cone/missile kits
     // resources / economy
     private static void Mana(Player p, float m) => p.S.ManaMax += m;
@@ -201,19 +225,26 @@ public static class Perks
     private static void ShdFast(Player p, float f) => p.S.ShieldDelay = Mathf.Max(1.2f, p.S.ShieldDelay * f);
     // per-witch scalars that need a floor/ceiling
     private static void Thaw(Player p, float f) => p.FreezeThreshMul = Mathf.Max(0.35f, p.FreezeThreshMul * f);
-    private static void Gust(Player p, float g) => p.GustPower = Mathf.Min(2.5f, p.GustPower + g);
+    private static void Gust(Player p, float g) => p.GustPower = WitchCap.GustPower.Add(p.GustPower, g);
     // (FIX) Soul Tether (the Forsaken legendary card) sets MaxLinks = 99 to mean "no limit". Any perk node that added
     // links afterwards used to re-clamp to 12, silently DOWNGRADING her from 99 — order-dependent and invisible.
     // The bool now guards it, which also gives SoulTether its only real read.
     private static void Links(Player p, int n) { if (p.SoulTether) return; p.MaxLinks = Mathf.Min(12, p.MaxLinks + n); }
-    private static void Share(Player p, float f) => p.CurseShareFrac = Mathf.Min(1f, p.CurseShareFrac + f);
+    private static void Share(Player p, float f) => p.DoomSplashBonus = WitchCap.DoomSplash.Add(p.DoomSplashBonus, f);   // (AUDIT) was CurseShareFrac — dead since the Doom rework
     private static void Beam(Player p, float f) => p.CurseBeamLifesteal = Mathf.Min(1f, p.CurseBeamLifesteal + f);
-    private static void Ents(Player p, int n) => p.GroveBonusEnts = Mathf.Min(8, p.GroveBonusEnts + n);
+    private static void Ents(Player p, int n) => p.GroveBonusEnts += n;   // RAW; Player.MaxEnts curves it (WitchCap.Ents)
     private static void Grow(Player p, int n) => p.GroveEvery = Mathf.Max(6, p.GroveEvery - n);
     private static void FinCost(Player p, float f) => p.FinHpCost = Mathf.Max(0.06f, p.FinHpCost * f);
 
-    private static void Sp(Player p, float s) => p.S.Speed = Mathf.Min(18f, p.S.Speed + s);
-    private static void Crescent(Player p, float s) => p.CrescentSizeMul = Mathf.Min(2.9f, p.CrescentSizeMul + s);
+    // (FAE) her four knobs. Gd and WildC BOTH have a card ladder feeding the same field, which is exactly why each one
+    // is written against a ceiling: FaeGuardian.GameMax for the ring, WildMagicChanceCeil inside the Player property.
+    private static void Gd(Player p, int n) => p.MaxFaeGuardians = Mathf.Min(FaeGuardian.GameMax, p.MaxFaeGuardians + n);
+    private static void WildC(Player p, float f) => p.WildMagicBonus += f;                                  // the READ clamps — see Player.WildMagicChance
+    private static void WildPow(Player p, float f) => p.WildMagicPower = WitchCap.WildPower.Add(p.WildMagicPower, f);
+    private static void WildIcd(Player p, float f) => p.WildMagicIcdMul = Mathf.Max(0.5f, p.WildMagicIcdMul * f);
+
+    private static void Sp(Player p, float s) => p.S.Speed = StatCap.Speed.Add(p.S.Speed, s);
+    private static void Crescent(Player p, float s) => p.CrescentSizeMul = WitchCap.CrescentSize.Add(p.CrescentSizeMul, s);
 
     // ---- hidden-route node-sets: ONE PER ROUTE PER WITCH, never shared ------------------------------------------
     // Every witch used to point at the same three sets (R5/R9/R13), so "discovering" a route on the Frost tree taught
@@ -253,6 +284,9 @@ public static class Perks
     private static readonly int[] ArcA  = { 0, 4, 8, 16, 20, 25 };
     private static readonly int[] ArcC  = { 2, 6, 12, 13, 18, 22, 28, 34 };                // the whole blink column
     private static readonly int[] ArcAB = { 0, 4, 5, 8, 9, 10, 16, 17, 20, 21, 24, 25, 32 };
+    private static readonly int[] FaeA  = { 0, 4, 8, 9, 16, 20, 24, 25 };                     // the ring spine (FroA is this minus 25)
+    private static readonly int[] FaeB  = { 1, 5, 10, 11, 17, 21, 26, 27, 33 };               // the whole Wild Magic column
+    private static readonly int[] FaeCD = { 2, 3, 6, 7, 12, 13, 15, 18, 19, 22 };             // chase + guard; 15 not 14, because 19's only predecessors are 14/15
 
     // ===== LUNAR (0) — A crescents · B moonlight · C eclipse & tempo · D nightward =====
     private static (string n, string d, System.Action<Player> a)[] LunarDefs() => new (string, string, System.Action<Player>)[]{
@@ -429,19 +463,19 @@ public static class Perks
         ("Blight","+Doom buildup", p=>p.CurseRate+=0.4f), ("Bindings","+1 blast seed", p=>Links(p,1)), ("Siphon","+beam siphon", p=>Beam(p,0.06f)), ("Insubstantial","+4% resistance", p=>Res(p,0.04f)),
         ("Virulence","+10% damage to doomed", p=>p.CurseBonusMul+=0.1f), ("Farhex","+0.7 blast reach", p=>p.DoomSpreadRadius+=0.7f), ("Exsanguinate","+5% lifesteal", p=>Life(p,0.05f)), ("Dreadbone","+30 max health", p=>HP(p,30f)),
         ("Anathema","+15% Doom power", p=>p.DoomPower+=0.15f), ("Contagion","+Doom buildup", p=>p.CurseRate+=0.4f),
-        ("Sympathy","+10% damage sharing", p=>Share(p,0.1f)), ("Coven Bind","+1 blast seed", p=>Links(p,1)),
+        ("Sympathy","+10% of a blast shared onward", p=>Share(p,0.1f)), ("Coven Bind","+1 blast seed", p=>Links(p,1)),
         ("Soul Drain","+beam siphon", p=>Beam(p,0.06f)), ("Ghoststep","+0.5 move speed", p=>Sp(p,0.5f)),
         ("Rotplate","+4% resistance", p=>Res(p,0.04f)), ("Soulhide","+25% shield capacity", p=>Shd(p,0.05f)),
         ("Doombrand","+12% to doomed, +15% Doom power", p=>{p.CurseBonusMul+=0.12f; p.DoomPower+=0.15f;}), ("Soulbind","+1 blast seed, +0.9 reach", p=>{Links(p,1); p.DoomSpreadRadius+=0.9f;}),
         ("Rapture","+6% lifesteal", p=>Life(p,0.06f)), ("Hexguard","+30 HP, +4% resist", p=>{HP(p,30f); Res(p,0.04f);}),
-        ("Malefic","+16% crit damage", p=>CritD(p,0.16f)), ("Grim Chorus","+12% damage sharing", p=>Share(p,0.12f)),
+        ("Malefic","+16% crit damage", p=>CritD(p,0.16f)), ("Grim Chorus","+12% of a blast shared onward", p=>Share(p,0.12f)),
         ("Revenant","+1.2 dash distance", p=>Dash(p,1.2f)), ("Deathbind","+35 max health", p=>HP(p,35f)),
         ("Torment","+12% damage to doomed", p=>p.CurseBonusMul+=0.12f), ("Plague","+Doom buildup, +15% Doom power", p=>{p.CurseRate+=0.4f; p.DoomPower+=0.15f;}),
         ("Wraith Choir","+1 blast seed", p=>Links(p,1)), ("Deep Hex","+1.1 blast reach", p=>p.DoomSpreadRadius+=1.1f),
         ("Soul Glutton","+beam siphon", p=>Beam(p,0.07f)), ("Gravemark","+7% damage", p=>A(p,0.07f)),
         ("Boneguard","+5% resistance", p=>Res(p,0.05f)), ("Shroud","+0.5 shield regen", p=>ShdReg(p,0.5f)),
         ("Doomherald ★","+25% damage to doomed, +35% Doom power", p=>{p.CurseBonusMul+=0.25f; p.DoomPower+=0.35f;}),                  // K1
-        ("Coven's Grip ★","+3 blast seeds, +2 reach", p=>{Links(p,3); Share(p,0.25f); p.DoomSpreadRadius+=2f;}),             // K2
+        ("Coven's Grip ★","+3 blast seeds, +2 reach, +25% shared onward", p=>{Links(p,3); Share(p,0.25f); p.DoomSpreadRadius+=2f;}),             // K2
         ("Soul Glutton ★","+15% beam siphon, +8% lifesteal", p=>{Beam(p,0.15f); Life(p,0.08f);}),                                       // K3
         ("Revenant King ★","+12% resist, +60 HP, +50% shield", p=>{Res(p,0.12f); HP(p,60f); Shd(p,0.1f);}),                             // K4
     };
@@ -486,7 +520,7 @@ public static class Perks
         ("Multishot","+10% projectile speed", p=>Prj(p,0.1f)), ("Empower","+14% crit damage", p=>CritD(p,0.14f)),
         ("Overload","+0.6s arcane mark", p=>p.ArcaneMarkDur+=0.6f), ("Resonance","+7% arcane damage", p=>p.ArcanePowerMul+=0.07f),
         ("Blink Step","+1.2 dash distance", p=>Dash(p,1.2f)), ("Deep Reserve","+0.5 max mana", p=>Mana(p,0.5f)),
-        ("Sigilplate","+4% resistance", p=>Res(p,0.04f)), ("Feedback","+4% crit-heal", p=>p.ArcaneCritHealBonus+=0.04f),
+        ("Sigilplate","+4% resistance", p=>Res(p,0.04f)), ("Feedback","+0.02 mana per crit", p=>p.ArcaneCritManaBonus+=0.02f),
         ("Barrage","+8% arcane dmg, +8% proj speed", p=>{p.ArcanePowerMul+=0.08f; Prj(p,0.08f);}), ("Conduit","+0.8s mark, +8% range", p=>{p.ArcaneMarkDur+=0.8f; Rng(p,0.08f);}),
         ("Phase Step","dash recovers faster", p=>DashCut(p,0.86f)), ("Shellguard","+30 HP, +4% resist", p=>{HP(p,30f); Res(p,0.04f);}),
         ("Overcharge","+18% crit damage", p=>CritD(p,0.18f)), ("Amplify","+9% arcane damage", p=>p.ArcanePowerMul+=0.09f),
@@ -494,19 +528,56 @@ public static class Perks
         ("Singular","+14% projectile speed", p=>Prj(p,0.14f)), ("Missile","+8% arcane damage", p=>p.ArcanePowerMul+=0.08f),
         ("Sigil Storm","+1s arcane mark", p=>p.ArcaneMarkDur+=1f), ("Attunement","+9% range, +7% area", p=>{Rng(p,0.09f); Area(p,0.07f);}),
         ("Flicker","+1.6 dash distance", p=>Dash(p,1.6f)), ("Mana Font","+0.05 mana per hit", p=>Regen(p,0.05f)),
-        ("Runeguard","+5% resistance", p=>Res(p,0.05f)), ("Feedback Loop","+5% crit-heal", p=>p.ArcaneCritHealBonus+=0.05f),
+        ("Runeguard","+5% resistance", p=>Res(p,0.05f)), ("Feedback Loop","+0.03 mana per crit", p=>p.ArcaneCritManaBonus+=0.03f),
         ("Barrage ★","+18% arcane damage, +20% proj speed", p=>{p.ArcanePowerMul+=0.18f; Prj(p,0.2f);}),                                 // K1
         ("Conduit Sovereign ★","+2s mark, +12% range, +12% arcane dmg", p=>{p.ArcaneMarkDur+=2f; Rng(p,0.12f); p.ArcanePowerMul+=0.12f;}), // K2
         ("Blinkmaster ★","+3 dash distance, +1 charge, fast recovery", p=>{Dash(p,3f); p.S.DashCharges++; DashCut(p,0.75f);}),           // K3
-        ("Warpguard ★","+12% resist, +60 HP, +8% crit-heal", p=>{Res(p,0.12f); HP(p,60f); p.ArcaneCritHealBonus+=0.08f;}),               // K4
+        ("Warpguard ★","+12% resist, +60 HP, +0.04 mana per crit", p=>{Res(p,0.12f); HP(p,60f); p.ArcaneCritManaBonus+=0.04f;}),               // K4
     };
     private static HiddenRoute[] ArcaneRoutes() => new[]{
-        new HiddenRoute { Name="Spellblade", Desc="+12% crit, +30% crit dmg, +25% proj speed", Req=ArcA, Apply=p=>{Crit(p,0.12f); CritD(p,0.3f); Prj(p,0.25f); p.ArcaneCritHealBonus+=0.06f;} },
+        new HiddenRoute { Name="Spellblade", Desc="+12% crit, +30% crit dmg, +25% proj speed", Req=ArcA, Apply=p=>{Crit(p,0.12f); CritD(p,0.3f); Prj(p,0.25f); p.ArcaneCritManaBonus+=0.03f;} },
         new HiddenRoute { Name="Phase Walker", Desc="+3 dash distance, +1 charge, +1 mana", Req=ArcC, Apply=p=>{Dash(p,3f); p.S.DashCharges++; DashCut(p,0.8f); Mana(p,1f); Res(p,0.12f);} },
-        new HiddenRoute { Name="Singularity", Desc="+25% arcane dmg, +12% crit, +50% crit dmg", Req=ArcAB, Apply=p=>{p.ArcanePowerMul+=0.25f; Crit(p,0.12f); CritD(p,0.5f); p.ArcaneCritHealBonus+=0.08f;} },
+        new HiddenRoute { Name="Singularity", Desc="+25% arcane dmg, +12% crit, +50% crit dmg", Req=ArcAB, Apply=p=>{p.ArcanePowerMul+=0.25f; Crit(p,0.12f); CritD(p,0.5f); p.ArcaneCritManaBonus+=0.04f;} },
     };
 
     // ===== fallback generic (unused now that all 9 are themed) =====
+    // ===== FAE (9) — A the ring · B wild magic · C the chase · D thornward =====
+    // Her two dead stats are deliberate omissions, not oversights: S.Pierce (the boomerang pierces by design and never
+    // reads it) and S.ProjSpeed / S.SpellRange (the boomerang carries its own speed, and Player sizes its reach off
+    // SpellArea) would all be silent no-ops in her hands — the same trap rule 5 calls out for the beam/cone kits.
+    // Column A's damage knob is S.MaxCharge: her charged right-click SUMMONS rather than striking, so MaxCharge feeds
+    // guardian damage and nothing else (see CastFaeGuardians) — "+guardian damage" is literally what it does for her.
+    private static (string n, string d, System.Action<Player> a)[] FaeDefs() => new (string, string, System.Action<Player>)[]{
+        ("Wing Court","+1 max fae guardian", p=>Gd(p,1)), ("Wyrdtouch","+4% Wild Magic chance", p=>WildC(p,0.04f)),
+        ("Fleetfoot","+0.4 move speed", p=>Sp(p,0.4f)), ("Fae Ward","+4% resistance", p=>Res(p,0.04f)),
+        ("Ringdance","+5% spell area", p=>Area(p,0.05f)), ("Ill Omen","+8% Wild Magic damage", p=>WildPow(p,0.08f)),
+        ("Skipstep","+1 dash distance", p=>Dash(p,1f)), ("Thistleskin","+25 max health", p=>HP(p,25f)),
+        ("Court's Fury","+10% guardian damage", p=>Pow(p,0.3f)), ("Quickening","+0.2 summon charge speed", p=>Chg(p,0.2f)),
+        ("Fickle Fate","+4% Wild Magic chance", p=>WildC(p,0.04f)), ("Quicken Curse","Wild Magic recurs sooner", p=>WildIcd(p,0.93f)),
+        ("Lightfoot","+10% jump height", p=>Jmp(p,0.1f)), ("Quickhand","6% faster casting", p=>Cast(p,0.94f)),
+        ("Glimmerguard","+25% shield capacity", p=>Shd(p,0.05f)), ("Dewmend","+0.5 shield regen", p=>ShdReg(p,0.5f)),
+        ("Wider Court","+1 max fae guardian", p=>Gd(p,1)), ("Hex Bloom","+10% Wild Magic damage", p=>WildPow(p,0.1f)),
+        ("Hunter's Pace","+0.5 move speed", p=>Sp(p,0.5f)), ("Hollow Charm","+4% resistance", p=>Res(p,0.04f)),
+        ("Gossamer Ring","+6% area, +8% guardian damage", p=>{Area(p,0.06f); Pow(p,0.24f);}), ("Twist of Fate","+5% chance, +8% wild damage", p=>{WildC(p,0.05f); WildPow(p,0.08f);}),
+        ("Faeswift","dash recharges sooner", p=>DashCut(p,0.9f)), ("Briarheart","+35 max health", p=>HP(p,35f)),
+        ("Revel Deep","+1 max fae guardian", p=>Gd(p,1)), ("Court's Wrath","+14% guardian damage", p=>Pow(p,0.42f)),
+        ("Unlucky Star","+5% Wild Magic chance", p=>WildC(p,0.05f)), ("Old Malice","+12% Wild Magic damage", p=>WildPow(p,0.12f)),
+        ("Nimble","8% faster casting", p=>Cast(p,0.92f)), ("Wanderlight","+0.6 speed, +1 dash distance", p=>{Sp(p,0.6f); Dash(p,1f);}),
+        ("Mistveil","shield recovers sooner", p=>ShdFast(p,0.88f)), ("Wardenbloom","+5% resistance", p=>Res(p,0.05f)),
+        ("Court Eternal ★","+2 guardians, +10% area, +20% guardian dmg", p=>{Gd(p,2); Area(p,0.1f); Pow(p,0.6f);}),   // K1
+        ("Wyrdmother ★","+10% chance, +25% wild dmg, recurs sooner", p=>{WildC(p,0.1f); WildPow(p,0.25f); WildIcd(p,0.85f);}), // K2
+        ("Windrunner ★","+0.8 speed, +2 dash, +20% jump, faster cast", p=>{Sp(p,0.8f); Dash(p,2f); Jmp(p,0.2f); Cast(p,0.9f);}), // K3
+        ("Thornward ★","+12% resist, +60 HP, +50% shield", p=>{Res(p,0.12f); HP(p,60f); Shd(p,0.1f);}),               // K4
+    };
+    private static HiddenRoute[] FaeRoutes() => new[]{
+        new HiddenRoute { Name="Ringmistress", Desc="+2 guardians, +10% area, +20% guardian damage",
+            Req=FaeA, Apply=p=>{Gd(p,2); Area(p,0.1f); Pow(p,0.6f);} },
+        new HiddenRoute { Name="Fatespinner", Desc="+8% wild chance, +30% wild damage, sooner",
+            Req=FaeB, Apply=p=>{WildC(p,0.08f); WildPow(p,0.3f); WildIcd(p,0.9f);} },
+        new HiddenRoute { Name="Thornrunner", Desc="+0.6 speed, +1.5 dash, +10% resist, +40 health",
+            Req=FaeCD, Apply=p=>{Sp(p,0.6f); Dash(p,1.5f); Res(p,0.1f); HP(p,40f);} },
+    };
+
     private static (string n, string d, System.Action<Player> a)[] GenericDefs(int w)
     {
         var d = new (string, string, System.Action<Player>)[NodeCount];

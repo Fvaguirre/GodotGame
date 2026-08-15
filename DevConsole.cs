@@ -30,6 +30,7 @@ public partial class DevConsole : CanvasLayer
         ("forsaken","The Forsaken Witch"),
         ("ember",   "The Ember Witch"),
         ("arcane",  "The Arcane Witch"),
+        ("fae",     "The Fae Witch"),
     };
 
     public override void _Ready()
@@ -205,6 +206,31 @@ public partial class DevConsole : CanvasLayer
                 Print("lit a HAUNT next to you. Walk in and kill to fill the break meter.");
                 return;
             }
+            case "task":   // (OBJECTIVE) roll the standing ask, or `task pool` to see what's legal + why
+            {
+                var g = Game.I; if (g == null) { Print("no game."); return; }
+                if (!g.IsAuthority) { Print("host only."); return; }
+                if (parts.Length > 1 && parts[1] == "pool")
+                {
+                    Print("explore: " + string.Join(", ", g.DebugObjPool(ObjFamily.Explore)));
+                    Print("combat:  " + string.Join(", ", g.DebugObjPool(ObjFamily.Combat)));
+                    Print($"calibration: haunts={g.HauntsBroken} bestCombo={g.BestComboSeen} ults={g.UltUses}/{g.UltKillsSeen}k airtime={g.AirtimeSeen:0.0}s travel={g.TravelSeen:0}u kills={g.KillsSeen} flings={g.MyStats.Flings}");
+                    return;
+                }
+                g.RefillObjectives();
+                Print(g.ObjWorld == null ? "coven task: (none feasible)" : $"coven task: {g.ObjWorld.Text}");
+                foreach (var o in g.ObjSelf) Print($"your task:  {o.Text}  (+{o.SoulPay} souls, +{o.GoldPay} gold)");
+                return;
+            }
+            case "hauntbreak":   // (LULL) skip the grind and fire the break — collapse + lull, for testing the beat
+            {
+                var g = Game.I; if (g == null) { Print("no game."); return; }
+                if (!g.IsAuthority) { Print("host only."); return; }
+                if (!g.HauntActive) { Print("no haunt is up — run `haunt` first."); return; }
+                int killed = g.DebugBreakHaunt();
+                Print($"broke the HAUNT — {killed} foes caught in the collapse, {g.LullDur:0}s lull.");
+                return;
+            }
             case "phalanx": case "warded":   // (NEW) drop a Warded Phalanx on yourself — "phalanx 8" for a full 8-archer rank
             {
                 var g = Game.I; if (g == null || g.Player == null) { Print("no game."); return; }
@@ -212,6 +238,43 @@ public partial class DevConsole : CanvasLayer
                 int n = 3; if (parts.Length >= 2) int.TryParse(parts[1], out n);
                 g.SpawnPhalanxUnit(Mathf.Clamp(n, 1, Enemy.MaxArchers));
                 Print($"spawned a WARDED PHALANX with {Mathf.Clamp(n, 1, Enemy.MaxArchers)} archers. Break the ward to expose them.");
+                return;
+            }
+            case "sorceress": case "witchfoe":   // (NEW) drop a Sorceress on yourself — "sorceress 2" for both at once
+            {
+                var g = Game.I; if (g == null || g.Player == null) { Print("no game."); return; }
+                if (!g.IsAuthority) { Print("host only."); return; }
+                int n = 1; if (parts.Length >= 2) int.TryParse(parts[1], out n);
+                n = Mathf.Clamp(n, 1, 2);
+                for (int i = 0; i < n; i++) g.SpawnSorceress();
+                Print($"spawned {n} SORCERESS — she hangs back and raises 3 skeletons every few seconds (10 max each).");
+                return;
+            }
+            case "marksman": case "sniper":   // (NEW) drop a Marksman out at range — "marksman 3" for a full firing line
+            {
+                var g = Game.I; if (g == null || g.Player == null) { Print("no game."); return; }
+                if (!g.IsAuthority) { Print("host only."); return; }
+                int n = 1; if (parts.Length >= 2) int.TryParse(parts[1], out n);
+                n = Mathf.Clamp(n, 1, 3);
+                for (int i = 0; i < n; i++) g.SpawnMarksman();
+                Print($"spawned {n} MARKSMAN at ~62u. Red laser = he's drawing on someone; the arrow pierces.");
+                return;
+            }
+            case "potion": case "speed": case "manapot": case "healthpot":   // (NEW) drop a draught at your feet
+            {
+                var g = Game.I; if (g == null || g.Player == null) { Print("no game."); return; }
+                if (!g.IsAuthority) { Print("host only."); return; }
+                var pk = cmd == "manapot" ? PotionKind.Mana : cmd == "healthpot" ? PotionKind.Health : PotionKind.Speed;
+                g.SpawnPotion(pk, g.Player.GlobalPosition + new Vector3(2f, 0f, 0f));
+                Print($"dropped a {Potion.NameOf(pk)}.");
+                return;
+            }
+            case "arcanebomb": case "abomb":   // (NEW) drop an arcane charge at your feet
+            {
+                var g = Game.I; if (g == null || g.Player == null) { Print("no game."); return; }
+                if (!g.IsAuthority) { Print("host only."); return; }
+                g.SpawnArcaneBomb(g.Player.GlobalPosition + new Vector3(2f, 0f, 0f));
+                Print($"dropped an ARCANE BOMB — {ArcaneBomb.BlastRadius:0}u blast: clears trash, {ArcaneBomb.SpecialMaxHpFrac * 100:0}% max HP to specials, {ArcaneBomb.BossMaxHpFrac * 100:0}% to bosses.");
                 return;
             }
             case "freeze":
@@ -223,12 +286,31 @@ public partial class DevConsole : CanvasLayer
                 Print("froze nearby enemies.");
                 return;
             }
+            case "respec": case "unweave":   // (RESPEC) raise an Unweaving Stone at your feet without farming a boss
+            {
+                var g = Game.I; if (g == null || g.Player == null) return;
+                g.SpawnRespecStone(g.Player.GlobalPosition + g.Player.GlobalTransform.Basis.Z * -3.5f);
+                Print($"unweaving stone raised ({RespecShrine.Lifetime:0}s) — walk into it and press E.");
+                return;
+            }
             case "biome": case "jungle": case "rainforest": case "nextlevel": case "portal":
             {
                 var g = Game.I; if (g == null) return;
                 if (!g.IsAuthority) { Print("host only."); return; }
                 g.AdvanceLevel();   // opens the next level immediately (level 2 = Magical Rainforest)
                 Print($"advanced to level {g.LevelNum} ({g.CurBiome}).");
+                return;
+            }
+            case "frametime": case "ft":   // (PERF) GPU/CPU frame-time overlay — measure before changing anything
+                PerfHud.I?.Toggle();
+                Print(PerfHud.I == null ? "perf hud not ready." : (PerfHud.I.Visible ? "perf overlay ON" : "perf overlay off"));
+                return;
+            case "gfx":    // (PERF) one-shot quality preset: 0 Quality, 1 Balanced, 2 Performance
+            {
+                var gg = Game.I; if (gg == null) return;
+                int t = parts.Length > 1 ? parts[1].ToInt() : 1;
+                gg.SetPerfPreset(t); gg.SaveGold();
+                Print($"preset: {Game.PerfPresetNames[Mathf.Clamp(t,0,2)]}  (msaa {Game.MsaaNames[gg.Msaa]}, ssil {(gg.GfxSsil?"on":"off")}, scale {Mathf.RoundToInt(gg.RenderScale*100)}%, cap {gg.MaxFps})");
                 return;
             }
             case "testperf":
@@ -343,6 +425,60 @@ public partial class DevConsole : CanvasLayer
                 g.NoSpawn = !g.NoSpawn;
                 if (g.NoSpawn) g.ClearEnemies();
                 Print($"enemy spawns {(g.NoSpawn ? "OFF (mobs cleared)" : "ON")}");
+                return;
+            }
+            case "vfxlive":   // (VFX) toggle the authored compositions in a live run — the A/B against what shipped
+            {
+                bool on = !(parts.Length > 1 && parts[1].ToLowerInvariant() == "off");
+                if (parts.Length <= 1) on = !VfxPlay.Enabled;
+                VfxPlay.Enabled = on;
+                Print($"authored VFX compositions {(on ? "ON" : "OFF — original effects only")}");
+                return;
+            }
+            case "glow":   // (GLOW A/B) swap every emissive in the game between the shipped look and the shader one
+            {
+                if (parts.Length > 1)
+                {
+                    string w = parts[1].ToLowerInvariant();
+                    if (w == "legacy" || w == "old") Vis.Glow = Vis.GlowStyle.Legacy;
+                    else if (w == "rich" || w == "new") Vis.Glow = Vis.GlowStyle.Rich;
+                    else { Print("  usage: glow [legacy|rich]"); return; }
+                }
+                else Vis.Glow = Vis.Glow == Vis.GlowStyle.Rich ? Vis.GlowStyle.Legacy : Vis.GlowStyle.Rich;
+                Print($"emissive style = {(Vis.Glow == Vis.GlowStyle.Rich ? "RICH (hue-preserving)" : "LEGACY (as shipped)")}");
+                Print("  materials are built at spawn, so this applies to NEW spawns — restart the run to judge it fully");
+                return;
+            }
+            case "vfxreload":   // re-read data/vfx_choices.json without restarting
+                VfxPlay.Reload();
+                Print("reloaded data/vfx_choices.json");
+                return;
+            case "vfx_selector": case "vfxsel": case "vfxlab":
+            {
+                var g = Game.I; if (g == null || g.VfxLab == null) { Print("no game."); return; }
+                if (g.VfxLab.Active) { g.VfxLab.Exit(); Print("vfx selector: EXIT"); }
+                else
+                {
+                    Toggle(); g.VfxLab.Enter();
+                    Print("vfx composer: ENTER — BUILD each effect's stack; it replays in front of you as you edit.");
+                    Print("  140 slots in 7 groups: Core, Finishers, Modifiers, Minors, Ultimates, Witch primaries/charged");
+                    Print("  [ ] slot (within group) · PgUp/PgDn change group · J jump to a slot · C toggle base · 0 clear");
+                    Print("  I = switch between a slot's CAST stack and its IMPACT stack (decals live in impact)");
+                    Print("  G = GALLERY: every effect of one kind on a flat stage, playing together ([ ] category)");
+                    Print("  TAB library — 1 the packs' AUTHORED effect scenes, 2 loose textures, 3 the game's own effects");
+                    Print("  ENTER adds · up/down select · X delete · K kind · F flipbook grid · T re-tint a scene");
+                    Print("  / = duration. On a SCENE layer that is the EMISSION WINDOW - how long it keeps emitting");
+                    Print("      (particles already in the air still finish; this is what stops an effect outliving its cause)");
+                    Print("  K on a SCENE layer cycles PLACEMENT (upright / flat on ground / facing camera); Y = height");
+                    Print("  SHAPE: S form (ring/cylinder/sphere/line/dome) · ctrl+[ ] count · N radius · V height · B rows");
+                    Print("         A auto-fit (size copies to close the form) · Z face-out · T re-tint 0-100% toward the element");
+                    Print("  M hide/show a layer · shift+M solo it · U show everything again");
+                    Print("  L = force a scene layer to ONE BURST (stops looping emitters re-firing mid-effect)");
+                    Print("  O = play ONCE at the start (an opening beat that must not re-fire on repeats)");
+                    Print("  -/= size · ,/. delay · ;/' alpha (shift = coarse) · P load a starting point, shift+P append");
+                    Print("  R replay · Space pause · Esc save & exit");
+                    Print("  full compositions are written to res://data/vfx_choices.json (nothing live changes yet)");
+                }
                 return;
             }
             case "cedit": case "collideredit": case "celab":

@@ -12,11 +12,12 @@ public partial class PestilencePool : Node3D
 
     public void Init(Vector3 pos, float radius, float dmg)
     {
+        VfxPlay.Attach("fx_pestilence", this, DamageTypes.Col(DamageType.Nature), radius);   // no fixed duration: it persists until the boss falls
         Radius = radius; Dmg = dmg;
         GlobalPosition = new Vector3(pos.X, 0.06f, pos.Z);
         var poolCol = new Color(0.5f, 0.85f, 0.22f);   // sickly green
 
-        var disc = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = radius, BottomRadius = radius, Height = 0.14f } };
+        var disc = new MeshInstance3D { Mesh = Vis.Cylinder(radius, radius, 0.14f) };
         var dm = Game.ToonEmissive(poolCol, 1.1f, 0f);
         dm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; dm.AlbedoColor = new Color(poolCol.R, poolCol.G, poolCol.B, 0.5f);
         disc.MaterialOverride = dm; AddChild(disc);
@@ -25,7 +26,7 @@ public partial class PestilencePool : Node3D
         for (int i = 0; i < 6; i++)
         {
             float a = GD.Randf() * Mathf.Tau, rr = radius * (0.15f + GD.Randf() * 0.7f), bs = 0.3f + GD.Randf() * 0.4f;
-            var b = new MeshInstance3D { Mesh = new SphereMesh { Radius = bs, Height = bs * 1.3f }, MaterialOverride = Game.ToonEmissive(poolCol.Lerp(new Color(0.32f, 0.5f, 0.12f), 0.5f), 0.9f, 0f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+            var b = new MeshInstance3D { Mesh = Vis.Sphere(bs, bs * 1.3f), MaterialOverride = Game.ToonEmissive(poolCol.Lerp(new Color(0.32f, 0.5f, 0.12f), 0.5f), 0.9f, 0f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
             b.Position = new Vector3(Mathf.Cos(a) * rr, 0.04f, Mathf.Sin(a) * rr);
             AddChild(b);
             var bt = b.CreateTween().SetLoops();
@@ -33,7 +34,7 @@ public partial class PestilencePool : Node3D
             bt.TweenProperty(b, "scale", Vector3.One * 0.7f, 0.5f + GD.Randf() * 0.4f);
         }
 
-        var ring = new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = radius * 0.93f, OuterRadius = radius } };
+        var ring = new MeshInstance3D { Mesh = Vis.Torus(radius * 0.93f, radius) };
         ring.MaterialOverride = Game.Emissive(new Color(1f, 0.16f, 0.1f), 2.6f);   // red danger ring while in play
         AddChild(ring); _ring = ring;
 

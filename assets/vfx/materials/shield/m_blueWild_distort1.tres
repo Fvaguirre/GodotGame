@@ -1,0 +1,26 @@
+[gd_resource type="ShaderMaterial" load_steps=6 format=3 uid="uid://54lbglo16m75"]
+
+[ext_resource type="Shader" uid="uid://c1b8gobw5olmu" path="res://assets/vfx/materials/shield/s_distortion_sphere_wLine.tres" id="1_3pbdt"]
+[ext_resource type="Texture2D" uid="uid://ctm14qr8got5i" path="res://assets/vfx/textures/shield/T_VFX_Noise_10.PNG" id="2_li6f6"]
+[ext_resource type="Texture2D" uid="uid://rf01r1w0nllh" path="res://assets/vfx/textures/shield/T_GW_Waterfall_Froth_01_N.PNG" id="3_2ehci"]
+
+[sub_resource type="Gradient" id="Gradient_tluns"]
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ebf6u"]
+gradient = SubResource("Gradient_tluns")
+fill_from = Vector2(1, 1)
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_3pbdt")
+shader_parameter/Size_Sphere = 0.0
+shader_parameter/Fresnel_Power = 3.5
+shader_parameter/details_scale = Vector2(0.1, 0.1)
+shader_parameter/details_velocity = Vector2(0, 0)
+shader_parameter/RefStrenght = 0.5
+shader_parameter/Disolver_Scale = Vector2(2, 3)
+shader_parameter/Line_Distortion_Divider = 9.0
+shader_parameter/Gradient_Line = 0.705
+shader_parameter/Normal_Distortion_Texture = ExtResource("3_2ehci")
+shader_parameter/Disolver_Noise_Line = ExtResource("2_li6f6")
+shader_parameter/Gradient_Disappear = SubResource("GradientTexture2D_ebf6u")

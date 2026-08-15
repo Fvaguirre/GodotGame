@@ -1,0 +1,95 @@
+[gd_scene load_steps=14 format=3]
+
+[ext_resource type="Shader" path="res://assets/vfx/shaders/portal/T_shader_squared.tres" id="1_yrclk"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/portal/T_Squares31.jpg" id="2_3e1gr"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/portal/T_VFX_sqrt4.PNG" id="3_wqwli"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/portal/T_VFX_gbox1.PNG" id="4_nmfv4"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_dhxct"]
+render_priority = 0
+shader = ExtResource("1_yrclk")
+shader_parameter/Color_Intensity = 1.0
+shader_parameter/Enable_Distortion = true
+shader_parameter/Distortion_Speed_Mask2 = Vector2(0, 1)
+shader_parameter/Distortion_Divide_ = 2.0
+shader_parameter/Proximity_Fade = 0.5
+shader_parameter/Distortion_Texture = ExtResource("2_3e1gr")
+shader_parameter/Main_Texture = ExtResource("3_wqwli")
+
+[sub_resource type="Curve" id="Curve_nnbak"]
+_data = [Vector2(0, 0), 0.0, 0.0, 0, 0, Vector2(0.212219, 1), 0.0, 0.0, 0, 0, Vector2(0.672026, 1), 0.0, 0.0, 0, 0, Vector2(1, 0), 0.0, 0.0, 0, 0]
+point_count = 4
+
+[sub_resource type="CurveTexture" id="CurveTexture_uac7w"]
+texture_mode = 1
+curve = SubResource("Curve_nnbak")
+
+[sub_resource type="Curve" id="Curve_o38nb"]
+_data = [Vector2(0, 0), 0.0, 0.0, 0, 0, Vector2(1, 1), 0.0, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="CurveTexture" id="CurveTexture_5odit"]
+curve = SubResource("Curve_o38nb")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_ihtby"]
+angle_min = -180.0
+angle_max = 180.0
+direction = Vector3(0, 0, 1)
+spread = 0.0
+initial_velocity_min = 1.0
+initial_velocity_max = 1.0
+gravity = Vector3(0, 0, 0)
+scale_min = 4.0
+scale_max = 4.0
+scale_curve = SubResource("CurveTexture_5odit")
+color = Color(0.85098, 0.862745, 0.866667, 1)
+alpha_curve = SubResource("CurveTexture_uac7w")
+
+[sub_resource type="QuadMesh" id="QuadMesh_hpvey"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_4tku1"]
+render_priority = 0
+shader = ExtResource("1_yrclk")
+shader_parameter/Color_Intensity = 3.0
+shader_parameter/Enable_Distortion = true
+shader_parameter/Distortion_Speed_Mask2 = Vector2(0, 1)
+shader_parameter/Distortion_Divide_ = 2.0
+shader_parameter/Proximity_Fade = 0.5
+shader_parameter/Distortion_Texture = ExtResource("2_3e1gr")
+shader_parameter/Main_Texture = ExtResource("4_nmfv4")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_qbbgc"]
+angle_min = -180.0
+angle_max = 180.0
+direction = Vector3(0, 0, 1)
+spread = 0.0
+initial_velocity_min = 1.0
+initial_velocity_max = 1.0
+gravity = Vector3(0, 0, 0)
+scale_min = 4.5
+scale_max = 5.0
+scale_curve = SubResource("CurveTexture_5odit")
+color = Color(0, 0, 0, 1)
+alpha_curve = SubResource("CurveTexture_uac7w")
+
+[node name="Portal_VFX3" type="Node3D"]
+
+[node name="Colored Boxes" type="GPUParticles3D" parent="."]
+material_override = SubResource("ShaderMaterial_dhxct")
+amount = 4
+local_coords = true
+process_material = SubResource("ParticleProcessMaterial_ihtby")
+draw_pass_1 = SubResource("QuadMesh_hpvey")
+
+[node name="Black Boxes" type="GPUParticles3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.242513)
+sorting_offset = -1.0
+material_override = SubResource("ShaderMaterial_4tku1")
+amount = 4
+local_coords = true
+process_material = SubResource("ParticleProcessMaterial_qbbgc")
+draw_pass_1 = SubResource("QuadMesh_hpvey")
+
+[node name="OmniLight3D" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.619474)
+light_energy = 4.0

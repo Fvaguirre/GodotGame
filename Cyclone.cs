@@ -60,8 +60,13 @@ void fragment(){
     private readonly List<MeshInstance3D> _debris = new();
     private readonly List<float> _dAng = new(), _dH = new(), _dRise = new(), _dSpin = new(), _dRadJit = new();
 
-    public void Init(Player caster, Vector3 pos, float radius, float dur, float dps, bool maelstrom, bool visualOnly, float pullMul = 1f, bool suppressVisual = false, bool eatsProjectiles = false)
+    // `tier` (0..4) drives how FULL the funnel looks. This used to be an accident worth keeping: the sheet/debris counts
+    // were fixed while the radius grew with tier, so a higher tier stacked more overlapping translucent layers along any
+    // sight line through the column and simply read as denser. That was fragile — anyone scaling the counts down with
+    // radius for perf would have silently deleted it — so it's explicit now: more sheets AND less translucent per tier.
+    public void Init(Player caster, Vector3 pos, float radius, float dur, float dps, bool maelstrom, bool visualOnly, float pullMul = 1f, bool suppressVisual = false, bool eatsProjectiles = false, int tier = 0)
     {
+        VfxPlay.Add("fx_cyclone", pos, DamageTypes.Col(DamageType.Wind), radius, dur);
         _caster = caster; _radius = radius; _dur = dur; _dps = dps; _maelstrom = maelstrom; _visualOnly = visualOnly; _pullMul = pullMul;
         GlobalPosition = new Vector3(pos.X, 0f, pos.Z);
         if (eatsProjectiles && !visualOnly) Game.I.RegisterWindRing(new Vector3(pos.X, 0f, pos.Z), radius, dur);   // (NEW) its swirling wall swallows enemy projectiles
@@ -96,12 +101,13 @@ void fragment(){
         AddChild(core);
 
         // --- helical palisade of thin vertical "wind sheets" wrapping the funnel; the spin sells the swirl ---
-        var sheetMat = Game.ToonEmissive(col, 1.6f, 0.0f);
+        float dens = Mathf.Clamp(tier / 4f, 0f, 1f);   // 0 at T0 → 1 at T4
+        var sheetMat = Game.ToonEmissive(col, Mathf.Lerp(1.6f, 2.3f, dens), 0.0f);
         sheetMat.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
-        sheetMat.AlbedoColor = new Color(col.R, col.G, col.B, 0.26f);
+        sheetMat.AlbedoColor = new Color(col.R, col.G, col.B, Mathf.Lerp(0.26f, 0.46f, dens));
         sheetMat.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
         sheetMat.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
-        int sheets = 34;
+        int sheets = 34 + Mathf.RoundToInt(dens * 20f);   // 34 → 54
         for (int i = 0; i < sheets; i++)
         {
             float t = i / (float)(sheets - 1);
@@ -110,7 +116,7 @@ void fragment(){
             float ang = t * Mathf.Pi * 4.5f;                                   // ~2¼ turns of helix up the column
             var sheet = new MeshInstance3D
             {
-                Mesh = new BoxMesh { Size = new Vector3(Mathf.Lerp(0.5f, 2.3f, t), Mathf.Lerp(0.9f, 1.7f, t), 0.05f) },
+                Mesh = Vis.Box(new Vector3(Mathf.Lerp(0.5f, 2.3f, t), Mathf.Lerp(0.9f, 1.7f, t), 0.05f)),
                 MaterialOverride = sheetMat
             };
             sheet.Position = new Vector3(Mathf.Cos(ang) * r, y, Mathf.Sin(ang) * r);
@@ -126,7 +132,7 @@ void fragment(){
         dustMat.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
         var dust = new MeshInstance3D
         {
-            Mesh = new CylinderMesh { TopRadius = _topR * 0.85f, BottomRadius = _topR * 1.25f, Height = 0.5f, RadialSegments = 24 },
+            Mesh = Vis.Cylinder(_topR * 0.85f, _topR * 1.25f, 0.5f, 24),
             MaterialOverride = dustMat
         };
         dust.Position = new Vector3(0, 0.28f, 0);
@@ -145,11 +151,11 @@ void fragment(){
         debrisMat.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
         debrisMat.AlbedoColor = new Color(col.R, col.G, col.B, 0.75f);
         debrisMat.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
-        int deb = 28;
+        int deb = 28 + Mathf.RoundToInt(dens * 14f);   // 28 → 42: more torn-up ground riding the throat at high tier
         for (int i = 0; i < deb; i++)
         {
             float sz = 0.12f + GD.Randf() * 0.12f;
-            var d = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(sz, sz, sz) }, MaterialOverride = debrisMat };
+            var d = new MeshInstance3D { Mesh = Vis.Box(new Vector3(sz, sz, sz)), MaterialOverride = debrisMat };
             AddChild(d);
             _debris.Add(d);
             _dAng.Add(GD.Randf() * Mathf.Pi * 2f);
@@ -193,7 +199,7 @@ void fragment(){
             _dmgT -= dt; _pullT -= dt;
             if (_dmgT <= 0f)
             {
-                _dmgT = 0.3f; Game.I.NetMgr?.StormForce(GlobalPosition, _radius, 2, _dps * 0.3f);   // grind tick
+                _dmgT = 0.3f; Game.I.NetMgr?.StormForce(GlobalPosition, _radius, 2, _dps * 0.3f, src: _caster);   // grind tick
                 bool hit = false;
                 foreach (var e in Game.I.Enemies) if (e != null && GodotObject.IsInstanceValid(e) && !e.Dead) { var d = e.GlobalPosition - GlobalPosition; d.Y = 0f; if (d.Length() < _radius + e.Radius) { hit = true; break; } }
                 if (hit) Game.I.AwardDotCombo(Game.I.LocalPeer);   // (NEW) lingering wind builds her spell combo
@@ -210,7 +216,7 @@ void fragment(){
         _burst = true;
         if (!_visualOnly)
         {
-            Game.I.NetMgr?.StormForce(GlobalPosition, _radius, 2, _dps * 0.8f);   // parting damage
+            Game.I.NetMgr?.StormForce(GlobalPosition, _radius, 2, _dps * 0.8f, src: _caster);   // parting damage
             Game.I.NetMgr?.StormForce(GlobalPosition, _radius, 1, 6f);            // light outward toss
         }
         var tw = CreateTween();

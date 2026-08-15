@@ -1,0 +1,306 @@
+[gd_scene load_steps=37 format=3]
+
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/impact/T_cicle21.PNG" id="1_4oei5"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/impact/T_Fl12.PNG" id="2_el6nm"]
+[ext_resource type="Texture2D" path="res://assets/vfx/textures/impact/T_V12.PNG" id="3_fnmfw"]
+
+[sub_resource type="VisualShaderNodeInput" id="VisualShaderNodeInput_fx5qq"]
+expanded_output_ports = [0]
+input_name = "color"
+
+[sub_resource type="VisualShaderNodeTexture2DParameter" id="VisualShaderNodeTexture2DParameter_g5o2s"]
+parameter_name = "Hit_texture"
+texture_type = 1
+
+[sub_resource type="VisualShaderNodeTexture" id="VisualShaderNodeTexture_l1ne0"]
+expanded_output_ports = [0]
+source = 5
+texture_type = 1
+
+[sub_resource type="VisualShaderNodeFloatOp" id="VisualShaderNodeFloatOp_badm4"]
+operator = 2
+
+[sub_resource type="VisualShaderNodeProximityFade" id="VisualShaderNodeProximityFade_1e26d"]
+default_input_values = [0, 0.2]
+
+[sub_resource type="VisualShaderNodeFloatOp" id="VisualShaderNodeFloatOp_te2il"]
+operator = 2
+
+[sub_resource type="VisualShaderNodeBillboard" id="VisualShaderNodeBillboard_71tmj"]
+billboard_type = 3
+keep_scale = true
+
+[sub_resource type="VisualShader" id="VisualShader_mn3n6"]
+code = "shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx, unshaded, shadows_disabled;
+
+uniform sampler2D Hit_texture : source_color;
+uniform sampler2D depth_tex_frg_6 : hint_depth_texture;
+
+
+
+void vertex() {
+	mat4 n_out2p0;
+// GetBillboardMatrix:2
+	{
+		mat4 __wm = mat4(normalize(INV_VIEW_MATRIX[0]), normalize(INV_VIEW_MATRIX[1]), normalize(INV_VIEW_MATRIX[2]), MODEL_MATRIX[3]);
+		__wm = __wm * mat4(vec4(cos(INSTANCE_CUSTOM.x), -sin(INSTANCE_CUSTOM.x), 0.0, 0.0), vec4(sin(INSTANCE_CUSTOM.x), cos(INSTANCE_CUSTOM.x), 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0));
+		__wm = __wm * mat4(vec4(length(MODEL_MATRIX[0].xyz), 0.0, 0.0, 0.0), vec4(0.0, length(MODEL_MATRIX[1].xyz), 0.0, 0.0), vec4(0.0, 0.0, length(MODEL_MATRIX[2].xyz), 0.0), vec4(0.0, 0.0, 0.0, 1.0));
+		n_out2p0 = VIEW_MATRIX * __wm;
+	}
+
+
+// Output:0
+	MODELVIEW_MATRIX = n_out2p0;
+
+
+}
+
+void fragment() {
+// Input:2
+	vec4 n_out2p0 = COLOR;
+	float n_out2p4 = n_out2p0.a;
+
+
+	vec4 n_out4p0;
+// Texture2D:4
+	n_out4p0 = texture(Hit_texture, UV);
+	float n_out4p1 = n_out4p0.r;
+
+
+// FloatOp:5
+	float n_out5p0 = n_out4p1 * n_out2p4;
+
+
+	float n_out6p0;
+// ProximityFade:6
+	float n_in6p0 = 0.20000;
+	{
+		float __depth_tex = texture(depth_tex_frg_6, SCREEN_UV).r;
+		vec4 __depth_world_pos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, __depth_tex, 1.0);
+		__depth_world_pos.xyz /= __depth_world_pos.w;
+		n_out6p0 = clamp(1.0 - smoothstep(__depth_world_pos.z + n_in6p0, __depth_world_pos.z, VERTEX.z), 0.0, 1.0);
+	}
+
+
+// FloatOp:7
+	float n_out7p0 = n_out5p0 * n_out6p0;
+
+
+// Output:0
+	ALBEDO = vec3(n_out2p0.xyz);
+	ALPHA = n_out7p0;
+
+
+}
+"
+flags/unshaded = true
+flags/shadows_disabled = true
+nodes/vertex/2/node = SubResource("VisualShaderNodeBillboard_71tmj")
+nodes/vertex/2/position = Vector2(60, 340)
+nodes/vertex/connections = PackedInt32Array(2, 0, 0, 10)
+nodes/fragment/0/position = Vector2(680, 140)
+nodes/fragment/2/node = SubResource("VisualShaderNodeInput_fx5qq")
+nodes/fragment/2/position = Vector2(-100, 120)
+nodes/fragment/3/node = SubResource("VisualShaderNodeTexture2DParameter_g5o2s")
+nodes/fragment/3/position = Vector2(-400, 420)
+nodes/fragment/4/node = SubResource("VisualShaderNodeTexture_l1ne0")
+nodes/fragment/4/position = Vector2(-40, 360)
+nodes/fragment/5/node = SubResource("VisualShaderNodeFloatOp_badm4")
+nodes/fragment/5/position = Vector2(220.903, 325.243)
+nodes/fragment/6/node = SubResource("VisualShaderNodeProximityFade_1e26d")
+nodes/fragment/6/position = Vector2(120, 620)
+nodes/fragment/7/node = SubResource("VisualShaderNodeFloatOp_te2il")
+nodes/fragment/7/position = Vector2(440.518, 447.695)
+nodes/fragment/connections = PackedInt32Array(2, 0, 0, 0, 3, 0, 4, 2, 4, 1, 5, 0, 5, 0, 7, 0, 7, 0, 0, 1, 6, 0, 7, 1, 2, 4, 5, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_jsbn7"]
+render_priority = 0
+shader = SubResource("VisualShader_mn3n6")
+shader_parameter/Hit_texture = ExtResource("1_4oei5")
+
+[sub_resource type="Curve" id="Curve_mxegc"]
+_data = [Vector2(0, 0), 0.0, 0.0, 0, 0, Vector2(0.313492, 1), 0.0, 0.0, 0, 0, Vector2(0.498551, 1), 0.0, 0.0, 0, 0, Vector2(1, 0), 0.0, 0.0, 0, 0]
+point_count = 4
+
+[sub_resource type="CurveTexture" id="CurveTexture_dy8l2"]
+curve = SubResource("Curve_mxegc")
+
+[sub_resource type="Gradient" id="Gradient_jpcle"]
+offsets = PackedFloat32Array(0.00892857, 0.754464)
+colors = PackedColorArray(8, 0.2, 2, 1, 1, 0.3, 0.5, 1)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_440hu"]
+gradient = SubResource("Gradient_jpcle")
+use_hdr = true
+
+[sub_resource type="Curve" id="Curve_0pxce"]
+_data = [Vector2(0, 0), 0.0, 0.0, 0, 0, Vector2(1, 1), 0.0, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="CurveTexture" id="CurveTexture_cvlb1"]
+curve = SubResource("Curve_0pxce")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_jl2ue"]
+angle_min = -180.0
+angle_max = 180.0
+gravity = Vector3(0, 0, 0)
+scale_max = 1.5
+scale_curve = SubResource("CurveTexture_cvlb1")
+color_ramp = SubResource("GradientTexture1D_440hu")
+alpha_curve = SubResource("CurveTexture_dy8l2")
+
+[sub_resource type="QuadMesh" id="QuadMesh_pmam4"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_u4ods"]
+render_priority = 0
+shader = SubResource("VisualShader_mn3n6")
+shader_parameter/Hit_texture = ExtResource("2_el6nm")
+
+[sub_resource type="Curve" id="Curve_xpyfs"]
+_data = [Vector2(0, 0), 0.0, 0.0, 0, 0, Vector2(0.119048, 1), 0.0, 0.0, 0, 0, Vector2(0.498551, 1), 0.0, 0.0, 0, 0, Vector2(1, 0), 0.0, 0.0, 0, 0]
+point_count = 4
+
+[sub_resource type="CurveTexture" id="CurveTexture_wdeqh"]
+curve = SubResource("Curve_xpyfs")
+
+[sub_resource type="Gradient" id="Gradient_ium5c"]
+offsets = PackedFloat32Array(0.00892857, 1)
+colors = PackedColorArray(10, 1, 5, 1, 1, 0.3, 0.5, 1)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_ub7jg"]
+gradient = SubResource("Gradient_ium5c")
+use_hdr = true
+
+[sub_resource type="Curve" id="Curve_gtvtp"]
+_data = [Vector2(0, 1), 0.0, -2.21705, 0, 0, Vector2(1, 0), 0.0, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="CurveTexture" id="CurveTexture_j51tq"]
+curve = SubResource("Curve_gtvtp")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_7jef0"]
+angle_min = -180.0
+angle_max = 180.0
+gravity = Vector3(0, 0, 0)
+scale_min = 0.5
+scale_curve = SubResource("CurveTexture_j51tq")
+color_ramp = SubResource("GradientTexture1D_ub7jg")
+alpha_curve = SubResource("CurveTexture_wdeqh")
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_xjmga"]
+render_priority = 0
+shader = SubResource("VisualShader_mn3n6")
+shader_parameter/Hit_texture = ExtResource("3_fnmfw")
+
+[sub_resource type="Curve" id="Curve_a85xi"]
+_data = [Vector2(0, 0), 0.0, 0.0, 0, 0, Vector2(0.313492, 1), 0.0, 0.0, 0, 0, Vector2(0.498551, 1), 0.0, 0.0, 0, 0, Vector2(1, 0), 0.0, 0.0, 0, 0]
+point_count = 4
+
+[sub_resource type="CurveTexture" id="CurveTexture_g2xsx"]
+curve = SubResource("Curve_a85xi")
+
+[sub_resource type="Curve" id="Curve_vokt5"]
+_data = [Vector2(0, 0), 0.0, 0.0, 0, 0, Vector2(1, 1), 0.0, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="CurveTexture" id="CurveTexture_i1uwi"]
+curve = SubResource("Curve_vokt5")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_8ng5c"]
+angle_min = -180.0
+angle_max = 180.0
+gravity = Vector3(0, 0, 0)
+scale_min = 2.0
+scale_max = 2.5
+scale_curve = SubResource("CurveTexture_i1uwi")
+color = Color(1, 0.576471, 0.784314, 1)
+alpha_curve = SubResource("CurveTexture_g2xsx")
+
+[sub_resource type="Animation" id="Animation_l3bav"]
+resource_name = "Init"
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("P1 circle:emitting")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [true]
+}
+tracks/1/type = "value"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("P2:emitting")
+tracks/1/interp = 1
+tracks/1/loop_wrap = true
+tracks/1/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [true]
+}
+tracks/2/type = "value"
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/path = NodePath("P3:emitting")
+tracks/2/interp = 1
+tracks/2/loop_wrap = true
+tracks/2/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [true]
+}
+
+[sub_resource type="AnimationLibrary" id="AnimationLibrary_eu4ws"]
+_data = {
+"Init": SubResource("Animation_l3bav")
+}
+
+[node name="VFX_Hit_standar2" type="Node3D"]
+
+[node name="P1 circle" type="GPUParticles3D" parent="."]
+layers = 4
+material_override = SubResource("ShaderMaterial_jsbn7")
+emitting = false
+amount = 1
+lifetime = 0.25
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 60
+process_material = SubResource("ParticleProcessMaterial_jl2ue")
+draw_pass_1 = SubResource("QuadMesh_pmam4")
+
+[node name="P2" type="GPUParticles3D" parent="."]
+layers = 4
+material_override = SubResource("ShaderMaterial_u4ods")
+emitting = false
+amount = 1
+lifetime = 0.2
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 60
+process_material = SubResource("ParticleProcessMaterial_7jef0")
+draw_pass_1 = SubResource("QuadMesh_pmam4")
+
+[node name="P3" type="GPUParticles3D" parent="."]
+layers = 4
+material_override = SubResource("ShaderMaterial_xjmga")
+emitting = false
+amount = 1
+lifetime = 0.2
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 60
+process_material = SubResource("ParticleProcessMaterial_8ng5c")
+draw_pass_1 = SubResource("QuadMesh_pmam4")
+
+[node name="AnimationPlayer" type="AnimationPlayer" parent="."]
+libraries = {
+"": SubResource("AnimationLibrary_eu4ws")
+}
+autoplay = "Init"

@@ -26,10 +26,16 @@ public partial class Effigy : Node3D
 
     public override void _Ready()
     {
+        VfxPlay.Attach("fx_effigy", this, KindColor(Kind));   // the shrine is colour-coded by theme — never a fixed curse violet
         _t = (float)GD.RandRange(0, 6.28);
         var col = KindColor(Kind);
+        // The carved runes and the ring are BROAD coloured surfaces, and at full chroma they read as neon rather than
+        // as lit stone — the toon ramp used to band them and hide it. Softened here only. The floating orb, the light
+        // and the skybeam below keep the full colour: those are what make the shrine findable across the map, and
+        // dimming them would trade a real gameplay affordance for a look.
+        var soft = DamageTypes.Soften(col);
         var stone = Game.Toon(new Color(0.16f, 0.15f, 0.19f), 0.9f, 0.2f, 0.03f);
-        var glow = Game.ToonEmissive(col, 2.4f, 0f);
+        var glow = Game.ToonEmissive(soft, 2.4f, 0f);
 
         // a stacked-stone plinth + a leaning carved pillar
         var plinth = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.7f, BottomRadius = 0.95f, Height = 0.5f }, MaterialOverride = stone };

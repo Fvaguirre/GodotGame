@@ -121,6 +121,7 @@ public partial class CrimsonPentagram : Node3D
     {
         if (_burst) return;
         _burst = true;
+        VfxPlay.Add("fx_pentagram", GlobalPosition, DamageTypes.Col(DamageType.Blood), Radius);   // the blast belongs to the DETONATION, not to the moment this was created
         var g = Game.I;
         if (g != null)
         {

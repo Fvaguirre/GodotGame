@@ -25,14 +25,14 @@ public partial class SeedMine : Node3D
     {
         var col = new Color(0.45f, 0.85f, 0.4f);
         _body = new Node3D(); AddChild(_body);
-        var husk = new MeshInstance3D { Mesh = new SphereMesh { Radius = 0.32f, Height = 0.7f }, MaterialOverride = Game.ToonEmissive(new Color(0.4f, 0.3f, 0.18f), 0.4f, 0.03f) };
+        var husk = new MeshInstance3D { Mesh = Vis.Sphere(0.32f, 0.7f), MaterialOverride = Game.ToonEmissive(new Color(0.4f, 0.3f, 0.18f), 0.4f, 0.03f) };
         husk.Scale = new Vector3(1f, 1.3f, 1f);
         _body.AddChild(husk);
-        var sprout = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.06f, Height = 0.35f }, MaterialOverride = Game.ToonEmissive(col, 1.2f, 0.02f) };
+        var sprout = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.06f, 0.35f), MaterialOverride = Game.ToonEmissive(col, 1.2f, 0.02f) };
         sprout.Position = new Vector3(0, 0.45f, 0);
         _body.AddChild(sprout);
         // a faint ground telegraph so you can see where they sit
-        var ring = new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = Trigger - 0.25f, OuterRadius = Trigger } };
+        var ring = new MeshInstance3D { Mesh = Vis.Torus(Trigger - 0.25f, Trigger) };
         var rm = Game.Emissive(col, 0.9f); rm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
         var rc = rm.AlbedoColor; rc.A = 0.4f; rm.AlbedoColor = rc;
         ring.MaterialOverride = rm; ring.Position = new Vector3(0, 0.04f, 0);
@@ -67,7 +67,7 @@ public partial class SeedMine : Node3D
         var burst = new Color(1.0f, 0.55f, 0.12f);
         Game.I.VfxRing(GlobalPosition, burst, Blast, 0.4f);
         var v = new Vfx(); Game.I.AddChild(v); v.GlobalPosition = GlobalPosition + Vector3.Up * 0.4f;
-        v.Init(new SphereMesh { Radius = Blast * 0.5f, Height = Blast }, burst, 0.4f, 6f);
+        v.Init(Vis.Sphere(Blast * 0.5f, Blast), burst, 0.4f, 6f);
         var flash = new OmniLight3D { OmniRange = Blast * 2.2f, LightColor = burst, LightEnergy = 4.5f };
         Game.I.AddChild(flash); flash.GlobalPosition = GlobalPosition + Vector3.Up * 0.5f;
         var ft = flash.CreateTween();
@@ -80,12 +80,13 @@ public partial class SeedMine : Node3D
     {
         if (_done) return;
         _done = true;
+        VfxPlay.Add("fx_seed_mine", GlobalPosition, DamageTypes.Col(DamageType.Nature), 3f);   // after the guard: a second call must not replay the blast
         var burst = new Color(1.0f, 0.55f, 0.12f);   // (NEW) warm yellow/orange burst glow
         foreach (var e in Game.I.Enemies.ToArray())
         {
             if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) continue;
             if (new Vector2(e.GlobalPosition.X - GlobalPosition.X, e.GlobalPosition.Z - GlobalPosition.Z).Length() < Blast + e.Radius)
-            { e.Hurt(Damage, DamageType.Nature, true); e.HitFrom(GlobalPosition); if (Poison > 0f) e.Poison(Poison, 3f); }
+            { Game.HurtCredit(e, Damage, DamageType.Nature, Caster, true); e.HitFrom(GlobalPosition); if (Poison > 0f) e.Poison(Poison, 3f); }
         }
         Game.I.DamageWorld(GlobalPosition, Blast, Damage);   // (NEW) the blast breaks props too
         if (CloudPoison > 0f)   // (OVERHAUL) Spore Mines: leave a lingering poison cloud
@@ -98,7 +99,7 @@ public partial class SeedMine : Node3D
                 if (n is SeedMine sm && sm != this && GodotObject.IsInstanceValid(sm) && !sm._done && GlobalPosition.DistanceTo(sm.GlobalPosition) < Blast + 2f) sm.Detonate();
         Game.I.VfxRing(GlobalPosition, burst, Blast, 0.4f);
         var v = new Vfx(); Game.I.AddChild(v); v.GlobalPosition = GlobalPosition + Vector3.Up * 0.4f;
-        v.Init(new SphereMesh { Radius = Blast * 0.5f, Height = Blast }, burst, 0.4f, 6f);
+        v.Init(Vis.Sphere(Blast * 0.5f, Blast), burst, 0.4f, 6f);
         var flash = new OmniLight3D { OmniRange = Blast * 2.2f, LightColor = burst, LightEnergy = 4.5f };   // (NEW) bright warm burst glow
         Game.I.AddChild(flash); flash.GlobalPosition = GlobalPosition + Vector3.Up * 0.5f;
         var ft = flash.CreateTween();

@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://detfu77ml7af6"
+path="res://.godot/imported/sm_disk_typeA.obj-ead01c944309356f197ff88da56c9bab.mesh"
+
+[deps]
+
+files=["res://.godot/imported/sm_disk_typeA.obj-ead01c944309356f197ff88da56c9bab.mesh"]
+
+source_file="res://assets/vfx/meshes/explosion/sm_disk_typeA.obj"
+dest_files=["res://.godot/imported/sm_disk_typeA.obj-ead01c944309356f197ff88da56c9bab.mesh", "res://.godot/imported/sm_disk_typeA.obj-ead01c944309356f197ff88da56c9bab.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

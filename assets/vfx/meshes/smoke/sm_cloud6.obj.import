@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://dpafig3oty828"
+path="res://.godot/imported/sm_cloud6.obj-43c8fc667b807ab5944955645c21333a.mesh"
+
+[deps]
+
+files=["res://.godot/imported/sm_cloud6.obj-43c8fc667b807ab5944955645c21333a.mesh"]
+
+source_file="res://assets/vfx/meshes/smoke/sm_cloud6.obj"
+dest_files=["res://.godot/imported/sm_cloud6.obj-43c8fc667b807ab5944955645c21333a.mesh", "res://.godot/imported/sm_cloud6.obj-43c8fc667b807ab5944955645c21333a.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false
