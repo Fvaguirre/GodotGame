@@ -36,6 +36,11 @@ public partial class RemoteAvatar : Node3D
 
     public void SetVitals(float hp, float mana, float shield, float blessed, int blood, int armorPacked, int witch, float bark, float eclipse, float storm, float luck)
     {
+        // AN ALLY'S SHIELD BREAKING IS AUDIBLE TOO. The wire only carries the FRACTION, never an event, so the break
+        // has to be detected as an edge here: it was up last packet, it is gone this one. Without this the cue existed
+        // for your own shield and for enemies but not for the warden beside you — which is the moment a co-op partner
+        // most needs someone to notice. Positional, so a shatter across the map does not sound like one at your elbow.
+        if (ShieldFrac > 0.02f && shield <= 0.02f) Game.I?.Sfx?.ShieldBreakAt(GlobalPosition);
         HpFrac = hp; ManaFrac = mana; ShieldFrac = shield; Blessed = blessed; BloodStacks = blood; Bark = bark; Luck = luck;
         ArmorCount = armorPacked & 0xF; ArmorThorn = (armorPacked >> 4) & 0xF;
         StunState = (armorPacked >> 8) & 0x3;   // (NEW) 0 none, 1 stunned, 2 grabbed

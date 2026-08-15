@@ -1,6 +1,6 @@
 using Godot;
 
-// ArrowVolley.cs — the Warded Phalanx's massed volley. The archers loose a arcing salvo at whoever the
+// ArrowVolley.cs — the Shielded Phalanx's massed volley. The archers loose a arcing salvo at whoever the
 // formation is targeting; it lands as a telegraphed circle, then rains arcane arrows into that circle for a
 // few seconds. Standing in it ticks damage, and carrying yourself out of it leaves a lingering VENOM dot
 // (Blessed purges it instantly). Both the tick damage and the venom scale with how many archers are still
@@ -50,6 +50,9 @@ public partial class ArrowVolley : Node3D
         };
         _decal.Position = new Vector3(0, 5f, 0);
         AddChild(_decal);
+        // AIM IT DOWN — a Decal's box is CENTRED on its node, so a depth picked to cover hilly ground also
+        // projects that far UP and stains every body standing in it. See RitualCircle.DecalLift.
+        _decal.Position = new Vector3(0f, -(_decal.Size.Y * 0.5f - RitualCircle.DecalLift), 0f);
 
         // hard danger rim so the edge of the kill circle is unambiguous
         _ring = new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = radius * 0.95f, OuterRadius = radius } };

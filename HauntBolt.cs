@@ -57,6 +57,9 @@ public partial class HauntBolt : Node3D
         };
         _decal.Position = new Vector3(0, 5f, 0);
         AddChild(_decal);
+        // AIM IT DOWN — a Decal's box is CENTRED on its node, so a depth picked to cover hilly ground also
+        // projects that far UP and stains every body standing in it. See RitualCircle.DecalLift.
+        _decal.Position = new Vector3(0f, -(_decal.Size.Y * 0.5f - RitualCircle.DecalLift), 0f);
 
         // RED outline — a hard rim so the edge of the strike is unambiguous at a glance. Emission is kept LOW on purpose:
         // Game.Emissive multiplies energy by 1.2 and anything past ~2 blooms this red straight to white, which is how the

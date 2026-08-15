@@ -231,7 +231,7 @@ public partial class DevConsole : CanvasLayer
                 Print($"broke the HAUNT — {killed} foes caught in the collapse, {g.LullDur:0}s lull.");
                 return;
             }
-            case "phalanx": case "warded":   // (NEW) drop a Warded Phalanx on yourself — "phalanx 8" for a full 8-archer rank
+            case "phalanx": case "shielded": case "warded":   // drop a Shielded Phalanx — "phalanx 8" for a full 8-archer rank. "warded" kept as a legacy alias only; the WORD warded now means the per-instance armour, not this.
             {
                 var g = Game.I; if (g == null || g.Player == null) { Print("no game."); return; }
                 if (!g.IsAuthority) { Print("host only."); return; }

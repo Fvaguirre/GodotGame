@@ -43,6 +43,9 @@ public partial class DoomCloud : Node3D
             AlbedoMix = 1f,
         };
         AddChild(_stain);
+        // AIM IT DOWN — a Decal's box is CENTRED on its node, so a depth picked to cover hilly ground also
+        // projects that far UP and stains every body standing in it. See RitualCircle.DecalLift.
+        _stain.Position = new Vector3(0f, -(_stain.Size.Y * 0.5f - RitualCircle.DecalLift), 0f);
         _stain.Position = new Vector3(0, 1.6f, 0);
 
         // The pall itself: ONE squashed dome carrying doom_pall.gdshader, not a ring of primitive spheres. A dozen

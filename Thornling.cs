@@ -459,7 +459,12 @@ public partial class Thornling : Node3D
             _tgt.Root(0.5f);                                   // entangle on hit
             _tgt.Poison(Caster.PoisonDps() * 0.5f, 3f);          // a touch of poison too
             Caster.ComboFromSource();
-            Game.I.VfxRing(_tgt.GlobalPosition, new Color(0.4f, 0.85f, 0.4f), 1.6f, 0.25f);
+            // NO RING ON A SINGLE CHOP. VfxRing is the AOE-ring effect — what a boss stomp, the pentagram and the
+            // unicorn use to say "this hit an AREA" — so firing it for one ent's one-target swing was both the wrong
+            // vocabulary and, at a full grove of ~20 ents on a 0.4-1.1s cadence, dozens of green puffs a second
+            // stacked over everything else. It also dragged WaterTouchArea along on every swing.
+            // The swing already reads without it: the ent plays its chop (Strike), the foe plays its hit reaction
+            // (HitFrom), and there is a damage number, a root and a poison tick. Nothing was lost but the smoke.
         }
 
         // ENEMIES ATTACK ENTS: any foe in melee range chips the ent on a cooldown (owner-authoritative,

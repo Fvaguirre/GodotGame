@@ -9,7 +9,7 @@ using Godot;
 // MULTIPLAYER: enemies are real only on the host. On a client this object is a proxy (Remote = true)
 // driven by EnemySnapshot; its Hurt() routes damage to the host via ReportHit and it NEVER Die()s
 // locally. To add an enemy type see DEV_GUIDE.md §6.1 (don't forget the EnemyKinds table!).
-public enum EBehav { Melee, Ranged, Charged, Flyer, Healer, Goblin, Boss, Zapper, Bomber, Diver, Hexer, Totem, Sapper, Lobber, Phalanx, Archer, Summoner, Sniper }   // Lobber = croc bomb-thrower; Phalanx/Archer = the warded formation (NEW); Summoner = the sorceress (NEW)
+public enum EBehav { Melee, Ranged, Charged, Flyer, Healer, Goblin, Boss, Zapper, Bomber, Diver, Hexer, Totem, Sapper, Lobber, Phalanx, Archer, Summoner, Sniper }   // Lobber = croc bomb-thrower; Phalanx/Archer = the shielded formation (NEW); Summoner = the sorceress (NEW)
 
 public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
 {
@@ -101,6 +101,52 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
         if (icon.Length > 0 && word.Length > 0) return icon + " " + word;
         return icon.Length > 0 ? icon : word;
     }
+
+    // ================= WARDED ARMOR =================================================================================
+    // The same idea the playable wardens carry: a ward negates one WHOLE INSTANCE of damage, whatever its size, then
+    // is spent. Not a pool — that is the `shielded` AFFIX (_shield, a MaxHp*0.5 soak), which this is deliberately
+    // separate from and stacks with, along with every other affix.
+    //
+    // Instances, not magnitude, is the entire character of it: a ward is worthless against the biggest hit in the game
+    // and worthless against the smallest, so it flattens burst and rewards volume. That cuts against a spellcaster's
+    // big-cast fantasy, which is why the count stays LOW — 1..4 in normal play — rather than the 1..10 first sketched.
+    //
+    // COUNT SCALES WITH THE BOSS CYCLE, not with the clock: the ceiling rises by one per world boss defeated, and the
+    // roll is weighted so the top of the range stays rare until the ceiling has actually moved up. A fresh run can
+    // only ever roll 1.
+    public const int WardMaxBase = 4;      // the ceiling before any boss has fallen
+    public const int WardCeiling = 10;     // absolute cap however many cycles deep the run goes
+    private int _ward = 0;                 // instances remaining (host authority)
+    private int _wardStart = 0;            // what it spawned with — the HUD draws pips against this
+    private int _rWardArmor = 0;           // client mirror, driven from the foe snapshot
+    public int WardArmor => Remote ? _rWardArmor : _ward;
+    public int WardArmorMax => _wardStart;
+    public bool WardArmorUp => WardArmor > 0;
+    public void SetRemoteWardArmor(int n) { _rWardArmor = n; }
+
+    // Rolled at spawn. Weighted toward the LOW end (square of a uniform roll) so 1 is the common case and the top of
+    // the range is the rare one at any ceiling — "a couple of them" carry wards, not most of them.
+    public void RollWardArmor(int bossKills, float chance)
+    {
+        if (IsBoss || IsGoblin) return;
+        if (GD.Randf() >= chance) return;
+        int ceil = Mathf.Clamp(WardMaxBase + Mathf.Max(0, bossKills), 1, WardCeiling);
+        float r = GD.Randf();
+        _ward = _wardStart = 1 + Mathf.FloorToInt(r * r * ceil);   // r² → heavily biased to 1
+        _ward = _wardStart = Mathf.Clamp(_ward, 1, ceil);
+    }
+
+    // ================= WHAT A SHOT HAS TO REACH ====================================================================
+    // A barrier you can SEE but cannot HIT is the worst kind of lie a game can tell: the player aims at the dome,
+    // the shot sails through the empty space inside its silhouette, and nothing explains why. Every hit test used
+    // bare `Radius` while the shielded affix draws a bubble at Radius*1.5 and the phalanx dome sits at Radius*3.4,
+    // so both barriers were pure decoration you had to ignore and aim past.
+    // HitRadius is the ONE place that answers "how big is this foe to a projectile", so a barrier that is drawn is
+    // a barrier that can be struck.
+    public bool ShieldBubbleUp => Affix == 1 && (Remote ? _shieldUp : _shield > 0f);
+    public float HitRadius =>
+        (IsPhalanx && WardUp) ? WardRadius :
+        ShieldBubbleUp ? Radius * 1.5f : Radius;
 
     public void MakeAffix(int a)
     {
@@ -325,7 +371,7 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
     // push the enemy away from `from` (negative force pulls toward it)
     public void Knockback(Vector3 from, float force)
     {
-        if (IsArcher && WardGuarded) return;   // (NEW) a warded archer can't be shoved out of formation — the ward shelters it from displacement too, so CC ults don't break the "unbreakable" ward phase
+        if (IsArcher && WardGuarded) return;   // (NEW) a shielded archer can't be shoved out of formation — the ward shelters it from displacement too, so CC ults don't break the "unbreakable" ward phase
         if (_emergeT > 0f) return;             // (RISEN) still half-buried — shoving it would slide a rising skeleton out of its own mound
         var d = GlobalPosition - from; d.Y = 0;
         if (d.LengthSquared() < 0.01f) d = Vector3.Forward;
@@ -398,6 +444,7 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
         _squad.Clear();
         Game.I?.NetMgr?.BroadcastWard(NetId, 0f);
         WardShatter();
+        Game.I?.Sfx?.ShieldBreak();   // the same crystalline shatter every POOL shield uses — a barrier just came down
         Game.I?.Hud?.Banner("the ward shatters — the bearer charges!");
     }
 
@@ -424,8 +471,36 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
 
     public float WardRadius => Radius * 3.4f;   // the dome the archers shelter inside
 
-    // a shot that hits a warded archer: no damage, no number — just a spark so you can SEE it being turned away
+    // a shot that hits a shielded archer: no damage, no number — just a spark so you can SEE it being turned away
     private float _deflectT = 0f;
+    // The warded-armor turn-away. Deliberately its own read, distinct from the phalanx dome's deflect: this is one
+    // pip of a small personal ward popping, not a siege barrier holding, so it is a tight bright flick at the body
+    // rather than a wide bloom. Shares the same _deflectT throttle so a DoT tick storm cannot spam it.
+    // THE SAME SOUND THE WARDEN'S OWN SHIELD MAKES. Clink while a ward holds, ShieldBreak when the last one goes —
+    // exactly the pair Player.Hurt plays for her own shield. Borrowing the vocabulary rather than inventing a second
+    // one means the player learns "that noise = a shield ate that" once and it reads on both sides of the fight;
+    // without it a warded foe is only distinguishable by watching pips during a firefight, which nobody does.
+    private void WardArmorDeflect(bool broke)
+    {
+        // The SHATTER always plays — it happens once per foe and it is the cue that says "now your damage lands".
+        // Only the repeatable clink is throttled, so a DoT storm cannot machine-gun it.
+        if (broke)
+        {
+            // ArmorBreak, NOT ShieldBreak. Two different mechanics must not share a break cue: the crystalline
+            // ShieldBreak shatter belongs to POOL shields (the warden's own, the shielded affix bubble, the
+            // phalanx dome), and this metallic clang belongs to warded ARMOR. One sound, one meaning.
+            Game.I?.Sfx?.ArmorBreak();
+            Game.I?.SpawnPollen(GlobalPosition + Vector3.Up * (Radius * 1.15f), Radius * 1.2f, WardArmorCol, 7, 3.4f, net: false);
+            _deflectT = 0.12f;
+            return;
+        }
+        if (_deflectT > 0f) return;
+        _deflectT = 0.12f;
+        Game.I?.Sfx?.Clink();
+        Game.I?.SpawnPollen(GlobalPosition + Vector3.Up * (Radius * 1.15f), Radius * 0.75f, WardArmorCol, 3, 2.2f, net: false);
+    }
+    public static readonly Color WardArmorCol = new Color(0.55f, 0.80f, 1.00f);   // the wardens' own ward blue — same language on both sides of the fight
+
     private void WardDeflect()
     {
         _flash = 0.10f;
@@ -785,7 +860,7 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
     public void Fling(Vector3 velocity, float fallMul = 1f)
     {
         if (Remote || Dead) return;
-        if (IsArcher && WardGuarded) return;   // (NEW) warded archers are immune to being flung too — the ward keeps the formation intact until you break it
+        if (IsArcher && WardGuarded) return;   // (NEW) shielded archers are immune to being flung too — the ward keeps the formation intact until you break it
         if (_emergeT > 0f) return;             // (RISEN) a skeleton that is still climbing out cannot be launched out of the ground
         if (IsTaker && _grabPeer != 0) ReleaseGrab();   // (NEW) a flung Taker drops whoever it's carrying
         if (_behav == EBehav.Boss) { Knockback(GlobalPosition - velocity, 1.5f); return; }
@@ -989,14 +1064,18 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
     public float DoomShownT => Remote ? _remoteDoomT : DoomT;
     public bool DoomShownLethal => Remote ? _remoteDoomLethal : DoomBank >= Hp - DoomFloorHp();
     public bool PuppetShown => Remote ? _remotePuppeted : Puppeted;
+    // (MP) This int is the overflow channel StatusMask could not provide — see the note at StatusMask(). Bits 25-28
+    // now also carry WARDED ARMOR (0..10, and 0 is the overwhelmingly common case), which is why the early-out below
+    // has to consider it: returning 0 for a foe that has wards but no Doom would blank every client's pip row.
     public int PackDoom()
     {
-        if (DoomBank <= 0.01f && !Puppeted) return 0;
+        if (DoomBank <= 0.01f && !Puppeted && _ward <= 0) return 0;
         int bank = Mathf.Clamp(Mathf.RoundToInt(DoomBank), 0, 0xFFFF);
         int fuse = Mathf.Clamp(Mathf.RoundToInt(DoomT * 10f), 0, 127);
         int v = bank | (fuse << 16);
         if (Puppeted) v |= 1 << 23;
         if (DoomBank > 0.01f && DoomBank >= Hp - DoomFloorHp()) v |= 1 << 24;   // the host resolves the floor; the client just paints it red
+        v |= Mathf.Clamp(_ward, 0, 15) << 25;
         return v;
     }
     public void SetRemoteDoom(int v)
@@ -1005,6 +1084,7 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
         _remoteDoomT = ((v >> 16) & 0x7F) / 10f;
         _remotePuppeted = (v & (1 << 23)) != 0;
         _remoteDoomLethal = (v & (1 << 24)) != 0;
+        _rWardArmor = (v >> 25) & 15;
     }
     public float DoomFrac => MaxHp > 0f ? Mathf.Clamp(DoomBank / MaxHp, 0f, 1f) : 0f;
     private static ulong _doomFrame; private static int _doomBudget; private static bool _doomWarned;
@@ -1228,7 +1308,16 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
     {
         _type = type;
         int sw = Mathf.Min(wave, 30);                                            // cap the exponent so very deep runs don't explode
-        float hs  = Mathf.Pow(1.075f, sw) * (1f + Mathf.Max(0, wave - 30) * 0.10f);   // trash HP: ~+7.5%/wave compounding
+        // (DENSITY) HordeHpMul: the horde is half as many, so each body is worth more. See Game.HordeScale for why it
+        // is +50% and not the +100% that would hold total EHP constant.
+        // RAMPED IN, NOT FLAT. A flat multiplier is worth the same percentage at every point in the run, but the
+        // PLAYER'S damage is not — at wave 1 they have no upgrades and +50% is the whole 50%, while by wave 20 it is
+        // noise against a built kit. Applied flat it made the opening minutes the harshest part of the game: reported
+        // from a live run as run-start brutes at 97 HP (121 with an affix) reading as "overly strong". Easing it in
+        // over the first few waves keeps the intent — fewer, meatier foes — without taxing the one stretch where the
+        // player has nothing to answer with.
+        float hpRamp = Mathf.Lerp(1f, Game.HordeHpMul, Mathf.Clamp((wave - 1) / 8f, 0f, 1f));
+        float hs  = Mathf.Pow(1.075f, sw) * (1f + Mathf.Max(0, wave - 30) * 0.10f) * hpRamp;   // trash HP: ~+7.5%/wave compounding
         float bhs = Mathf.Pow(1.10f,  sw) * (1f + Mathf.Max(0, wave - 30) * 0.12f);   // bosses scale harder with depth
         float ds  = 1f + Mathf.Min(wave, 30) * 0.035f;                           // enemy DAMAGE rises gently with depth (was flat)
         switch (type)
@@ -2927,6 +3016,18 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
         Vector3 b = GlobalPosition + Vector3.Up * Radius * hi;     // top of the head
         Vector3 ab = b - a;
         float t = Mathf.Clamp((point - a).Dot(ab) / ab.LengthSquared(), 0f, 1f);
+        // A DRAWN BARRIER IS A HITTABLE BARRIER. HitRadius is Radius for an ordinary foe, but it grows to the shield
+        // bubble (Radius*1.5) or the phalanx dome (Radius*3.4) while one is actually up — so a shot that visibly
+        // strikes the dome registers instead of passing through it to nothing. Every caller of HitBy inherits this,
+        // which is why the fix lives here and not at seven call sites.
+        // The capsule ALSO grows to a sphere-ish shape when a barrier is up: a barrier is a ball around the foe, not
+        // a taller version of its body, so the spine collapses toward the centre as the radius grows.
+        float hr = HitRadius;
+        if (hr > Radius * 1.01f)
+        {
+            var mid = GlobalPosition + Vector3.Up * Radius * 0.7f;
+            return point.DistanceTo(mid) < hr + pad;
+        }
         return point.DistanceTo(a + ab * t) < Radius + pad;
     }
 
@@ -4639,7 +4740,31 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
             if (_wardHp <= 0f) BreakWard();
             return;
         }
-        if (_shield > 0f) { float s = Mathf.Min(_shield, dealt); _shield -= s; dealt -= s; }   // shielded soak
+        // WARDED ARMOR: the whole instance is turned away, however big it was, and one ward is spent. Placed BEFORE
+        // the shielded-affix soak so a foe carrying both spends wards first and keeps its pool intact — the pool is
+        // the affix's identity and should not be nibbled away by hits that never landed.
+        if (_ward > 0)
+        {
+            _ward--;
+            // THE HIT MUST BE VISIBLY REGISTERED. Without a number this reads as broken hit detection, not as a ward
+            // — reported from a live run as "2 brutes were not taking any hits". The phalanx branch below has always
+            // shown its number for the same reason, and Hud's boss-invuln bar carries the rule in as many words:
+            // players MUST be able to tell "my damage is doing nothing" from "it's just tanky". The number is what
+            // was TURNED AWAY, in the ward's own blue, so it cannot be mistaken for health lost.
+            if (Game.I.DmgNumbers) { _popAccum += dealt; _popCol = WardArmorCol; if (crit) _popCrit = true; }
+            _flash = 0.12f;
+            HitFeedback(crit);
+            WardArmorDeflect(_ward == 0);   // …and the LAST one shatters rather than clinks
+            // Chipping a ward still earns a share of the kill: it is real progress against the foe, and without this
+            // a volume build could strip four wards and be credited with nothing.
+            if (_lastAttackerPeer != 0) _damagers.Add(_lastAttackerPeer);
+            return;
+        }
+        if (_shield > 0f)   // shielded affix soak — and the hit that EMPTIES it shatters, same cue as a warden's own
+        {
+            float s = Mathf.Min(_shield, dealt); _shield -= s; dealt -= s;
+            if (_shield <= 0.01f) Game.I?.Sfx?.ShieldBreak();   // the bubble is down — your damage reaches it from here
+        }
         // (REMOVED the frozen "blue bank" — frozen foes now take NORMAL damage; a charged-RMB spear SHATTERS them for a flat burst + execute, no banking step)
         Hp -= dealt;
         NoteChargeThreshold();   // (HOLLOW MOON) crossing another 20% of his pool arms the head-down charge

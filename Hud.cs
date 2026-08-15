@@ -2409,7 +2409,18 @@ public partial class Hud : Control
                 fill = new Color(0.52f, 0.34f, 0.95f).Lerp(new Color(0.92f, 0.86f, 1f), pulse);
             }
             DrawRect(new Rect2(x, y, w * frac, h), fill);
-            Frame(new Rect2(x, y, w, h), e.Elite ? new Color(1f, 0.86f, 0.25f) : new Color(0, 0, 0, 0.7f), Mathf.Max(1f, 1.4f * u));
+            // (WARDED ARMOR) the SAME lesson as BossInvuln above: while wards are up the player's damage genuinely is
+            // doing nothing to health, so the bar has to say so rather than sit inert and look broken. A ward-blue
+            // pulsing frame, plus the pip row overhead, is the difference between "it's warded" and "my shots aren't
+            // registering" — which is precisely how it was reported from a live run.
+            bool warded = e.WardArmorUp;
+            var barFrame = e.Elite ? new Color(1f, 0.86f, 0.25f) : new Color(0, 0, 0, 0.7f);
+            if (warded)
+            {
+                float wp = 0.55f + 0.45f * Mathf.Sin((Time.GetTicksMsec() % 700) / 700f * Tau);
+                barFrame = Enemy.WardArmorCol.Lerp(new Color(0.92f, 0.97f, 1f), wp);
+            }
+            Frame(new Rect2(x, y, w, h), barFrame, Mathf.Max(1f, (warded ? 2.0f : 1.4f) * u));
             if (e.IsBoss && e.BossInvuln)
             {
                 float pulse = 0.55f + 0.45f * Mathf.Sin((Time.GetTicksMsec() % 700) / 700f * Tau);
@@ -2447,7 +2458,25 @@ public partial class Hud : Control
                 float pulse = 0.5f + 0.5f * Mathf.Sin((Time.GetTicksMsec() % 900) / 900f * Mathf.Tau);
                 IconLabel(_head, sp.X, y - 26f * u, true, $"x{e.LivingBombStacks}", 11f * u, new Color(1f, 0.5f + 0.4f * pulse, 0.15f), pulse);
             }
-            if (e.WardUp)   // (NEW) WARDED PHALANX: the ward bar sits under the health bar and IS the real fight
+            // (WARDED ARMOR) PIPS ABOVE THE HEALTH BAR — one diamond per remaining instance, drawn against the count
+            // it spawned with so a spent ward leaves a visible empty socket. This is the same read the player's own
+            // armour pips give, deliberately: a ward is a ward on either side of the fight, and the number of pips is
+            // exactly the number of hits that will be turned away before anything lands.
+            if (e.WardArmorUp || (e.WardArmorMax > 0 && e.WardArmor > 0))
+            {
+                int wMax = Mathf.Min(e.WardArmorMax, 10), wNow = Mathf.Clamp(e.WardArmor, 0, wMax);
+                float pw = 3.4f * u, gap = 1.6f * u;
+                float total = wMax * pw + (wMax - 1) * gap;
+                float px = sp.X - total * 0.5f, py = y - 5.5f * u;
+                for (int i = 0; i < wMax; i++)
+                {
+                    var pc = i < wNow ? Enemy.WardArmorCol : new Color(0.30f, 0.36f, 0.44f, 0.55f);
+                    var pr = new Rect2(px + i * (pw + gap), py, pw, pw);
+                    DrawRect(pr, new Color(0, 0, 0, 0.55f));
+                    DrawRect(new Rect2(pr.Position.X + 0.5f * u, pr.Position.Y + 0.5f * u, pw - 1f * u, pw - 1f * u), pc);
+                }
+            }
+            if (e.WardUp)   // (NEW) SHIELDED PHALANX: the shield bar sits under the health bar and IS the real fight
             {
                 float wy = y + h + 1f * u, wh = 3.2f * u;
                 DrawRect(new Rect2(x - 1 * u, wy - 1 * u, w + 2 * u, wh + 2 * u), new Color(0, 0, 0, 0.6f));

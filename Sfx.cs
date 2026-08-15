@@ -140,6 +140,10 @@ public partial class Sfx : Node
     public void Fizzle()              { PlayOne(BuildFizzle(), -9f); }      // failed cast — not enough mana/blood
     public void PlayerHurt(float sev) { PlayOne(BuildPlayerHurt(Mathf.Clamp(sev, 0f, 1f)), Mathf.Lerp(-11f, -2f, Mathf.Clamp(sev, 0f, 1f))); }   // (NEW) local pained thud when a hit reaches your HP — scales with severity
     public void ShieldBreak()         { PlayOne(BuildShieldBreak(), -3f); }   // (NEW) crystalline shield-down shatter
+    // The same shatter, but SPATIAL — for a shield that is not yours. An ally's shield breaking through the
+    // non-positional version is indistinguishable from your own going down, which is exactly the wrong thing to be
+    // ambiguous about in co-op: one means "cover them", the other means "you are next".
+    public void ShieldBreakAt(Vector3 pos) { At(BuildShieldBreak(), pos, -6f, 55f); }
     public void ArmorBreak()          { PlayOne(BuildArmorBreak(), -3f); }    // (NEW) metallic armor-charge clang
     public void Heartbeat()           { PlayOne(BuildHeartbeat(), -6f); }     // (NEW) low-health pulse thump (quickens near death)
     public void LowHealth()           { PlayOne(BuildLowHealth(), -3f); }     // (NEW) one-shot alarm when you cross into low health

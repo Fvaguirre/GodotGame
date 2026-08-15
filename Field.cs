@@ -70,6 +70,9 @@ public partial class GroundField : Node3D
             Size = new Vector3(Radius * 2f, Mathf.Max(8f, Radius * 1.5f), Radius * 2f)   // Y = projection depth (covers hilly ground)
         };
         AddChild(_decal);
+        // AIM IT DOWN — the decal box is CENTRED on its node, so a depth chosen to reach hilly ground also
+        // reaches that far UP and paints every body standing in the field. See RitualCircle.DecalLift.
+        _decal.Position = new Vector3(0f, -(_decal.Size.Y * 0.5f - RitualCircle.DecalLift), 0f);
 
         if (Type == FieldType.Moon || Beam)
         {

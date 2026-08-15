@@ -775,14 +775,18 @@ public partial class Game : Node3D
 	// (NEW) souls are contribution-based, not last-hit: EVERY peer that dealt any damage to a slain enemy earns 1 soul
 	// (bolt/beam/melee/AoE/DoT/field/summon all funnel through Enemy.Hurt, which records the source peer). Host/solo-
 	// authoritative (only the host reaches Enemy.Die): the host credits its own souls locally and RPCs allies theirs.
+	public const int SoulsPerKill = 2;   // (DENSITY) compensation for the halved horde — see Game.HordeScale
 	public void CreditSouls(System.Collections.Generic.HashSet<long> contributors)
 	{
-		if (contributors == null || contributors.Count == 0) { Souls++; return; }   // fallback (e.g. an untracked kill) — credit the local reaper
+		// (DENSITY) 2, not 1. This is a hard per-kill literal, so halving the horde halves the soul economy exactly —
+		// and souls pay for effigies, rituals, nerfers and the boss shrine's per-player toll (which already doubles
+		// per cycle). Paying two keeps souls-per-minute where it was. See Game.HordeScale.
+		if (contributors == null || contributors.Count == 0) { Souls += SoulsPerKill; return; }   // fallback (e.g. an untracked kill) — credit the local reaper
 		long me = LocalPeer;
 		foreach (long peer in contributors)
 		{
-			if (peer == 0 || peer == me) Souls++;
-			else NetMgr?.GrantSoul(peer, 1);
+			if (peer == 0 || peer == me) Souls += SoulsPerKill;
+			else NetMgr?.GrantSoul(peer, SoulsPerKill);
 		}
 	}
 	// (MAGNET LUCK) the highest Luck among every warden that dealt damage to a foe — used to bias its magnet drop. Solo = local luck.
@@ -799,7 +803,13 @@ public partial class Game : Node3D
 	//  · XpGainMul  : global trim so a FRENZIED run (Heat pinned near the 1.6 cap) lands ~level 25 by the end of wave 10.
 	//  · party damp : divide by the spawn-density bump (1 + 0.55·extra wardens) so per-player XP ≈ solo at ANY player count
 	//    (XP is shared — every warden banks the full orb — so without this, more bodies = faster leveling for everyone).
-	public const float XpGainMul = 0.41f;
+	// (DENSITY) 0.82, was 0.41 — doubled to hold XP-per-minute across the halved horde (see Game.HordeScale). The
+	// calibration target above is the acceptance test: a frenzied run should still land ~level 25 by the end of
+	// wave 10. Second-order effects (less AoE overkill on a thinner field, +50% HP per body) mean the true figure
+	// may not be exactly 2x — measure against that target rather than trusting the arithmetic.
+	// Side benefit: orbs are visually tiered by XP value, so a doubled per-orb value pushes them up a tier — fewer,
+	// fatter orbs, which is the same direction as the density change itself.
+	public const float XpGainMul = 0.82f;
 	public float XpKillMul => XpGainMul / (1f + 0.55f * (WardenCount - 1));
 	// solo or host = we own/drive the world; a connected client does not
 	public void GrantSharedXp(float amt)
@@ -4158,6 +4168,7 @@ void sky(){
 		_spawnTarget = 0f;                       // and the horde restarts from nothing…
 		_postBossRampT = PostBossRebuild;        // …then climbs back over ~2.5 min (tier/HP/damage untouched)
 		_credits = 0f;                           // don't dump a banked backlog the instant the lull lifts
+		_cycleTime = 0f;                         // (DENSITY) the horde count restarts its staircase at BaseHorde — strength does NOT reset
 		RestockWorld();
 		GD.Print($"[boss] cycle {BossKills} cleared — swept {swept} foes, horde rebuilds over {PostBossRebuild:0}s (tier {_tier:0.0} UNCHANGED)");
 		Hud?.Banner($"THE LAIR FALLS SILENT — the grove breathes  ·  cycle {BossKills + 1} begins");
@@ -6819,6 +6830,10 @@ void fragment() {
 		{
 			float affChance = Mathf.Min(0.4f, 0.08f + Wave * 0.012f + (Heat - 1f) * 0.14f);   // and more affixes
 			if (_rng.Randf() < affChance) e.MakeAffix(_rng.RandiRange(1, 5));
+			// (WARDED ARMOR) rolled INDEPENDENTLY of the affix, because it is meant to stack with any of them — a
+			// warded frenzied elite is a legitimate and interesting foe. The ceiling rises per boss cycle inside
+			// RollWardArmor; this is only how OFTEN one appears at all. "A couple of them", not most of them.
+			e.RollWardArmor(BossKills, Mathf.Min(WardChanceMax, WardChanceBase + Wave * 0.004f + (Heat - 1f) * 0.05f));
 		}
 
 		AddChild(e);
@@ -6877,7 +6892,7 @@ void fragment() {
 		lead.WakeSilent();
 		Enemies.Add(lead);
 		SpawnPoof(lead.GlobalPosition);
-		Sfx?.PhalanxSpawnCue();   // (L4D CUE) a warded phalanx forms up — distinct martial fanfare
+		Sfx?.PhalanxSpawnCue();   // (L4D CUE) a shielded phalanx forms up — distinct martial fanfare
 
 		// the rank forms up behind the bearer, on the side away from the party
 		Vector3 back = center - pc; back.Y = 0f;
@@ -7286,18 +7301,22 @@ void fragment() {
 		}
 
 		// ---- COMBAT ----
-		Add(new Objective { Kind = ObjKind.KillCount, Goal = 40 + DiffStage() * 15 });   // always available, no calibration needed
+		// (DENSITY) SCALED WITH THE HORDE. These are the only goals denominated in BODIES, so halving the stream would
+		// otherwise double how long they take and turn the task rail into the run's dominant time sink — a silent
+		// difficulty change nobody asked for. Kill counts follow HordeScale; miniboss/special goals are EVENT counts
+		// and are deliberately left alone.
+		Add(new Objective { Kind = ObjKind.KillCount, Goal = Mathf.Round((40 + DiffStage() * 15) * HordeScale) });   // always available, no calibration needed
 		if (_tier >= 5) Add(new Objective { Kind = ObjKind.KillMiniboss, Goal = _tier >= 15 ? 2 : 1 });   // they arrive every 5 tiers
 
 		// typed kills -- only for mobs the stream can actually produce at this tier
 		(string t, string label)[] typed = { ("caster", "casters"), ("flyer", "flyers"), ("brute", "brutes"),
 											 ("sieger", "siegers"), ("zapper", "zappers"), ("bomber", "bombers") };
 		foreach (var (t, label) in typed)
-			if (MobUnlocked(t)) Add(new Objective { Kind = ObjKind.KillType, Goal = 8, MobType = t, MobLabel = label });
+			if (MobUnlocked(t)) Add(new Objective { Kind = ObjKind.KillType, Goal = Mathf.Max(3f, Mathf.Round(8 * HordeScale)), MobType = t, MobLabel = label });
 
 		// specials are EVENTS, not stream mobs. The Phalanx works solo; the Taker is co-op-only by design (it kidnaps
 		// you, so somebody has to come get you) -- asking a solo warden to kill one would never resolve.
-		Add(new Objective { Kind = ObjKind.KillSpecial, Goal = 1, MobType = "phalanx", MobLabel = "Warded Phalanx" });
+		Add(new Objective { Kind = ObjKind.KillSpecial, Goal = 1, MobType = "phalanx", MobLabel = "Shielded Phalanx" });
 		Add(new Objective { Kind = ObjKind.KillSpecial, Goal = 1, MobType = "sorceress", MobLabel = "Sorceress" });   // (NEW) also solo-safe
 		Add(new Objective { Kind = ObjKind.KillSpecial, Goal = 1, MobType = "marksman", MobLabel = "Marksman" });     // (NEW) likewise
 		if (WardenCount >= 2) Add(new Objective { Kind = ObjKind.KillSpecial, Goal = 1, MobType = "taker", MobLabel = "Taker" });
@@ -7993,7 +8012,10 @@ void fragment() {
 		if (!IsAuthority) return;
 		float r2 = ArcaneBomb.BlastRadius * ArcaneBomb.BlastRadius;
 		var doomed = new List<Enemy>();
-		foreach (var e in Enemies)
+		// SNAPSHOT. The `doomed` list below already defers the trash kills for exactly this reason, but the boss and
+		// special branches still HurtCredit INSIDE the loop — and a special that dies to the blast removes itself from
+		// Enemies mid-enumeration, which throws "Collection was modified" straight out of the detonation.
+		foreach (var e in Enemies.ToArray())
 		{
 			if (e == null || e.Dead || !GodotObject.IsInstanceValid(e) || e.Remote) continue;
 			var d = e.GlobalPosition - at; d.Y = 0f;
@@ -9980,7 +10002,12 @@ void fragment() {
 	public bool BossFightActive => _bossFightActive;
 	// difficulty STAGE = which escalation band we're in (mirrors Hud.DiffBands thresholds): CALM,STIRRING,RESTLESS,MENACING,FRENZIED,RUINOUS,CATACLYSMIC,APOCALYPSE,OBLIVION
 	private static readonly float[] StageTiers = { 0f, 3f, 6f, 10f, 15f, 22f, 30f, 45f, 70f };
-	public int DiffStage() { int s = 0; for (int i = StageTiers.Length - 1; i >= 0; i--) if (_tier >= StageTiers[i]) { s = i; break; } return s; }
+	// ONE curve and ONE threshold lookup, shared by the run clock and the boss-cycle density clock. Both used to be
+	// written out longhand; keeping two copies of a ramp formula is how the visible band and the density band drift
+	// apart without anyone noticing.
+	public static float TierAtMinutes(float m) => 1f + m * 0.33f + m * m * 0.0062f;
+	public static int StageOfTier(float t) { int s = 0; for (int i = StageTiers.Length - 1; i >= 0; i--) if (t >= StageTiers[i]) { s = i; break; } return s; }
+	public int DiffStage() => StageOfTier(_tier);
 	private Vector3 _lastPlayerPos = Vector3.Zero, _playerVelSmooth = Vector3.Zero; private bool _ppInit = false;   // (#4) smoothed local-player movement → spawn-ahead bias
 
 	private struct StreamMob { public string T; public float Cost; public int Unlock; public float W; public StreamMob(string t, float c, int u, float w) { T = t; Cost = c; Unlock = u; W = w; } }
@@ -10003,6 +10030,9 @@ void fragment() {
 		// (SLOWED) MP clock barely faster now — was ×1.1-1.3, which made co-op ramp to "ultra fast" enemies well before the intended timeline.
 		// (BOSS PRESSURE) while the world boss is up the clock runs ×1.5 — the fight itself escalates the world; it reverts the instant he falls.
 		_diffTime += dt * (1f + 0.04f * (WardenCount - 1)) * (_bossFightActive ? BossDiffRate : 1f);
+		// SAME scaled clock as _diffTime — the density band is only comparable to the HUD band if both are
+		// measured with the same ruler (party pacing and the boss-pressure multiplier included).
+		_cycleTime += dt * (1f + 0.04f * (WardenCount - 1)) * (_bossFightActive ? BossDiffRate : 1f);
 		if (Player != null)   // (#4) track the local player's smoothed velocity so the stream can spawn foes ahead of your run
 		{
 			Vector3 pv = (_ppInit && dt > 0.0001f) ? (Player.GlobalPosition - _lastPlayerPos) / dt : Vector3.Zero; pv.Y = 0f;
@@ -10011,9 +10041,10 @@ void fragment() {
 			_lastPlayerPos = Player.GlobalPosition; _ppInit = true;
 		}
 		float m = _diffTime / 60f;
-		_tier = 1f + m * 0.33f + m * m * 0.0062f;            // (TUNE) nudged the ramp up a hair to offset the slightly-faster XP curve (was 0.30/0.0055) — MENACING ~19min, RUINOUS ~37min, CATACLYSMIC ~45min
+		_tier = TierAtMinutes(m);
 		Wave = Mathf.Max(1, (int)_tier);                     // (COMPAT) hidden tier drives everything that used to read "Wave"
 		if (Wave > _lastTierInt) { for (int w = _lastTierInt + 1; w <= Wave; w++) OnTierUp(w); _lastTierInt = Wave; }
+
 
 		if (_postBossRampT > 0f) _postBossRampT = Mathf.Max(0f, _postBossRampT - dt);   // (BOSS CYCLE) the horde rebuilding
 		FlushDamageCredit(dt);   // (STATS) hand batched field damage back to the ally who owns it
@@ -10032,7 +10063,7 @@ void fragment() {
 		if (tier % 10 == 0) SpawnRoulette();
 		if (Player != null && Player.DivineWitch && tier > 1 && tier % 10 == 1) Player.Interventions = Mathf.Min(2, Player.Interventions + 1);
 		if (tier % 5 == 0 && SpawnStallT <= 0f) SpawnEnemy("miniboss");   // (CRIMSON RITE) nothing new arrives during the silence
-		// (the Warded Phalanx is NOT on a tier cadence — it's a SPECIAL, spawned by the desire director below)
+		// (the Shielded Phalanx is NOT on a tier cadence — it's a SPECIAL, spawned by the desire director below)
 		if (Goblin == null && SpawnStallT <= 0f && _rng.Randf() < (ActiveMutator == WaveMutator.BloodMoon ? 0.25f : 0.06f)) SpawnGoblin();
 		if (tier >= 3 && tier % 5 != 0 && ActiveMutator == WaveMutator.None && _rng.Randf() < 0.28f)   // a named mutator flares up for ~50s, then rewards on clear
 		{ ActiveMutator = (WaveMutator)_rng.RandiRange(1, 5); _mutatorT = 50f; MutatorBanner(); }   // synced to clients via BroadcastWaveState's mutator field
@@ -10053,6 +10084,59 @@ void fragment() {
 		Heat = Mathf.Clamp(Heat + step, 0.9f, 1.4f);
 	}
 
+	// ===== (DENSITY) THE HORDE IS HALVED =====================================================================
+	// Owner's call: the field was too crowded to read and the fight went dull because of it — too many bodies doing
+	// too little each. Both numbers below are deliberately ONE constant apiece so the whole change is one dial to
+	// tune and one dial to revert.
+	//
+	// HordeScale is applied to the CREDIT RATE and the CONCURRENT CAP, and NOT to the per-mob costs. Scaling costs
+	// instead is not equivalent: costs run 1..8 against a 45-credit bank and the spend loop gates on
+	// `mb.Cost <= _credits`, so doubling costs would make the expensive end of the roster affordable half as often
+	// and quietly bias every stream toward cheap trash. Halving income leaves the mix identical and only slows the
+	// arrival rate, which is the thing we actually want fewer of.
+	//
+	// The compensation lives in two places and two only (measured, not assumed):
+	//   · souls   — CreditSouls pays a hard 1 per contributor per kill, so halving kills halves the soul economy
+	//               that pays for effigies, rituals, nerfers and the boss shrine toll. Now 2.
+	//   · XP      — XpGainMul, one constant, doubled. Its own comment states the acceptance test to check it against.
+	// Heat does NOT need compensating (NudgeHeat is driven by player HP, not kills) and neither do magnets
+	// (SpawnMagnet is gated by a lobby-wide 150s cooldown, so drops are time-paced, not kill-paced).
+	public const float HordeScale = 0.5f;
+	// (BOSS-PACED DENSITY) the cap every cycle OPENS at — the run-start/CALM horde — and how much the ceiling it
+	// rebuilds toward grows per boss defeated, per warden. Applied before HordeScale, so these read in the same
+	// units the director was originally written in.
+	// SOLO, CALM, cycle 1 — the number every run opens on and every boss kill returns to. Absolute: HordeScale has
+	// already been spent arriving at it, so the cap path does NOT multiply by it again.
+	public const int BaseHorde = 10;
+	public const int DensityStep = 6;        // +bodies per density band WITHIN a cycle
+	// EVERY band the HUD can show, not a truncated subset — CALM..OBLIVION, straight off StageTiers. The curve simply
+	// runs out of road when the cycle does: the late bands are 28+ minutes into a single cycle, so RUSHING THE BOSS
+	// CASHES OUT BEFORE THE HORDE THICKENS while taking your time buys a fatter field for more loot and levels. That
+	// risk/reward falls out of the pacing rather than needing a system, and it needs no clamp to produce it.
+	public static int DensityStages => StageTiers.Length - 1;
+	public const int BossHordeStep = 5;      // permanent cap bonus per boss kill, PER WARDEN
+	// (WARDED ARMOR) how often a foe spawns carrying wards at all. The COUNT it rolls scales with the boss cycle
+	// (Enemy.RollWardArmor); this is purely the frequency, and it is kept low on purpose — wards are meant to be a
+	// foe you notice and change your approach for, not a tax on every body in the field.
+	public const float WardChanceBase = 0.06f;
+	public const float WardChanceMax = 0.22f;
+	// Party scaling for the whole curve. 2P lands ~1.5x solo at every stage, which is where the hand-figures sat.
+	public float HordePartyMul => 1f + 0.5f * (WardenCount - 1);
+	// The density staircase is CYCLE-LOCAL: it climbs on its own clock and that clock resets when a boss dies, which
+	// is what makes each cycle open calm again. It deliberately does NOT read DiffStage()/_tier — those are monotonic
+	// and never reset, so density hung off them could not restart. Strength still rides _tier; only COUNT restarts.
+	private float _cycleTime = 0f;
+	// ONE VOCABULARY. The density stage is the difficulty BAND this cycle would be showing if the run had begun the
+	// moment the boss died — same ramp curve, same StageTiers thresholds, same names the HUD meter already uses. An
+	// earlier version stepped every 90s on a private counter, which meant density climbed its whole curve and
+	// plateaued at 6 minutes while the HUD still read CALM: a second, invisible progression disagreeing with the
+	// visible one. Sharing the curve means "CALM density" and the CALM band are the same statement.
+	public int DensityStage => Mathf.Clamp(StageOfTier(TierAtMinutes(_cycleTime / 60f)), 0, DensityStages);
+	// …and each body is worth fighting. +50%, NOT the +100% that would hold total EHP constant: doubling HP while
+	// halving the count is the classic move that makes "dull" worse rather than better, because every individual kill
+	// takes twice as long for the same total. The rest of the difficulty is meant to come back as threat VARIETY.
+	public const float HordeHpMul = 1.5f;
+
 	// the continuous stream: bank credits over time (faster as difficulty climbs), spend them on unlocked enemies, capped by a concurrent limit
 	private void RunStreamDirector(float dt)
 	{
@@ -10065,13 +10149,30 @@ void fragment() {
 		// (HAUNT) fighting inside the hot-zone spawns a DENSER fight — more credits banked, a higher concurrent cap.
 		bool haunted = AnyWardenInHaunt;   // host director: dense if ANY warden is in the zone, not just the local player
 		float hauntRate = haunted ? 1.6f : 1f;
-		_credits += dt * (0.7f + _tier * 0.18f) * playerFactor * Heat * openGrace * hauntRate;
+		_credits += dt * (0.7f + _tier * 0.18f) * playerFactor * Heat * openGrace * hauntRate * HordeScale;
 		// (STAGE-DRIVEN CAP) the max concurrent horde steps up with the difficulty STAGE (the HUD band), not a warmup: CALM≈25 → +7/stage.
 		// Early stages stay light (perf-friendly); the big hordes are the late-game "threatening/unbearable" payoff at 20-25min+.
 		// (BOSS CYCLE) PostBossCapMul scales the BODY COUNT only — a freshly-cleared world rebuilds its horde from ~30%
 		// back to full over ~2.5 min while enemy HP, damage and the tier ramp all keep whatever they'd earned.
-		int rawMax = 25 + DiffStage() * 7 + (WardenCount - 1) * 6 + (haunted ? 16 : 0);
-		int maxAlive = Mathf.Min(haunted ? 96 : 72, Mathf.Max(6, Mathf.RoundToInt(rawMax * PostBossCapMul)));
+		// (BOSS-PACED DENSITY) BODY COUNT IS DRIVEN BY BOSS CYCLES, NOT BY THE CLOCK.
+		// It used to be `25 + DiffStage()*7`, so the horde thickened on a timer and the post-boss dip was a dip to 30%
+		// of whatever it had already climbed to — a breather, then straight back. The rule now:
+		//   · every boss kill resets the live count to the RUN-START cap,
+		//   · and raises the ceiling it rebuilds toward by BossHordeStep per warden.
+		// So density only ever grows when the player CHOOSES to escalate by taking the lair on, and each cycle opens
+		// calm and thickens. Strength is unaffected and still rides the difficulty clock — a later cycle is the same
+		// number of much deadlier foes, which is the trade this whole density pass exists to make.
+		// THE STAIRCASE. Within a cycle the cap steps up every DensityStageSecs; a boss kill zeroes the cycle clock so
+		// the next cycle opens on BaseHorde again — but with BossHordeStep per warden permanently added to every step
+		// of the curve. Count sawtooths, strength does not.
+		int bossBonus = BossKills * BossHordeStep * Mathf.Max(1, WardenCount);
+		int rawMax = Mathf.RoundToInt((BaseHorde + DensityStage * DensityStep + bossBonus) * HordePartyMul)
+				   + (haunted ? 8 : 0);   // the Haunt still thickens the field locally, at half its old bonus
+		// A PERF GUARD, NOT A DESIGN LEVER. With nine bands at DensityStep the curve reaches the high 50s solo before
+		// party scaling, so this WILL bind in co-op at the late bands — that is the renderer's limit talking, not the
+		// pacing. Raise it only against a measured frame time (the grove is fill-rate bound at 4K), never to make the
+		// curve "work": if it binds too early the answer is DensityStep or HordePartyMul, not this number.
+		int maxAlive = Mathf.Min(haunted ? 64 : 48, Mathf.Max(4, rawMax));
 		int alive = 0; foreach (var e in Enemies) if (e != null && GodotObject.IsInstanceValid(e) && !e.Dead && !e.IsBoss && !e.IsSpecial) alive++;
 		// (BREATHING ROOM) the concurrent cap RAMPS toward maxAlive instead of refilling instantly. A big WIPE (alive drops below 40%
 		// of max while the ramp was high) restarts the ramp low → clearing a bunch buys real breathing room at ANY difficulty. A slow
@@ -10097,7 +10198,7 @@ void fragment() {
 	}
 	private float _spawnTarget = 0f;                 // (BREATHING ROOM) the ramping concurrent cap (climbs toward maxAlive; restarts low on a big wipe)
 	private float _rampVary = 1f, _rampVaryT = 0f;   // drifting refill-rate multiplier for natural spawn-cadence variation
-	public void ResetDifficulty() { _diffTime = 0f; _tier = 1f; _credits = 0f; _lastTierInt = 1; Wave = 1; Heat = 1f; _mutatorT = 0f; _takerDesire = 0f; _takerCd = 0f; _phalanxDesire = 0f; _phalanxCd = 0f; _sorcDesire = 0f; _sorcCd = 0f; _marksDesire = 0f; _marksCd = 0f; BossKills = 0; _postBossRampT = 0f; _spawnTarget = 0f; _rampVary = 1f; _rampVaryT = 0f; _magnetDropCd = 0f; }
+	public void ResetDifficulty() { _diffTime = 0f; _tier = 1f; _credits = 0f; _cycleTime = 0f; _lastTierInt = 1; Wave = 1; Heat = 1f; _mutatorT = 0f; _takerDesire = 0f; _takerCd = 0f; _phalanxDesire = 0f; _phalanxCd = 0f; _sorcDesire = 0f; _sorcCd = 0f; _marksDesire = 0f; _marksCd = 0f; BossKills = 0; _postBossRampT = 0f; _spawnTarget = 0f; _rampVary = 1f; _rampVaryT = 0f; _magnetDropCd = 0f; }
 
 	// ===== SMART SPECIAL-ENEMY DIRECTOR — a "desire score" builds from the situation, then spawns a special (Taker) =====
 	// Hard rules unchanged: MP-only, capped at (players-1) alive, and a minimum cooldown so it can never chain. Future specials
@@ -10113,7 +10214,7 @@ void fragment() {
 		if (SpawnStallT > 0f) return;   // (CRIMSON RITE) no Takers / Phalanxes during the silence either
 		if (Lulled) return;             // (LULL) nor during the breath — a Taker arriving mid-lull would erase it
 		if (!IsAuthority || !SimActive || InMaze || InExpedition || InSky) return;
-		RunPhalanxDirector(dt);     // (NEW) the Warded Phalanx is a special too — but unlike the Taker it works solo
+		RunPhalanxDirector(dt);     // (NEW) the Shielded Phalanx is a special too — but unlike the Taker it works solo
 		RunSorceressDirector(dt);   // (NEW) …and so does the Sorceress
 		RunMarksmanDirector(dt);    // (NEW) …and the Marksman
 		if (NetMgr == null || !NetMgr.Active || WardenCount < 2) return;   // the TAKER is a co-op pressure tool (0 in solo — it kidnaps you, so someone has to rescue)

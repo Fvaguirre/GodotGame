@@ -718,7 +718,10 @@ public partial class WispRoad : Node3D
         // HalfW ARRIVES ALREADY SCALED by SpellArea (Player.FinWispRoad does it once, because the mesh and OnRoad
         // both need the real width). Re-applying it here is the double-apply the stat-scaling convention warns about.
         float reach = HalfW * MoteReachMul;
-        foreach (var e in g.Enemies)
+        // SNAPSHOT. HurtCredit below can KILL, and a kill removes the foe from Game.Enemies inside this loop —
+        // "Collection was modified; enumeration operation may not execute", thrown out of _Process, which takes the
+        // whole node down mid-cast. The Ents loop above already guards itself the same way.
+        foreach (var e in g.Enemies.ToArray())
         {
             if (e == null || e.Dead || !GodotObject.IsInstanceValid(e) || _touched.Contains(e)) continue;
             float dx = e.GlobalPosition.X - at.X, dz = e.GlobalPosition.Z - at.Z;
@@ -762,7 +765,8 @@ public partial class WispRoad : Node3D
         _stale.Clear();
 
         int rolled = 0;
-        foreach (var e in g.Enemies)
+        // Snapshot for the same reason as MoteTouch: ApplyWildMagic can kill, and a kill mutates Game.Enemies.
+        foreach (var e in g.Enemies.ToArray())
         {
             if (rolled >= MaxRollTargets) break;   // fan-out budget
             if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) continue;

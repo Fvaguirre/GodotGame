@@ -66,6 +66,13 @@ public partial class RitualCircle : Node3D
             Size = new Vector3(Radius * 2f, Mathf.Max(8f, Radius * 1.5f), Radius * 2f)
         };
         AddChild(_decal);
+        // AIM THE PROJECTION DOWN. A Decal's box is CENTRED on its node, so a height chosen to reach hilly ground
+        // (8+ units here) also reaches four units UP — and a decal paints every surface in its box, so terrain, props,
+        // foes and wardens standing in the circle were all coated in the field's colour from the ankles upward. Keep
+        // the full depth for the ground, offset it so barely any of it sits above the floor: the ritual stains the
+        // EARTH, and the coloured light around it comes from the OmniLight below, which is the part that should be
+        // lighting bodies at all.
+        _decal.Position = new Vector3(0f, -(_decal.Size.Y * 0.5f - DecalLift), 0f);
 
         _pillar = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = Radius * 0.92f, BottomRadius = Radius * 0.92f, Height = 18f } };
         _pm = Game.Emissive(c, 0.55f);
@@ -77,6 +84,12 @@ public partial class RitualCircle : Node3D
 
         AddChild(new OmniLight3D { OmniRange = Radius * 3f, LightColor = c, LightEnergy = 0.7f, Position = new Vector3(0, 3, 0) });   // was 1.6
     }
+
+    // How much of a ground decal's projection box is allowed to sit ABOVE the floor, in world units. Shared by every
+    // field-style decal (RitualCircle, Field, and the rest of the family) so they cannot drift apart.
+    // Ankle-deep on purpose: enough that a foot planted on a slope still catches the stain, far too little to climb a
+    // body. The colour on people and props should come from the circle's LIGHT, never from its decal.
+    public const float DecalLift = 0.55f;
 
     public override void _Process(double delta)
     {

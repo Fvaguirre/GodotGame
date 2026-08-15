@@ -609,7 +609,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     public bool Downed = false;         // incapacitated — an ally can revive; game-over only when ALL are down
     public float ReviveProg = 0f;       // 0..1 reviver progress (for HUD), set by Game while an ally holds E
     public float BlessedT = 0f;         // Blessed: amplifies all healing received
-    // (NEW) VENOM — the Warded Phalanx's arrow rain leaves poison in you. It's refreshed for as long as you stand in
+    // (NEW) VENOM — the Shielded Phalanx's arrow rain leaves poison in you. It's refreshed for as long as you stand in
     // the volley circle (VenomHold) but only starts BITING once you're clear of it, so the punish lands after the
     // dodge, not on top of the field damage. Blessed purges it outright — a Divine ally can cleanse the whole party.
     public float VenomT = 0f, VenomDps = 0f, VenomHold = 0f;
@@ -9293,7 +9293,11 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // Each level is rarer now, so each one grants a small permanent power bump to keep the curve climbing.
     private void ApplyLevelGain()
     {
-        const float g = 0.0075f;                 // +0.75% base damage & max HP per level
+        // 0.0085, was 0.0075. Compounding, so the run-long figure is what matters: over 25 levels this is x1.24 rather
+        // than x1.20, and over 40 it is x1.40 rather than x1.35. Deliberately still a QUIET curve — the auto-gain is
+        // the floor under a run, not its power; cards and perks are meant to remain where the build actually comes
+        // from. Universal: every warden gets the same, and only Divine's Interventions differ per level.
+        const float g = 0.0085f;                 // +0.85% base damage & max HP per level
         S.Atk *= 1f + g;
         float oldMax = S.MaxHp;
         S.MaxHp *= 1f + g;

@@ -13,7 +13,7 @@ public static class EnemyKinds
         { "shade", "wisp", "brute", "caster", "flyer", "sieger", "healer", "zapper", "bomber", "goblin", "miniboss", "boss",
           "sentinel", "diver", "hexer", "splitter", "totem", "spawnling", "wardbane", "swarmer", "taker",
           "jtroll", "pigmy", "pigmydart", "ptero", "bat", "croc", "snake",   // (NEW) Rainforest jungle enemies, indices 21..27
-          "phalanx", "archer",     // (NEW) the Warded Phalanx compound miniboss, indices 28..29 — APPEND ONLY; these indices go over the wire
+          "phalanx", "archer",     // (NEW) the Shielded Phalanx compound miniboss, indices 28..29 — APPEND ONLY; these indices go over the wire
           "sorceress", "skelly",   // (NEW) the Sorceress special + the skeletons she raises, indices 30..31
           "marksman" };            // (NEW) the Marksman sniper special, index 32
 

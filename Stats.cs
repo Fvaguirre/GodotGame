@@ -87,9 +87,24 @@ public static class WitchCap
 public class Stats
 {
     public float Atk = 1.0f;
-    public float FireCd = 0.28f;
+    // 0.38, was 0.28. At 0.28 the primary fired 3.6x a second and read as a machine gun — which is what made the
+    // finishers and the charged shot feel like interruptions to the real attack rather than the payoff for it. Every
+    // warden keys off this one number; the per-witch character comes from the multipliers at each cast site
+    // (Ember x0.6 channel, Fae x1.5 throw, Arcane x1.7 volley recovery), and those all move with it.
+    //
+    // CADENCE ONLY — per-shot damage is deliberately NOT compensated yet, so the raw change can be felt before it is
+    // balanced. Be aware of what that means while playing it:
+    //   · projectiles, Arcane missiles and Ember's cone deal FIXED damage per hit, so their DPS drops ~26% with this;
+    //   · Frost and Forsaken beams multiply their damage BY the tick interval, so their DPS is unchanged;
+    //   · and enemies already carry +50% HP at half the count from the density pass, so per-foe time-to-kill roughly
+    //     doubles until the damage side lands.
+    public float FireCd = 0.38f;
     public float Speed = 9.0f;
-    public float ChargeSpeed = 1.4f;
+    // 0.95, was 1.4 — this is a FILL RATE, so it is 1/x seconds to full: 0.71s becomes ~1.05s. Under a second the
+    // right-click never read as "charging", it read as a slightly delayed second attack. NOTE the upgrade ceiling
+    // (StatCap.ChargeSpeed limit 4.0) is unchanged, so a built kit still reaches full in 0.25s — if the charge feels
+    // too quick LATE as well, the cap is the number to move, not this one.
+    public float ChargeSpeed = 0.95f;
     public float MaxCharge = 3.0f;
     public int   Pierce = 0;
     public float MaxHp = 100f;

@@ -139,6 +139,10 @@ namespace Grove.Dev.Ai
 
         private async Task Dispatch()
         {
+            // The weaver's rig self-audit is silent in normal play and LOUD here, which is the right way round: those
+            // warnings exist to catch a regression in the gait/IK, and a scenario log is where someone is actually
+            // reading them. See Weaver.Diagnostics.
+            Weaver.Diagnostics = true;
             switch (_scenario)
             {
                 case "witch_cast_jump": await WitchCastJump(); break;
