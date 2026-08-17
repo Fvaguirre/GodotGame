@@ -906,12 +906,17 @@ public partial class Game : Node3D
 			if (d < best) { best = d; act = () => NetMgr?.RequestLightBeacon(); prompt = "Hold E — light the beacon"; need = HoldTime; }
 		}
 
-		// revive a downed ally (networked); a charged Divine witch revives instantly with a sky-beam
-		if (NetMgr != null && NetMgr.Active && NetMgr.NearestDownedAlly(me, 3.5f, out long rpeer, out float rd2))
+		// revive a downed ally (networked); a charged Divine witch revives instantly with a sky-beam.
+		// (ARCHON) the route reaches a downed ally from up to 15u away rather than requiring her to stand on them.
+		// Two guards keep that from hijacking the prompt: it only stretches while she actually HAS a charge, and a
+		// long-range ally is only offered when nothing else is competing for E (`act == null`) — otherwise standing
+		// next to a chest with a downed ally across the clearing would silently steal the chest's prompt.
+		float _rvReach = (Player.DivineWitch && Player.Archon && Player.Interventions > 0) ? 15f : 3.5f;
+		if (NetMgr != null && NetMgr.Active && NetMgr.NearestDownedAlly(me, _rvReach, out long rpeer, out float rd2))
 		{
-			if (rd2 < best)
+			if (rd2 < best || (rd2 > 3.5f * 3.5f && act == null))
 			{
-				best = rd2; long peer = rpeer;
+				best = Mathf.Min(best, rd2); long peer = rpeer;
 				bool divine = Player.DivineWitch && Player.Interventions > 0;
 				need = divine ? InstantHold : HoldTime;
 				act = () =>
@@ -3396,6 +3401,10 @@ void fragment() {
     ROUGHNESS = 0.12;
     METALLIC = 0.0;
 }";
+	// (ORPHANED) Nothing calls this any more — every wall, spear and shard of ice now shares
+	// shaders/glacial_ice.gdshader via IceWall.Mat/IceWall.Shard, so this and IceWallCode above are the OLD
+	// blue-perspex look. Left in place rather than deleted only because it is one of two hand-inlined shaders in
+	// this file and removing it is a separate, wider cleanup; do not wire anything new to it.
 	public ShaderMaterial IceWallMat()
 	{
 		if (_iceWallMat == null)
@@ -4272,7 +4281,7 @@ void sky(){
 
 	// The nearest dry cell to `at`, searched close-in first so the stone still lands "where the boss fell". Falls back
 	// to SafeSpawn only when the whole neighbourhood is water — better a stone 20u away than a stone in a pond.
-	private Vector3 DryRespecSpot(Vector3 at)
+	public Vector3 DryRespecSpot(Vector3 at)   // (public: the ice bench uses it to stand off the pond)
 	{
 		float minLand = World.WaterLevel + 0.6f;
 		if (SurfaceHeight(at, 1e9f) >= minLand) return at;
@@ -6583,7 +6592,7 @@ void fragment() {
 		ShopSpawnCheck();                      // peddler: maybe appear / warn it's leaving / pack up (wave-driven)
 		if (Wave % 10 == 0) SpawnRoulette();   // ~1 wheel of fortune every 10 waves (capped at 3, spaced)
 		if (Player != null && Player.DivineWitch && Wave > 1 && Wave % 10 == 1)
-			Player.Interventions = Mathf.Min(2, Player.Interventions + 1);   // refreshes each 10-wave cycle
+			Player.Interventions = Mathf.Min(Player.InterventionCap, Player.Interventions + 1);   // refreshes each 10-wave cycle
 		var list = new List<string>();
 		float cm = (1f + 0.55f * (WardenCount - 1)) * Heat;   // bodies per warden, amplified by the director's Heat
 		if (ActiveMutator == WaveMutator.Surge) cm *= 1.7f;   // Surge: a dense rush of fast trash
@@ -10061,7 +10070,7 @@ void fragment() {
 		AwardWaveGold(); _endedMutator = WaveMutator.None; _waveMaxComboMul = 1f; _waveComboAccrued = 0;
 		ShopSpawnCheck();
 		if (tier % 10 == 0) SpawnRoulette();
-		if (Player != null && Player.DivineWitch && tier > 1 && tier % 10 == 1) Player.Interventions = Mathf.Min(2, Player.Interventions + 1);
+		if (Player != null && Player.DivineWitch && tier > 1 && tier % 10 == 1) Player.Interventions = Mathf.Min(Player.InterventionCap, Player.Interventions + 1);
 		if (tier % 5 == 0 && SpawnStallT <= 0f) SpawnEnemy("miniboss");   // (CRIMSON RITE) nothing new arrives during the silence
 		// (the Shielded Phalanx is NOT on a tier cadence — it's a SPECIAL, spawned by the desire director below)
 		if (Goblin == null && SpawnStallT <= 0f && _rng.Randf() < (ActiveMutator == WaveMutator.BloodMoon ? 0.25f : 0.06f)) SpawnGoblin();

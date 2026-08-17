@@ -35,6 +35,10 @@ public partial class GroundField : Node3D
     private float _burnTick = 0f;
     public bool Remote = false;        // client visual copy
     public bool HealAllies = false;    // also heal nearby ally avatars over the network (rez beam)
+    // (DIVINE — BULWARK SAINT) a sanctuary: while a warden stands inside, she gains flat damage reduction, and it
+    // lingers 2s after she steps out. The field only STAMPS the timer; the tail and the resist live on the Player,
+    // which is what lets the reduction follow her out of the circle.
+    public bool Sanctuary = false;
     public bool Cleanse = false;       // (LUNAR LIGHT) purge negative statuses off any player standing inside (each machine, its own player)
     public bool SpeedBoost = false;    // (WIND RUSH) a wind area — any player standing inside gets ×3 move speed (each machine, its own player)
     // (FAESKIP) >0 = mana/sec granted to any warden standing inside, on each machine for its own player. This is the
@@ -163,6 +167,9 @@ public partial class GroundField : Node3D
         if (Type == FieldType.Heal)
         {
             var p = Game.I.Player;
+            // (BULWARK SAINT) stamp the sanctuary on whoever is standing in it. Cheap, and it must run every frame
+            // rather than on entry so the timer keeps refreshing while she holds the ground.
+            if (Sanctuary && p != null && Flat(p.GlobalPosition) < Radius) p.TouchSanctuary();
             // A HEAL IS CONTACT. A support witch parked on a mending field is playing the game as hard as anyone
             // shooting, so it charges finishers on the same persistent budget the damaging branch uses — but only on
             // a tick that actually mended someone, never for a field sitting on untouched ground.

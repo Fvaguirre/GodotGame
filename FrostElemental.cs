@@ -17,12 +17,13 @@ public partial class FrostElemental : Node3D
         _caster = caster; _size = size; _dur = dur; _dmg = dmg; _remote = remote; _split = split;
         GlobalPosition = new Vector3(pos.X, size, pos.Z);
         var col = new Color(0.82f, 0.93f, 1f);
-        _ball = new MeshInstance3D { Mesh = Vis.Sphere(size, size * 2f), MaterialOverride = Game.ToonEmissive(col, 1.3f, 0f) };
+        // The elemental IS ice, so it gets the same glacial material as the walls rather than a flat toon emissive.
+        _ball = new MeshInstance3D { Mesh = Vis.Sphere(size, size * 2f), MaterialOverride = IceWall.Shard(size * 2f, 1.7f, 0.14f) };
         AddChild(_ball);
         // a few chunky ice shards embedded so the roll reads
         for (int i = 0; i < 6; i++)
         {
-            var sh = new MeshInstance3D { Mesh = Vis.Box(Vector3.One * size * 0.5f), MaterialOverride = Game.Emissive(col, 1.8f) };
+            var sh = new MeshInstance3D { Mesh = Vis.Box(Vector3.One * size * 0.5f), MaterialOverride = IceWall.Shard(size * 0.5f, i * 0.9f, 0.05f) };
             sh.Position = new Vector3(GD.Randf() * 2 - 1, GD.Randf() * 2 - 1, GD.Randf() * 2 - 1).Normalized() * size * 0.8f;
             sh.RotationDegrees = new Vector3(GD.Randf() * 90, GD.Randf() * 90, GD.Randf() * 90);
             _ball.AddChild(sh);

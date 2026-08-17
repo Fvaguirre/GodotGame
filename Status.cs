@@ -38,8 +38,12 @@ public enum StatusId
     Routed, Puppeted,
     // --- the dispenser (an event, not a state) ---
     WildMagic,
+    // --- GLOSSARY-ONLY MECHANICS. Not states on anything: verbs and resources a card can name that a player has no
+    // other way to look up. They render no pip and no body tint (Primary/Secondary = None), they exist purely so the
+    // keyword hover can define them. Wild Magic already worked this way; these are the rest of the vocabulary.
+    Fling, BloodStacks, Shatter, Combo, Weave, Execute,
     // --- ally ---
-    Hasted, Warded, Blessed, Empowered, Immune, Venomed, Fervor, WindRush,
+    Hasted, Warded, Blessed, Empowered, Immune, Venomed, Fervor, WindRush, Sanctuary,
 }
 
 public enum StatusCat { Control, Dot, Stack, Mark, Behaviour, Event, Buff, Debuff }
@@ -122,8 +126,12 @@ public static class StatusReg
         new StatusDef {
             Id = StatusId.Bleeding, Name = "Bleeding", Glyph = "◆", Col = DamageType.Blood,
             Cat = StatusCat.Dot, Primary = StatusSlot.Pip, Secondary = StatusSlot.Body, Synced = true,
-            ReadFoe = e => new StatusRead(e.Bleeding),
-            Define = () => "Takes Blood damage over time. Bleeding foes flick crimson slashes as they move.",
+            // Reports its REMAINING TIME against the stack cap so the pip can show how deep the wound is. A wound
+            // that has been stacked to 10s looked exactly like a 1s scratch before this, which made Bloodletter's
+            // whole stacking mechanic invisible. Duration is withheld on a client proxy — a client mirrors the
+            // bleeding FLAG, not the timer, so a bar drawn from it would be a lie.
+            ReadFoe = e => new StatusRead(e.Bleeding, 0f, e.Remote ? 0f : Enemy.BleedStackCap, e.Remote ? 0f : e.BleedRemaining),
+            Define = () => $"Takes Blood damage over time. Bleeding foes flick crimson slashes as they move. Some sources DEEPEN a wound instead of refreshing it, up to {Mathf.RoundToInt(Enemy.BleedStackCap)}s.",
         },
         new StatusDef {
             Id = StatusId.Burning, Name = "Burning", Glyph = "\U0001f525", Col = DamageType.Ember,
@@ -200,6 +208,41 @@ public static class StatusReg
             Define = WildMagicText,
         },
 
+        // ===== GLOSSARY-ONLY MECHANICS (no pip, no tint — hover definitions for words cards use) =====
+        // Every one of these appears in shipped card text with no way for a player to find out what it means. The
+        // matcher is case-sensitive on purpose ("capitalisation is the author's opt-in"), so the card strings are
+        // capitalised to opt in alongside these entries.
+        new StatusDef {
+            Id = StatusId.Fling, Name = "Fling", Glyph = "↑", Col = DamageType.Wind,
+            Cat = StatusCat.Event, Primary = StatusSlot.None, Secondary = StatusSlot.None, Synced = false,
+            Define = () => "Throws a foe into the air. They are helpless while airborne and take falling damage on landing. Bosses and warded foes cannot be flung.",
+        },
+        new StatusDef {
+            Id = StatusId.BloodStacks, Name = "Blood Stacks", Glyph = "◆", Col = DamageType.Blood,
+            Cat = StatusCat.Event, Primary = StatusSlot.None, Secondary = StatusSlot.None, Synced = false,
+            Define = () => "The Crimson witch's resource. Her spells cost health rather than mana, and banked Blood Stacks are spent on release to heal her back. Landing hits banks more; a full charge banks an extra.",
+        },
+        new StatusDef {
+            Id = StatusId.Shatter, Name = "Shatter", Glyph = "❄", Col = DamageType.Frost,
+            Cat = StatusCat.Event, Primary = StatusSlot.None, Secondary = StatusSlot.None, Synced = false,
+            Define = () => "The payoff for Frozen. A heavy hit on a Frozen foe breaks the ice for a burst of bonus damage — and finishes one outright if it is low enough. Chilled builds toward Frozen; Frozen is what Shatters.",
+        },
+        new StatusDef {
+            Id = StatusId.Combo, Name = "Combo", Glyph = "●", Col = DamageType.Arcane,
+            Cat = StatusCat.Event, Primary = StatusSlot.None, Secondary = StatusSlot.None, Synced = false,
+            Define = () => "A running count of hits landed without a long pause. It multiplies your damage as it climbs, charges your spell combos, and ticks your cantrips. Taking a hit that reaches your health breaks it.",
+        },
+        new StatusDef {
+            Id = StatusId.Weave, Name = "Weave", Glyph = "✵", Col = DamageType.Arcane,
+            Cat = StatusCat.Event, Primary = StatusSlot.None, Secondary = StatusSlot.None, Synced = false,
+            Define = () => "Charge earned toward your next spell combo. Landing hits weaves it; casting the combo spends it. Faster weaving means more combos per fight.",
+        },
+        new StatusDef {
+            Id = StatusId.Execute, Name = "Execute", Glyph = "☠", Col = DamageType.Curse,
+            Cat = StatusCat.Event, Primary = StatusSlot.None, Secondary = StatusSlot.None, Synced = false,
+            Define = () => "Kills a foe outright once it falls below a health threshold, instead of dealing damage. Bosses are immune — against them it becomes bonus damage.",
+        },
+
         // ===== ALLY-FACING =====
         new StatusDef {
             Id = StatusId.Hasted, Name = "Hasted", Glyph = "⇡", Col = DamageType.Fae,
@@ -212,6 +255,15 @@ public static class StatusReg
             Cat = StatusCat.Buff, Primary = StatusSlot.Chip, Secondary = StatusSlot.None, Synced = false,
             ReadAlly = p => new StatusRead(p.ResistBonusT > 0f, p.ResistBonus, 0f, p.ResistBonusT),
             Define = () => "Takes reduced damage, ADDED on top of your own resistance. Does not stack — the strongest source wins.",
+        },
+        // (BULWARK SAINT) Standing in her sanctuary mends you and cuts the damage you take — and until this entry
+        // existed that reduction was an invisible number with no pip, no chip and no way to know it was on. It only
+        // ever reads while a sanctuary is actually under you, so a witch without the route never sees it.
+        new StatusDef {
+            Id = StatusId.Sanctuary, Name = "Sanctuary", Glyph = "⌂", Col = DamageType.Holy,
+            Cat = StatusCat.Buff, Primary = StatusSlot.Chip, Secondary = StatusSlot.None, Synced = false,
+            ReadAlly = p => new StatusRead(p.SanctuaryT > 0f, Player.SanctuaryResistPct, 0f, p.SanctuaryT),
+            Define = () => $"Standing in a consecrated field. It mends you and cuts the damage you take by {Mathf.RoundToInt(Player.SanctuaryResistPct * 100f)}%, and lingers for a moment after you step out.",
         },
         new StatusDef {
             Id = StatusId.Blessed, Name = "Blessed", Glyph = "✝", Col = DamageType.Holy,

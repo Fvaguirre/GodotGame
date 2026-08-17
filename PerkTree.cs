@@ -312,12 +312,14 @@ public static class Perks
         ("Nightbulwark ★","+12% resist, +60 HP, +50% shield", p=>{Res(p,0.12f); HP(p,60f); Shd(p,0.1f);}),                            // K4
     };
     private static HiddenRoute[] LunarRoutes() => new[]{
-        new HiddenRoute { Name="Silver Reaper", Desc="+10% crit, +2 crescent pierce, +25% crit dmg",
-            Req=LunA, Apply=p=>{Crit(p,0.1f); p.CrescentPierceBonus+=2; Crescent(p,0.3f); CritD(p,0.25f);} },
-        new HiddenRoute { Name="Eclipse Warden", Desc="+12% resist, +50 HP, +20% ult, +combo power",
-            Req=LunCD, Apply=p=>{Res(p,0.12f); HP(p,50f); Ult(p,0.2f); Cmb(p,0.04f);} },
-        new HiddenRoute { Name="Lunar Colossus", Desc="+15% Lunar dmg, +30% ult, +3 pierce, +50 HP",
-            Req=LunAC, Apply=p=>{p.LunarBonus+=0.15f; Ult(p,0.3f); p.CrescentPierceBonus+=3; HP(p,50f); Crit(p,0.08f);} },
+        // MECHANICS, NOT STAT BUNDLES. These are the hardest nodes in the tree to find, so each one changes what she
+        // can DO. A small stat rider stays on each so the reward still reads as an upgrade at a glance.
+        new HiddenRoute { Name="Silver Reaper", Desc="right-click recalls your live Crescents",
+            Req=LunA, Apply=p=>{p.SilverReaper=true; p.CrescentPierceBonus+=1; Crescent(p,0.15f);} },
+        new HiddenRoute { Name="Eclipse Warden", Desc="keep the Eclipse blink; full charges nova",
+            Req=LunCD, Apply=p=>{p.EclipseDashPermanent=true; p.EclipseFullChargeNova=true; Res(p,0.06f); HP(p,30f);} },
+        new HiddenRoute { Name="Lunar Colossus", Desc="every 50 Combo: orb burst + shadow field",
+            Req=LunAC, Apply=p=>{p.LunarColossus=true; p.LunarBonus+=0.08f;} },
     };
 
     // ===== DIVINE (1) — A judgement & motes · B consecration · C aegis (shields) · D devotion =====
@@ -342,9 +344,14 @@ public static class Perks
         ("Bulwark of Dawn ★","+1 Intervention, +12% resist, +60 HP", p=>{p.Interventions++; Res(p,0.12f); HP(p,60f);}),              // K4
     };
     private static HiddenRoute[] DivineRoutes() => new[]{
-        new HiddenRoute { Name="Sun Cleric", Desc="+2 mote forks, +8% crit, +20% crit dmg", Req=DivA, Apply=p=>{p.MoteFork+=2; Crit(p,0.08f); CritD(p,0.2f); A(p,0.06f);} },
-        new HiddenRoute { Name="Bulwark Saint", Desc="+60% shield, +1 regen, +12% resist, +50 HP", Req=DivC, Apply=p=>{Shd(p,0.12f); ShdReg(p,1f); Res(p,0.12f); HP(p,50f);} },
-        new HiddenRoute { Name="Archon", Desc="+2 Interventions, +3 mote forks, +40 HP", Req=DivAD, Apply=p=>{p.Interventions+=2; p.MoteFork+=3; HP(p,40f); Crit(p,0.08f);} },
+        // MECHANICS, NOT STAT BUNDLES — same rule as Lunar. A small stat rider stays so the reward still reads as
+        // an upgrade at a glance.
+        new HiddenRoute { Name="Sun Cleric", Desc="every 30 Combo: a great mote mends allies",
+            Req=DivA, Apply=p=>{p.SunCleric=true; p.MoteFork+=1; A(p,0.04f);} },
+        new HiddenRoute { Name="Bulwark Saint", Desc="shield breaks erupt + leave a sanctuary",
+            Req=DivC, Apply=p=>{p.BulwarkSaint=true; Shd(p,0.06f); ShdReg(p,0.5f);} },
+        new HiddenRoute { Name="Archon", Desc="Intervention resurrects; revives at range",
+            Req=DivAD, Apply=p=>{p.Archon=true; HP(p,30f);} },
     };
 
     // ===== CRIMSON (2) — A butchery (crit) · B sanguine (aura/leech) · C frenzy (tempo) · D ironblood (armor) =====
@@ -369,9 +376,11 @@ public static class Perks
         ("Ironheart ★","+12% resist, +60 HP, +1 armor charge", p=>{Res(p,0.12f); HP(p,60f); p.MaxArmor++;}),                           // K4
     };
     private static HiddenRoute[] CrimsonRoutes() => new[]{
-        new HiddenRoute { Name="Bloodletter", Desc="+10% crit, +30% crit dmg, +1 pierce, +6% leech", Req=CrimA, Apply=p=>{Crit(p,0.1f); CritD(p,0.3f); Prc(p,1); Life(p,0.06f);} },
-        new HiddenRoute { Name="Sanguine Lord", Desc="+2 armor, +combo power, +60 HP, +12% resist", Req=CrimCD, Apply=p=>{p.MaxArmor+=2; Cmb(p,0.05f); HP(p,60f); Res(p,0.12f);} },
-        new HiddenRoute { Name="Crimson God", Desc="+15% lifesteal, +12% crit, cheap finishers", Req=CrimBA, Apply=p=>{Life(p,0.15f); Crit(p,0.12f); FinCost(p,0.55f); HP(p,40f); A(p,0.12f);} },
+        // MECHANIC, not a stat bundle. The old bundle also handed her +1 pierce, which does nothing at all for a
+        // melee arc lash.
+        new HiddenRoute { Name="Bloodletter", Desc="your lash opens wounds — every hit Bleeds", Req=CrimA, Apply=p=>{p.Bloodletter=true; Crit(p,0.08f); CritD(p,0.2f);} },
+        new HiddenRoute { Name="Sanguine Lord", Desc="brimming with blood: +1 armor and a free full Tide", Req=CrimCD, Apply=p=>{p.SanguineLord=true; p.MaxArmor++; HP(p,40f); Res(p,0.06f);} },
+        new HiddenRoute { Name="Crimson God", Desc="every 50 Combo: an X of blood crits down your aim", Req=CrimBA, Apply=p=>{p.CrimsonGod=true; Life(p,0.06f); Crit(p,0.06f);} },
     };
 
     // ===== VERDANT (3) — A the grove (ents) · B blight (poison) · C wildgrowth (reach) · D bark (bulk) =====

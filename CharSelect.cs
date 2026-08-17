@@ -9,6 +9,12 @@ public partial class CharSelect : Control
     {
         public string Name; public DamageType Elem; public string Role, Desc;
         public string[] Passives;
+        // THE KIT, in real numbers. Damage is quoted at LEVEL 1 with no upgrades, which is the only figure that is
+        // honest on this screen: Base() = 10 x Atk x DamageMul, a tap is Base x 0.5 and a full charge is Base x 4.8
+        // (chargeMul = 1 + MaxCharge 3.0 x 1.6 - 1), before combo. Everything after that is cards, so a single
+        // "damage" number would be a lie by the second minute of a run.
+        public string PrimaryName, PrimaryDmg, PrimaryFx;
+        public string SecondName,  SecondDmg,  SecondFx;
         public int Dmg, Move, Resil, Sustain;      // the four honest axes (1-5)
         public int Hp; public float Speed, Resist, DmgMul;   // real numbers, shown as chips
     }
@@ -19,42 +25,62 @@ public partial class CharSelect : Control
         new W { Name = "The Lunar Witch", Elem = DamageType.Lunar, Role = "Moon-tank Caster",
                 Desc = "The moon's chosen — a near-unkillable moonlit duelist. She brands the field with lunar power day and night, out-lasting every foe behind the coven's toughest hide.",
                 Passives = new[]{ "Moonlight — innate +Lunar damage, day AND night (doubled at night)", "Moon-tank — the coven's highest resistance & second-highest HP", "Crescent blades & a night-charged ultimate" },
+                PrimaryName = "Moonbolt", PrimaryDmg = "5 per hit", PrimaryFx = "a light, fast bolt that builds Combo",
+                SecondName = "Crescent  (full charge)", SecondDmg = "55 per hit", SecondFx = "a wide horizontal blade that GROWS as it flies and cleaves — 6+ pierce",
                 Dmg = 3, Move = 2, Resil = 5, Sustain = 2, Hp = 125, Speed = 8.4f, Resist = 0.24f, DmgMul = 1.00f },
         new W { Name = "The Divine Witch", Elem = DamageType.Holy, Role = "Support Battlemage",
                 Desc = "A radiant healer-warrior. Her sweeping holy ray blesses allies and Radiantly Smites the nearest foes; when a warden falls, she drags them back from death.",
                 Passives = new[]{ "Divine Intervention — cheat death, again and again", "Radiant Smite — a full charge chains a pillar to two foes & mends you", "Blesses & heals nearby allies" },
+                PrimaryName = "Holy Mote", PrimaryDmg = "4 per hit", PrimaryFx = "a light mote that builds Combo",
+                SecondName = "Radiant Smite  (charge)", SecondDmg = "4 → 22", SecondFx = "a pillar chains to two more foes, mends you, and can leave allies Blessed",
                 Dmg = 2, Move = 2, Resil = 4, Sustain = 5, Hp = 120, Speed = 9.0f, Resist = 0.13f, DmgMul = 0.90f },
         new W { Name = "The Crimson Witch", Elem = DamageType.Blood, Role = "Glass Cannon",
                 Desc = "A ravenous glass cannon — the coven's highest raw damage, paid for in armor. She lives by draining the blood of the slain, and hits harder the closer she is to death.",
                 Passives = new[]{ "Sanguine Thirst — a real lifesteal aura, plus heals on every kill", "Highest raw damage of the coven", "Perilously fragile — the lowest armor of the nine" },
+                PrimaryName = "Blood Bolt", PrimaryDmg = "5 per hit", PrimaryFx = "builds Combo and banks Blood Stacks",
+                SecondName = "Crimson Tide  (charge)", SecondDmg = "5 → 22", SecondFx = "a wave that leaves foes Bleeding; costs health, not mana — spent Blood Stacks heal you",
                 Dmg = 5, Move = 4, Resil = 1, Sustain = 3, Hp = 95, Speed = 9.6f, Resist = 0.08f, DmgMul = 1.18f },
         new W { Name = "The Verdant Witch", Elem = DamageType.Nature, Role = "Durable Summoner",
                 Desc = "Warden of the Grove and the coven's stoutest wall. Her forest fights for her — tree-ents trickle up on their own and creeping poison melts the horde.",
                 Passives = new[]{ "Living Grove — auto-summons tree-ents (a slow trickle even without combo)", "Walking fortress — the coven's highest HP", "Creeping poison damage-over-time" },
+                PrimaryName = "Thorn Bolt", PrimaryDmg = "5 per hit", PrimaryFx = "builds Combo; feeds your grove",
+                SecondName = "Charged Bolt", SecondDmg = "up to 48", SecondFx = "a focused bolt — pierce comes from cards, not from charging",
                 Dmg = 2, Move = 2, Resil = 5, Sustain = 3, Hp = 135, Speed = 8.3f, Resist = 0.20f, DmgMul = 0.90f },
         new W { Name = "The Gale Witch", Elem = DamageType.Wind, Role = "Mobility Skirmisher",
                 Desc = "A tempest on foot — swiftest of the coven, with an extra jump and dash. She hurls foes aside with gusts and grows deadlier the moment her feet leave the ground.",
                 Passives = new[]{ "Tailwind — fastest, +1 dash, +1 jump, a guard window after each dash", "Airborne bonus damage", "Knockback gusts & cyclones" },
+                PrimaryName = "Wind Bolt", PrimaryDmg = "5 per hit", PrimaryFx = "light and fast; builds Combo",
+                SecondName = "Gale Slam  (charge)", SecondDmg = "up to 48", SecondFx = "a ground shockwave that Flings foes — also fires on a dive landing",
                 Dmg = 3, Move = 5, Resil = 2, Sustain = 2, Hp = 95, Speed = 10.1f, Resist = 0.12f, DmgMul = 0.98f },
         new W { Name = "The Frost Witch", Elem = DamageType.Frost, Role = "Immovable Sniper",
                 Desc = "A patient siege-sniper. Her beam locks foes in ice, a charged spear shatters them — and anything that reaches her leaves chilled to the bone.",
                 Passives = new[]{ "Frost Armor — attackers who close on her are chilled & slowed", "Freeze → Shatter — a charged spear detonates the frozen", "Slowest of the coven, but hard to reach" },
+                PrimaryName = "Freezing Beam", PrimaryDmg = "5 per tick", PrimaryFx = "a channelled beam; Chills, building toward Frozen",
+                SecondName = "Icicle Spear  (charge)", SecondDmg = "4 → 16", SecondFx = "pierces a line; a Frozen foe hit hard enough Shatters",
                 Dmg = 4, Move = 1, Resil = 3, Sustain = 1, Hp = 105, Speed = 8.0f, Resist = 0.14f, DmgMul = 0.95f },
         new W { Name = "The Forsaken Witch", Elem = DamageType.Curse, Role = "Wraith Controller",
                 Desc = "A cursed puppeteer. Her lock-on beam tethers foes into groups that share every wound — and cursed foes bleed their life straight back into her.",
                 Passives = new[]{ "Soul Siphon — cursed foes passively bleed life back to her", "Curse tethers — bound foes share all damage", "A creeping wraith — control over raw power" },
+                PrimaryName = "Curse Beam", PrimaryDmg = "a channelled lock-on beam", PrimaryFx = "siphons life and banks Doom on the target",
+                SecondName = "Doom Cloud  (charge)", SecondDmg = "1 → 3 per tick", SecondFx = "a lingering ground cloud that spreads Doom to everything inside",
                 Dmg = 3, Move = 2, Resil = 3, Sustain = 4, Hp = 105, Speed = 8.8f, Resist = 0.15f, DmgMul = 0.88f },
         new W { Name = "The Ember Witch", Elem = DamageType.Ember, Role = "Mobile Arsonist",
                 Desc = "A gleeful arsonist wreathed in her own fire. Her flames stack into Living Bombs that erupt and chain through the horde — and the blaze mends her as it burns.",
                 Passives = new[]{ "Cinder Skin — retaliatory heat singes attackers; her burns mend her", "Living Bomb — foes detonate at max burn & on death, chaining fire", "Innate burn power — no longer reliant on cards" },
+                PrimaryName = "Flame Cone", PrimaryDmg = "2.4 per tick", PrimaryFx = "a held cone that stacks Burning — enough stacks make a Living Bomb",
+                SecondName = "Meteor  (charge)", SecondDmg = "up to 43", SecondFx = "an aimed meteor; a full charge also fires your charged modifiers",
                 Dmg = 4, Move = 3, Resil = 2, Sustain = 2, Hp = 100, Speed = 9.2f, Resist = 0.12f, DmgMul = 0.92f },
         new W { Name = "The Arcane Witch", Elem = DamageType.Arcane, Role = "Precision Battlemage",
                 Desc = "She channels raw arcane — a homing-missile marksman who brands foes into Conduits, then chains plasma through every one of them. Her crits feed mana straight back into the next charge, so the loop pays for itself.",
                 Passives = new[]{ "Arcane Feedback — every critical hit returns mana, fuelling the next charge", "Conduits & Chain Lightning — marks that a charged bolt arcs through", "Crits on Conduits land twice as often" },
+                PrimaryName = "Missile Burst", PrimaryDmg = "5 x3 per volley", PrimaryFx = "three homing missiles; only the first builds Combo",
+                SecondName = "Arcane Chain  (charge)", SecondDmg = "14 per hit", SecondFx = "jagged lightning that leaps between your Marked foes",
                 Dmg = 3, Move = 3, Resil = 3, Sustain = 2, Hp = 105, Speed = 9.0f, Resist = 0.14f, DmgMul = 0.95f },   // (BALANCE) 4 -> 2: her crit-HEAL passive became crit-MANA, so she has no innate healing left
         new W { Name = "The Fae Witch", Elem = DamageType.Fae, Role = "Wild-Magic Speedster",
                 Desc = "The swiftest of the coven, and the least predictable. Her faelight flies out and sweeps back through everything it passed, while a ring of spirit guardians orbits her — so the faster she dances through the horde, the more of them connect.",
                 Passives = new[]{ "Wild Magic — every fae hit can inflict a random curse from any school", "Fae Guardians — orbiting spirits that damage what they touch, and carry her charged magic into the horde", "Fleetfoot — fastest on foot, with an extra jump" },
+                PrimaryName = "Faelight", PrimaryDmg = "3 per pass", PrimaryFx = "a boomerang that hits going out AND coming back; rolls Wild Magic",
+                SecondName = "Fae Guardians  (charge)", SecondDmg = "—", SecondFx = "summons orbiting guardians; a FULL charge arms them to deliver your modifiers",
                 Dmg = 3, Move = 5, Resil = 2, Sustain = 2, Hp = 95, Speed = 10.4f, Resist = 0.10f, DmgMul = 0.95f },
     };
 
@@ -232,6 +258,21 @@ public partial class CharSelect : Control
         desc.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         _detail.AddChild(desc);
 
+        // ===== THE KIT. What she actually does when you hold each button, in real numbers, with the mechanics
+        // named as KEYWORDS so a player can hover any word they do not recognise and get a definition. This is the
+        // one screen where a player is choosing blind, so "Chills, building toward Frozen" has to be legible without
+        // already knowing what Frozen means.
+        var kTitle = new Label { Text = "THE KIT" };
+        kTitle.AddThemeFontSizeOverride("font_size", 13);
+        kTitle.AddThemeColorOverride("font_color", new Color(col.R, col.G, col.B, 0.9f));
+        _detail.AddChild(kTitle);
+        AbilityRow("LEFT",  w.PrimaryName, w.PrimaryDmg, w.PrimaryFx, col);
+        AbilityRow("RIGHT", w.SecondName,  w.SecondDmg,  w.SecondFx,  col);
+        var lvl = new Label { Text = "damage shown at level 1 — cards, Combo and crits scale it from there" };
+        lvl.AddThemeFontSizeOverride("font_size", 11);
+        lvl.AddThemeColorOverride("font_color", new Color(Dim.R, Dim.G, Dim.B, 0.75f));
+        _detail.AddChild(lvl);
+
         var pTitle = new Label { Text = "PASSIVES" };
         pTitle.AddThemeFontSizeOverride("font_size", 13);
         pTitle.AddThemeColorOverride("font_color", new Color(col.R, col.G, col.B, 0.9f));
@@ -257,6 +298,37 @@ public partial class CharSelect : Control
         _detail.AddChild(StatBar("MOVEMENT", w.Move, col));
         _detail.AddChild(StatBar("RESILIENCE", w.Resil, col));
         _detail.AddChild(StatBar("SUSTAIN", w.Sustain, col));
+    }
+
+    // One ability: the button that fires it, its name, its damage, and its effects with live keywords.
+    private void AbilityRow(string btn, string name, string dmg, string fx, Color col)
+    {
+        var head = new HBoxContainer(); head.AddThemeConstantOverride("separation", 8);
+        var key = new Label { Text = "  " + btn + "  ", VerticalAlignment = VerticalAlignment.Center };
+        key.AddThemeFontSizeOverride("font_size", 12);
+        key.AddThemeColorOverride("font_color", new Color(0.05f, 0.04f, 0.08f));
+        key.AddThemeStyleboxOverride("normal", Box(col, col, 0, 8));
+        head.AddChild(key);
+        var nm = new Label { Text = name, VerticalAlignment = VerticalAlignment.Center };
+        nm.AddThemeFontSizeOverride("font_size", 15);
+        nm.AddThemeColorOverride("font_color", Ink);
+        head.AddChild(nm);
+        if (!string.IsNullOrEmpty(dmg) && dmg != "—")
+        {
+            var dm = new Label { Text = "  " + dmg + "  ", VerticalAlignment = VerticalAlignment.Center };
+            dm.AddThemeFontSizeOverride("font_size", 12);
+            dm.AddThemeColorOverride("font_color", new Color(col.R, col.G, col.B, 0.95f));
+            dm.AddThemeStyleboxOverride("normal", Box(new Color(0.12f, 0.11f, 0.17f, 1f), new Color(col.R, col.G, col.B, 0.5f), 1, 8));
+            head.AddChild(dm);
+        }
+        _detail.AddChild(head);
+
+        // KeywordLabel, not a plain Label: the mechanics in this line — Combo, Frozen, Shatter, Bleeding, Blood
+        // Stacks, Fling, Wild Magic, Burning, Living Bomb, Marked, Blessed — all light up and define on hover.
+        var body = new KeywordLabel { Text = fx, FontSize = 13, BaseCol = Dim, TextFont = ThemeDB.FallbackFont };
+        body.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        body.CustomMinimumSize = new Vector2(0, 20);
+        _detail.AddChild(body);
     }
 
     private Label StatChip(string text, Color col)

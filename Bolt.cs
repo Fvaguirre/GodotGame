@@ -67,6 +67,24 @@ public partial class Bolt : Node3D
     private float _age = 0f;          // (NEW) time alive — arms ground contact so a bolt can't self-mark at the muzzle
 
     private readonly HashSet<ulong> _hit = new();
+    // (LUNAR — SILVER REAPER) a crescent that has been RECALLED: it turns and homes on the witch, and everything it
+    // already cleaved is forgotten so the return trip cuts the same pack again.
+    public bool Recalled = false;
+    // (DIVINE — SUN CLERIC) the great mote: pierces everything, and blesses + mends allies it sweeps past. The heal
+    // is carried rather than recomputed because Base() drifts with buffs mid-flight and it should pay what it was
+    // thrown with. Throttled so one pass cannot heal the same warden every frame.
+    public bool GreatMote = false;
+    public float GreatMoteHeal = 0f;
+    private float _greatTouchCd = 0f;
+    public void RecallTo(Player w, int freshPierce)
+    {
+        if (w == null || !GodotObject.IsInstanceValid(w)) return;
+        Recalled = true;
+        Pierce = freshPierce;      // its max pierce is REFRESHED, which is the whole point of the route
+        _hit.Clear();              // …and it may cut the same foes on the way home
+        Life = Mathf.Max(Life, 2.2f);
+        Src = w;
+    }
     private static readonly List<Enemy> _scan = new();   // (PERF) shared collision-scan buffer, reused across all bolts (single-threaded)
 
     // perf: bolt lights draw from a shared global cap (Game.DynLightCap). In a bolt-storm, only the first N get a
@@ -286,6 +304,28 @@ public partial class Bolt : Node3D
         if (Game.I == null || !Game.I.SimActive) return;
         float dt = (float)delta;
         _age += dt;
+
+        if (GreatMote)
+        {
+            _greatTouchCd -= dt;
+            if (_greatTouchCd <= 0f && Src != null && GodotObject.IsInstanceValid(Src))
+            { _greatTouchCd = 0.25f; Src.GreatMoteTouchAllies(GlobalPosition, GreatMoteHeal); }
+        }
+
+        // (SILVER REAPER) a recalled crescent steers home. It keeps its own speed — this is a boomerang, not a
+        // tractor beam — and it simply expires when it reaches her, having cut everything twice on the way.
+        if (Recalled)
+        {
+            if (Src == null || !GodotObject.IsInstanceValid(Src)) Recalled = false;
+            else
+            {
+                var home = Src.GlobalPosition + Vector3.Up * 1.0f;
+                var toHome = home - GlobalPosition;
+                if (toHome.Length() < 1.4f) { QueueFree(); return; }
+                float sp = Mathf.Max(Vel.Length(), 18f);
+                Vel = Vel.Lerp(toHome.Normalized() * sp, 1f - Mathf.Exp(-7f * dt));
+            }
+        }
 
         if (_arcaneShards != null && GodotObject.IsInstanceValid(_arcaneShards))   // (NEW) arcane plasma bolt: erratic tumble + crackle jitter + halo pulse
         {

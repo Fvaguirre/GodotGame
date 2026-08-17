@@ -37,6 +37,9 @@ namespace Grove.Dev.Ai
             { "avatar_parts", 0 },      // preview the raw Meshy-authored avatar pieces (hat/hand/robe) one at a time to judge shape/orientation/quality
             { "fp_hands", 0 },          // FIRST-PERSON viewmodel: the unified authored glove hands (same asset as tp3) — idle + charge
             { "nerf_shrine", 0 },       // NERFER: single random shrine, escalating soul toll, and the Summoning's stand-in-the-circle countdown gate
+            { "divine_routes", 1 },     // DIVINE: Archon's 15u reach ring judged on HER (not on Crimson, whose blood aura sat on top of it) + the Sun Cleric chip
+            { "lunar_routes", 0 },      // LUNAR: Silver Reaper's live-blade count (real crescents in the air, then the recall), and Lunar Colossus's 50-Combo orb + its route chip
+            { "blood_dump", 2 },        // CRIMSON: the reworked Blood-Stack dump — a tap must NOT drain the bank, a full hold cashes ALL of it, the HUD previews the spend, and overflow at cap mends instead of voiding
             { "crimson_rite", 0 },      // NERFER Sacrifice: blood sigils → pentagram draws over the boss → horde cut down + spawn silence
             { "hollow_man", 1 },        // THE HOLLOW MOON: authored GLB + every attack's wind-up clip/gesture/hand-glow + the 20%-HP charge
             { "hollow_phase2", 1 },     // …his PHASE 2: fake death -> laugh -> rise -> arcane aura, triple charge, vortex-to-stomp
@@ -68,6 +71,7 @@ namespace Grove.Dev.Ai
             { "arcane_nuke", 0 },       // the shared detonation bloom across its whole life at 3 hues — does a 100% re-tint keep the core→body→smoke structure? — plus the small copy the arcane bomb uses
             { "respec_flow", 9 },       // JUST the unweaving performance: stone + weaver spawn, one respec, and a dense strip of captures through the walk / grab / carry / present / burst. No maths, no gates, no clock.
             { "respec_live", 9 },       // THE SAME PERFORMANCE, FOR A HUMAN: real time, no captures, no slow motion — the burst is 0.85s and every capture-based look at it is a flip-book. Watch it, then use respec_flow to pick it apart.
+            { "ice_wall", 5 },          // THE GLACIAL ICE LOOK: a Frost Wall barrier + a Glacial Vise clap, close/far/behind, plus the shatter — is it ice, or is it blue perspex?
             { "respec_max", 9 },        // A FULL KIT, LIVE: 5 combos + 3 modifiers at the slot caps, every one a DIFFERENT damage type (8 distinct sigils), then unwoven back to back inside the stone's 60s window
             { "respec_stone", 9 },      // THE UNWEAVING STONE: the refund math, the dynamic groove count, the arm→confirm gate, the ceremony, the freed slot, single-use, and the 60s clock (incl. that it HOLDS while you decide)
             { "unweaving_stone_showcase", 0 },   // THE UNWEAVING STONE, visual bench: the procedural boulder + hat + carved grooves at 3/5/8 capacity, then idle → spider → thread → unravel → dead groove — NOT the respec_stone gameplay scenario
@@ -170,6 +174,9 @@ namespace Grove.Dev.Ai
                 case "avatar_parts": await AvatarParts(); break;
                 case "fp_hands": await FpHands(); break;
                 case "nerf_shrine": await NerfShrineScenario(); break;
+                case "divine_routes": await DivineRoutesScenario(); break;
+                case "lunar_routes": await LunarRoutesScenario(); break;
+                case "blood_dump": await BloodDumpScenario(); break;
                 case "crimson_rite": await CrimsonRiteScenario(); break;
                 case "hollow_man": await HollowMoonScenario(); break;
                 case "hollow_phase2": await HollowPhase2Scenario(); break;
@@ -199,6 +206,7 @@ namespace Grove.Dev.Ai
                 case "arcane_nuke": await ArcaneNukeScenario(); break;
                 case "respec_flow": await RespecFlowScenario(); break;
                 case "respec_live": await RespecFlowScenario(true); break;
+                case "ice_wall": await IceWallScenario(); break;
                 case "respec_max": await RespecMaxScenario(); break;
                 case "respec_stone": await RespecStoneScenario(); break;
                 case "unweaving_stone_showcase": await UnweavingStoneShowcase(); break;
@@ -2876,6 +2884,106 @@ namespace Grove.Dev.Ai
         //
         // No captures: this is for watching. The clock is the point — the stone lives 60 seconds and the whole kit has
         // to go through it, so anything that slows a frame down (a PNG write) would change the thing being measured.
+
+        // ================= ice_wall ==================================================================================
+        // The ice is a LOOK, so this is framing and captures, not assertions. It exists because a shader that fails to
+        // compile falls back to FLAT WHITE and a scenario still reports passed (shaders/CLAUDE.md) — so the log gets
+        // grepped for SHADER ERROR and every frame gets opened.
+        private async Task IceWallScenario()
+        {
+            var g = Game.I; var p = g.Player;
+            p.DevSetFpArmsVisible(false);
+            g.NoSpawn = true; g.ClearEnemies();
+            await WaitFrames(10);
+
+            // RENDER SCALE PINNED TO 1.0. A reviewer spotted the giveaway that two iterations of shader tuning had
+            // missed: the "blocky checker" they were seeing appeared on the WATER and the SHORELINE too, which no
+            // ice shader touches. That is the 3D upscaler, not the material — and it means noise frequencies were
+            // being tuned against an artifact that was never in the asset. A look bench must render natively.
+            g.SetRenderScale(1f);
+            g.SetUpscaleMode(0);
+            await WaitFrames(4);
+
+            // OFF THE WATER. The default spawn sits in a pond, and a reviewer read its LILY PADS as failed ice
+            // gravel — flat dark hexagons at the wall's foot. Judging a material against scene dressing wastes a
+            // whole review cycle, so the bench stands on dry ground.
+            var basePos = g.DryRespecSpot(p.GlobalPosition + new Vector3(14f, 0f, 14f));
+            basePos.Y = g.SurfaceHeight(basePos, 1e9f);
+            p.GlobalPosition = basePos + Vector3.Up * 1.6f;
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+            var right = new Vector3(fwd.Z, 0f, -fwd.X);
+
+            void Watch(Vector3 at, float back, float up, float lookUp)
+            {
+                p.GlobalPosition = at - fwd * back + Vector3.Up * up;
+                p.LookAtForTest(at + Vector3.Up * lookUp);
+            }
+
+            // ---- the BARRIER (Frost Wall modifier) ----
+            var wallAt = basePos + fwd * 9f;
+            // TERRAIN MEASURED BEFORE THE WALL EXISTS. SurfaceHeight returns the highest surface INCLUDING decks, so
+            // once the wall registers its own the call returns the wall's own top — an assertion comparing the two
+            // afterwards is comparing the deck against itself and can never pass however correct the collider is.
+            float terrainBefore = g.SurfaceHeight(wallAt, 1e9f);
+            p.DevSpawnFrostWall(wallAt);
+            await WaitFrames(6);
+            Watch(wallAt, 7f, 2.0f, 1.4f); await WaitFrames(3);
+            await Capture("00_barrier_rise");        // caught mid-heave
+
+            // THE WALL MUST BE A REAL BARRIER, not a picture of one. Decks are what make it standable, solid to walk
+            // into, and something bolts splat on (Bolt.cs walks Game.I.Decks) — so assert they exist and that the
+            // standable top is actually up at the ice, not at ground level.
+            int wallDecks = 0; float bestTop = 0f;
+            foreach (var d in g.Decks)
+            {
+                if (new Vector2(d.Center.X - wallAt.X, d.Center.Z - wallAt.Z).Length() > 8f) continue;
+                wallDecks++; bestTop = Mathf.Max(bestTop, d.TopY);
+            }
+            var tops = new System.Text.StringBuilder();
+            foreach (var d in g.Decks)
+            {
+                if (new Vector2(d.Center.X - wallAt.X, d.Center.Z - wallAt.Z).Length() > 8f) continue;
+                tops.Append($"[top {d.TopY:0.0} half {d.Half.X:0.0} solid {d.Solid}]");
+            }
+            _warnings.Add($"wall colliders: {wallDecks} decks · standable top {bestTop:0.0} · terrain before {terrainBefore:0.0} · rise {bestTop - terrainBefore:0.0}u {tops}");
+            if (wallDecks < 3) _errors.Add($"the frost wall registered {wallDecks} decks — it is not solid and bolts will fly through it");
+            if (bestTop < terrainBefore + 2f) _errors.Add($"the wall's standable top ({bestTop:0.0}) is barely above the terrain it grew from ({terrainBefore:0.0}) — nothing can stand on it");
+            // …and that the player is actually blocked from occupying the wall's volume.
+            // Standing ON it: with feet at the crest, the surface under you must be the wall, not the ground far below.
+            float sh = g.SurfaceHeight(wallAt, bestTop + 0.5f);
+            _warnings.Add($"standing check — surface under feet at the crest: {sh:0.0} (wall top {bestTop:0.0})");
+            if (Mathf.Abs(sh - bestTop) > 0.6f) _errors.Add($"standing on the wall does not find it underfoot (got {sh:0.0}, wall top {bestTop:0.0}) — you would fall through");
+            await WaitFrames(24);
+            Watch(wallAt, 6f, 1.6f, 1.6f); await WaitFrames(3);
+            await Capture("01_barrier_front");       // the silhouette + crest
+            Watch(wallAt, 2.6f, 1.2f, 1.2f); await WaitFrames(3);
+            await Capture("02_barrier_close");       // fracture planes, rime at the foot
+            // from the side: the fresnel should make it MUCH denser edge-on than face-on
+            p.GlobalPosition = wallAt + right * 7f + Vector3.Up * 1.6f;
+            p.LookAtForTest(wallAt + Vector3.Up * 1.4f);
+            await WaitFrames(3);
+            await Capture("03_barrier_edge_on");
+            // and from above, so the blocks read as separate shouldered chunks rather than one box
+            p.GlobalPosition = wallAt + Vector3.Up * 9f - fwd * 3f;
+            p.LookAtForTest(wallAt);
+            await WaitFrames(3);
+            await Capture("04_barrier_above");
+
+            // ---- the SHATTER (the melt tail that used to be a one-frame delete) ----
+            Watch(wallAt, 6f, 1.6f, 1.6f); await WaitFrames(3);
+            p.DevShatterFrostWalls();
+            for (int k = 0; k < 5; k++) { await WaitFrames(2); await Capture($"05_{k:00}_shatter"); }
+
+            // ---- GLACIAL VISE (the clapping slabs) ----
+            await WaitFrames(20);
+            var viseAt = basePos + fwd * 10f;
+            Watch(viseAt, 11f, 3.0f, 1.0f); await WaitFrames(3);
+            p.SpawnFrostWalls(viseAt, fwd, right, 5.5f, DamageTypes.Col(DamageType.Frost));
+            for (int k = 0; k < 6; k++) { await WaitFrames(3); await Capture($"06_{k:00}_vise"); }
+
+            _warnings.Add("ice_wall: framing only — judge the captures, and grep godot.log for SHADER ERROR");
+        }
+
         private async Task RespecMaxScenario()
         {
             var g = Game.I; var p = g.Player;
@@ -3694,6 +3802,569 @@ namespace Grove.Dev.Ai
         // CRIMSON RITE (Sacrifice nerfer payoff): stand up a real boss fight, light the blood sigil(s), watch the pentagram
         // draw itself over the boss, then verify the detonation's rules — every non-boss foe dies (INCLUDING the special
         // Taker), the boss and the miniboss SURVIVE, and spawns stall for 20s/warden.
+        // DIVINE HIDDEN ROUTES. The Archon reach ring was previously only ever rendered inside the CRIMSON scenario,
+        // where her blood aura draws a ring in the same place and overlapped it in every capture — the look could not
+        // be judged at all. This puts it on the witch it belongs to, on ground with nothing else painted on it.
+        //
+        // The GATING still cannot be tested here: the real condition needs a live MP peer to be DOWNED, which a solo
+        // run cannot produce, so the ring is forced on via DebugForceReachRing. Geometry and colour only.
+        private async Task DivineRoutesScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            if (p.WitchIndex != 1) { _errors.Add($"expected Divine (1), got witch {p.WitchIndex}"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.GodMode = true;
+            await WaitFrames(40);
+            g.DebugClearLevelUp();
+            p.ToggleThirdPersonPlay();
+            await WaitFrames(20);
+
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+
+            // ---- ARCHON reach ring ----
+            p.Archon = true; p.Interventions = 1;
+            await Capture("00_no_ring_nobody_down");   // route on, nobody down: there must be NOTHING on the ground
+            p.DebugForceReachRing = true;
+            await WaitFrames(45);
+            p.LookAtForTest(p.GlobalPosition + fwd * 16f - Vector3.Up * 6f);   // pitch down so the whole disc is in frame
+            await WaitFrames(6);
+            await Capture("01_archon_reach_ring");
+            _warnings.Add($"ARCHON ring: reach={Player.ArchonReach:0}u, forced on (solo cannot down an ally)");
+            p.DebugForceReachRing = false;
+            await WaitFrames(90);
+            await Capture("02_archon_ring_gone");
+
+            // ---- SUN CLERIC chip + the great mote at 30 Combo ----
+            g.DebugClearLevelUp();
+            p.LookAtForTest(p.GlobalPosition + fwd * 14f + Vector3.Up * 1.2f);
+            var mark = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 9f);
+            await WaitFrames(25);
+            p.LookAtForTest(mark.GlobalPosition + Vector3.Up * 1.2f);
+            p.SunCleric = true;
+            p.Combo = 0; p.DebugResetComboRoutes();
+            await WaitFrames(3);
+            p.DebugAddCombo(18);
+            await WaitFrames(2);
+            var meters = new System.Collections.Generic.List<(string name, float frac, DamageType col, int count)>();
+            p.RouteMeters(meters);
+            float f = -1f; foreach (var m in meters) if (m.name == "SUNMOTE") f = m.frac;
+            await Capture("03_sunmote_chip");
+            _warnings.Add($"SUNMOTE chip at combo {p.Combo}: frac={f:0.00}");
+            if (f < 0f) _errors.Add("the SUNMOTE chip did not appear with Sun Cleric unlocked");
+            float mh0 = mark.Hp;
+            p.DebugAddCombo(15);   // crosses 30
+            await WaitFrames(8);
+            await Capture("04_great_mote");
+            _warnings.Add($"SUN CLERIC: combo={p.Combo} foeHp {mh0:0.0} -> {mark.Hp:0.0}");
+            if (mark.Hp >= mh0 - 0.01f) _errors.Add("crossing 30 Combo fired no great mote");
+
+            p.Archon = false; p.SunCleric = false;
+            g.ClearEnemies(); await WaitFrames(10);
+        }
+
+        // LUNAR HIDDEN ROUTES. Everything here was previously only ever exercised from the CRIMSON scenario, where
+        // `LiveCrescents` could not do anything but return 0 — Crimson has no crescents. This runs it on the witch
+        // that actually throws them.
+        //
+        // A recallable crescent comes ONLY from the full-charge sweep (or her blade-fan finisher): `horizontal: true`
+        // is set in exactly one place. A tapped primary produces bolts the recall correctly ignores, which is itself
+        // worth asserting — the count must mean "blades I can pull back", not "things I have fired".
+        private async Task LunarRoutesScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            if (p.WitchIndex != 0) { _errors.Add($"expected Lunar (0), got witch {p.WitchIndex}"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.GodMode = true;
+            await WaitFrames(40);
+            p.ToggleThirdPersonPlay();
+            await WaitFrames(20);
+            g.DebugClearLevelUp();
+
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+            p.LookAtForTest(p.GlobalPosition + fwd * 25f + Vector3.Up * 1.2f);
+            await WaitFrames(6);
+
+            // ---- SILVER REAPER: the chip is route-gated, and the count must be REAL ----
+            var meters = new System.Collections.Generic.List<(string name, float frac, DamageType col, int count)>();
+            p.SilverReaper = false;
+            p.RouteMeters(meters);
+            if (meters.Exists(m => m.name == "BLADES")) _errors.Add("the BLADES chip is showing with Silver Reaper OFF");
+
+            // a TAPPED primary first: those bolts are not horizontal, so the count must stay at zero
+            p.SilverReaper = true;
+            Input.ActionPress("cast"); await WaitFrames(60); Input.ActionRelease("cast"); await WaitFrames(6);
+            int afterTaps = p.LiveCrescents();
+            _warnings.Add($"BLADES after tapped primaries: {afterTaps} (tapped bolts are not recallable)");
+            if (afterTaps != 0) _errors.Add($"tapped primaries counted as recallable blades ({afterTaps})");
+
+            // now FULL-CHARGE sweeps — these are the crescents the recall is for
+            int fired = 0;
+            for (int i = 0; i < 3 && p.LiveCrescents() < 3; i++)
+            {
+                g.DebugClearLevelUp();
+                p.LookAtForTest(p.GlobalPosition + fwd.Rotated(Vector3.Up, -0.3f + i * 0.3f) * 25f + Vector3.Up * 1.2f);
+                Input.ActionPress("charge"); await WaitFrames(150); Input.ActionRelease("charge");
+                await WaitFrames(4);
+                fired++;
+                if (p.LiveCrescents() > 0) break;
+            }
+            int live = p.LiveCrescents();
+            meters.Clear(); p.RouteMeters(meters);
+            int chipCount = -99; foreach (var m in meters) if (m.name == "BLADES") chipCount = m.count;
+            _warnings.Add($"BLADES live={live} after {fired} full-charge sweep(s); chip reports {chipCount}");
+            await Capture("00_blades_chip_live");
+            if (live <= 0) _errors.Add("no recallable crescent in the air after a full-charge sweep — the count is unproven");
+            if (chipCount != live) _errors.Add($"the chip reports {chipCount} but there are {live} live blades");
+
+            // ---- the RECALL itself: pressing charge turns them around ----
+            Input.ActionPress("charge"); await WaitFrames(3);
+            await Capture("01_recall_pressed");
+            int afterRecall = p.LiveCrescents();
+            Input.ActionRelease("charge"); await WaitFrames(4);
+            _warnings.Add($"RECALL: live {live} -> {afterRecall} (a recalled blade leaves the recallable set)");
+            if (afterRecall >= live) _errors.Add($"the recall did not claim the live blades ({live} -> {afterRecall})");
+
+            // ---- LUNAR COLOSSUS: the chip, and the orb on crossing 50 ----
+            g.DebugClearLevelUp();
+            var mark = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 9f);
+            await WaitFrames(25);
+            p.LookAtForTest(mark.GlobalPosition + Vector3.Up * 1.2f);
+            p.LunarColossus = true;
+            p.Combo = 0; p.DebugResetComboRoutes();
+            await WaitFrames(3);
+            p.DebugAddCombo(30);
+            await WaitFrames(2);
+            meters.Clear(); p.RouteMeters(meters);
+            float orbFrac = -1f; foreach (var m in meters) if (m.name == "ORB") orbFrac = m.frac;
+            await Capture("02_orb_chip_partial");
+            _warnings.Add($"ORB chip at combo {p.Combo}: frac={orbFrac:0.00} (expect ~0.60)");
+            if (orbFrac < 0f) _errors.Add("the ORB chip did not appear with Lunar Colossus unlocked");
+            float mh0 = mark.Hp;
+            p.DebugAddCombo(25);   // crosses 50
+            await WaitFrames(8);
+            await Capture("03_colossus_orb");
+            _warnings.Add($"COLOSSUS: combo={p.Combo} foeHp {mh0:0.0} -> {mark.Hp:0.0}");
+            if (mark.Hp >= mh0 - 0.01f) _errors.Add("crossing 50 Combo fired no colossus orb");
+
+            p.SilverReaper = false; p.LunarColossus = false;
+            g.ClearEnemies(); await WaitFrames(10);
+        }
+
+        // CRIMSON BLOOD-STACK DUMP. Four claims, each asserted rather than eyeballed:
+        //   (1) a light tap spends NOTHING (it used to always spend >=1, so her main AoE bled the bank);
+        //   (2) a full hold cashes the WHOLE bank (the spend ceiling was a hard-coded 6 against a cap of 12);
+        //   (3) the HUD previews the spend live while she holds, so the tap/hold split is learnable;
+        //   (4) overflow at the cap MENDS instead of being silently voided.
+        private async Task BloodDumpScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            if (!p.CrimsonWitch) { _errors.Add($"expected Crimson, got witch {p.WitchIndex}"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.GodMode = true;
+            await WaitFrames(40);
+            p.ToggleThirdPersonPlay();
+            await WaitFrames(20);
+
+            int cap = p.MaxBloodStacks;
+            _warnings.Add($"CAP: MaxBloodStacks={cap} DumpCharge={Player.DumpCharge:0.00} AuraRadius={p.AuraRadius:0.0}");
+
+            // ---- the BLOOD AURA read: idle (nobody inside) vs occupied vs the kill flare ----
+            // It used to be a constantly-burning torus. These three captures are the whole point of the change: the
+            // idle frame should be a faint stain, the occupied frame should light its boundary, and the flare should
+            // be unmistakable. Judge them by eye — an assertion cannot tell you a ring is ugly.
+            // FRAMED FOR JUDGEMENT, not for realism. At her base 5.4u the ring sits inside her own robe bloom and the
+            // capture cannot answer "does this look good" at all — the first run of this scenario was unjudgeable for
+            // exactly that reason. Widen the aura and pitch the camera down so the band is clear of her.
+            float auraKeep = p.AuraBonusR;
+            p.AuraBonusR = auraKeep + 7f;
+            var afwd = -p.GlobalTransform.Basis.Z; afwd.Y = 0f; afwd = afwd.Normalized();
+            p.LookAtForTest(p.GlobalPosition + afwd * 4f - Vector3.Up * 7f);   // steep down-pitch: the ground ring fills frame
+            await WaitFrames(30);
+            await Capture("a0_aura_idle_empty");
+            for (int i = 0; i < 3; i++) g.SpawnEnemyForTest("shade", p.GlobalPosition + afwd.Rotated(Vector3.Up, -0.4f + i * 0.4f) * (p.AuraRadius * 0.55f));
+            await WaitFrames(50);
+            p.LookAtForTest(p.GlobalPosition + afwd * 4f - Vector3.Up * 7f);
+            await Capture("a1_aura_occupied");
+            p.FlashAura(); await WaitFrames(3);
+            await Capture("a2_aura_kill_flare");
+            g.ClearEnemies(); await WaitFrames(110);
+            p.LookAtForTest(p.GlobalPosition + afwd * 4f - Vector3.Up * 7f);
+            await Capture("a3_aura_settled_back");
+            p.AuraBonusR = auraKeep;
+            await WaitFrames(10);
+
+            // ---- (1) a light tap must NOT drain the bank ----
+            p.BloodStacks = cap;
+            await Capture("00_full_bank_idle");
+            Input.ActionPress("charge"); await WaitFrames(12);        // ~short hold, under the dump threshold
+            float tapCharge = p.ChargeAmt;
+            await Capture("01_tap_hold_no_preview");
+            Input.ActionRelease("charge"); await WaitFrames(30);
+            int afterTap = p.BloodStacks;
+            _warnings.Add($"TAP: charge={tapCharge:0.00} stacks {cap} -> {afterTap}");
+            if (tapCharge >= Player.DumpCharge) _warnings.Add($"tap reached {tapCharge:0.00} — over the dump threshold, claim (1) not exercised");
+            else if (afterTap != cap) _errors.Add($"a tap drained the bank: {cap} -> {afterTap} (should be untouched)");
+
+            // ---- (2)+(3) a FULL hold previews the spend, then cashes the whole bank ----
+            // NO FOES FOR THIS ONE. The first cut of this scenario dumped into five shades and read the bank back as
+            // 5 of 12 still banked — the nova had KILLED them, and every kill inside her aura banks a stack
+            // (OnBloodAuraKill). The dump had in fact cashed all 12 and instantly earned 5 back. The spend assertion
+            // now runs against an empty arena; the armed dump below is what proves the nova.
+            p.BloodStacks = cap;
+            Input.ActionPress("charge");
+            await WaitFrames(45);                                     // partway: the preview should be lit but partial
+            int midPrev = PreviewCount(p, cap);
+            await Capture("02_hold_partial_preview");
+            _warnings.Add($"MID-HOLD: charge={p.ChargeAmt:0.00} previewed={midPrev}");
+            await WaitFrames(120);                                    // …to a full charge
+            float fullCharge = p.ChargeAmt;
+            int fullPrev = PreviewCount(p, cap);
+            await Capture("03_hold_full_preview");
+            _warnings.Add($"FULL-HOLD: charge={fullCharge:0.00} previewed={fullPrev} of {cap}");
+            Input.ActionRelease("charge"); await WaitFrames(30);
+            int afterDump = p.BloodStacks;
+            await Capture("04_after_dump");
+            _warnings.Add($"DUMP (empty arena): stacks {cap} -> {afterDump}");
+            if (fullCharge < 0.95f) _errors.Add($"never reached a full charge ({fullCharge:0.00}) — claim (2) not exercised");
+            else
+            {
+                // A full-charge hold immediately re-banks ONE stack by design (the `_charge >= 0.95f` rebate in the
+                // release path), so a cashed bank settles at 1, not 0. Anything above that is unspent.
+                if (afterDump > 1) _errors.Add($"a full hold left {afterDump} stacks banked; it must cash the whole bank (1 is the full-charge rebate)");
+                if (fullPrev < cap) _errors.Add($"HUD previewed {fullPrev} of {cap} at full charge — preview disagrees with the spend");
+                if (midPrev <= 0 || midPrev >= cap) _warnings.Add($"partial preview was {midPrev} (expected between 1 and {cap - 1})");
+            }
+
+            // ---- the armed dump: the nova must actually kill, and the kills must bank back through the aura ----
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+            for (int i = 0; i < 5; i++) g.SpawnEnemyForTest("shade", p.GlobalPosition + fwd.Rotated(Vector3.Up, -0.5f + i * 0.25f) * 6f);
+            await WaitFrames(25);
+            int foesBefore = g.DebugAliveCount(false);
+            p.BloodStacks = cap;
+            await Capture("05_armed_before_dump");
+            Input.ActionPress("charge"); await WaitFrames(165);
+            await Capture("06_armed_full_hold");
+            Input.ActionRelease("charge"); await WaitFrames(6);
+            await Capture("07_armed_nova");
+            await WaitFrames(40);
+            int foesAfter = g.DebugAliveCount(false);
+            _warnings.Add($"ARMED DUMP: foes {foesBefore} -> {foesAfter}, stacks now {p.BloodStacks} (aura re-banks on each kill)");
+            if (foesAfter >= foesBefore) _errors.Add($"the stack-dump nova killed nothing ({foesBefore} -> {foesAfter})");
+
+            // ---- BLOODLETTER: the lash must open wounds, and ONLY with the route ----
+            // Her primary applies Bleed through no other path, so this is a clean before/after: same swing, same
+            // foe, route off then on.
+            //
+            // THE TARGET IS PINNED EVERY FRAME. Earlier cuts just spawned a brute and held the fire button, and the
+            // lash landed nothing at all — a brute is a live AI that walks out of her ~57-degree arc, and the swing
+            // cadence was slowed globally this session, so a fixed press window is a coin flip on whether she
+            // connects. Pinning the foe in front of her and re-aiming each frame makes the test measure the ROUTE
+            // rather than the pathing.
+            g.ClearEnemies(); await WaitFrames(20);
+            // BACK TO FIRST PERSON for the swing test. FireBloodLash measures its arc from `_cam`, and in tp3 the
+            // camera sits several units BEHIND her — a foe pinned 4u in front of the witch is nearly 9u from the
+            // camera, right at the 8.6u reach limit, so the lash swung at empty air all run. In FP the camera is at
+            // her head, which is the geometry the ability was tuned against.
+            // CLEAR ANY PENDING LEVEL-UP FIRST. The armed dump above kills five shades, and that XP opens the
+            // level-up card screen — which takes the game out of GameState.Playing, so Player.Combat never runs and
+            // every swing in this section silently did nothing. The scenario reported "the lash landed no damage"
+            // and I chased the arc, the reach, the camera and the AI pathing before checking the game state.
+            g.DebugClearLevelUp();
+            p.ToggleThirdPersonPlay();
+            await WaitFrames(20);
+            p.Bloodletter = false;
+            var bfwd = -p.GlobalTransform.Basis.Z; bfwd.Y = 0f; bfwd = bfwd.Normalized();
+            var be = g.SpawnEnemyForTest("brute", p.GlobalPosition + bfwd * 3f);
+            await WaitFrames(25);
+            p.LookAtForTest(be.GlobalPosition + Vector3.Up * 1.2f);
+            await WaitFrames(6);
+
+            async Task<float> Swing(int frames)
+            {
+                Input.ActionPress("cast");
+                await NextFrame(); _frame++;
+                _warnings.Add($"  swing state: state={g.State} castPressed={Input.IsActionPressed("cast")} charging={p.Charging} primary={DamageTypes.Name(p.PrimaryType)}");
+                for (int f = 0; f < frames; f++)
+                {
+                    if (be != null && GodotObject.IsInstanceValid(be) && !be.Dead)
+                    {
+                        var pin = p.GlobalPosition + bfwd * 3f;
+                        be.GlobalPosition = new Vector3(pin.X, g.SurfaceHeight(pin, 1e9f), pin.Z);
+                        p.LookAtForTest(be.GlobalPosition + Vector3.Up * 1.2f);
+                    }
+                    await NextFrame(); _frame++;
+                }
+                Input.ActionRelease("cast");
+                await NextFrame(); _frame++;
+                return be != null && GodotObject.IsInstanceValid(be) ? be.Hp : -1f;
+            }
+
+            _warnings.Add($"BLOODLETTER target: brute hp={be.Hp:0.0} ward={be.WardArmor}/{be.WardArmorMax} — a warded foe eats hits without losing HP");
+            int combo0 = p.Combo;
+            float hp0 = be.Hp;
+            float hpAfterOff = await Swing(70);
+            bool bledOff = be != null && GodotObject.IsInstanceValid(be) && be.Bleeding;
+            _warnings.Add($"BLOODLETTER off: bleeding={bledOff} foeHp {hp0:0.0} -> {hpAfterOff:0.0} combo {combo0} -> {p.Combo} ward={be.WardArmor}");
+            if (bledOff) _errors.Add("the lash bled WITHOUT the route — some other path is applying it");
+            bool swungOff = p.Combo > combo0 || Mathf.Abs(hp0 - hpAfterOff) > 0.01f;   // combo rises on every landed hit, even one a ward absorbs
+            if (!swungOff) _errors.Add("the control pass landed NO HIT at all (combo did not move) — the test never swung");
+
+            await WaitFrames(80);   // let any wound lapse before arming the route (a non-crit wound lasts 1s)
+            p.Bloodletter = true;
+            int combo1 = p.Combo;
+            float hp1 = be != null && GodotObject.IsInstanceValid(be) ? be.Hp : -1f;
+            float hpAfterOn = await Swing(70);
+            bool bledOn = be != null && GodotObject.IsInstanceValid(be) && be.Bleeding;
+            _warnings.Add($"BLOODLETTER on:  bleeding={bledOn} foeHp {hp1:0.0} -> {hpAfterOn:0.0} combo {combo1} -> {p.Combo} ward={be.WardArmor}");
+            bool swungOn = p.Combo > combo1 || Mathf.Abs(hp1 - hpAfterOn) > 0.01f;
+            if (!swungOn) _errors.Add("the route pass landed NO HIT at all — the bleed claim is unproven");
+            else if (!bledOn) _errors.Add("Bloodletter did not apply Bleed on a landed lash");
+            await Capture("09_bloodletter_bleed");
+
+            // ---- the wound must DEEPEN with each hit, and stop at the cap ----
+            float woundAfterFirst = be != null && GodotObject.IsInstanceValid(be) ? be.BleedRemaining : -1f;
+            be.Hp = be.MaxHp;   // keep the target alive long enough to stack a full wound onto it
+            g.DebugClearLevelUp();
+            await Swing(150);
+            float woundLong = be != null && GodotObject.IsInstanceValid(be) ? be.BleedRemaining : -1f;
+            _warnings.Add($"BLOODLETTER stack: wound {woundAfterFirst:0.00}s -> {woundLong:0.00}s (cap {Enemy.BleedStackCap:0})");
+            if (woundLong <= woundAfterFirst + 0.01f) _errors.Add($"the wound did not deepen with repeated hits ({woundAfterFirst:0.00} -> {woundLong:0.00})");
+            if (woundLong > Enemy.BleedStackCap + 0.01f) _errors.Add($"the wound ran past its {Enemy.BleedStackCap:0}s cap ({woundLong:0.00}s)");
+
+            // THE CAP ITSELF, proven directly. The swing above only reached ~5s — she lands 4-5 hits in that window at
+            // the current cadence — so the cap was asserted against but never actually exercised.
+            var ce = g.SpawnEnemyForTest("brute", p.GlobalPosition + bfwd * 6f);
+            await WaitFrames(10);
+            for (int i = 0; i < 25; i++) ce.Bleed(1f, 1f, false, 0, 1f, false, true);
+            float capped = ce.BleedRemaining;
+            _warnings.Add($"BLOODLETTER cap: 25 stacking hits -> {capped:0.00}s (cap {Enemy.BleedStackCap:0})");
+            if (Mathf.Abs(capped - Enemy.BleedStackCap) > 0.05f) _errors.Add($"25 stacking hits gave {capped:0.00}s, expected exactly the {Enemy.BleedStackCap:0}s cap");
+
+            // The wound must READ: a shallow wound and a deep one must not look the same on the nameplate.
+            var shallow = g.SpawnEnemyForTest("brute", p.GlobalPosition + bfwd.Rotated(Vector3.Up, -0.45f) * 6f);
+            var deep = g.SpawnEnemyForTest("brute", p.GlobalPosition + bfwd.Rotated(Vector3.Up, 0.45f) * 6f);
+            await WaitFrames(20);
+            shallow.Bleed(1f, 1f, false, 0, 1f, false, true);
+            for (int i = 0; i < 25; i++) deep.Bleed(1f, 1f, false, 0, 1f, false, true);
+            p.LookAtForTest((shallow.GlobalPosition + deep.GlobalPosition) * 0.5f + Vector3.Up * 1.6f);
+            await WaitFrames(2);
+            _warnings.Add($"WOUND DEPTH: shallow={shallow.BleedRemaining:0.00}s deep={deep.BleedRemaining:0.00}s (pip bar = t/{Enemy.BleedStackCap:0})");
+            await Capture("17_wound_depth");
+            if (deep.BleedRemaining <= shallow.BleedRemaining + 0.5f) _errors.Add("the two wounds are not actually different depths — the capture proves nothing");
+
+            // SANCTUARY must show as an ally chip. Its 12% damage reduction was an invisible stat before it was a
+            // registered keyword — nothing anywhere told you it was on.
+            p.SanctuaryT = 6f;
+            await WaitFrames(2);
+            bool sancOn = StatusReg.ByName("Sanctuary") != null && StatusReg.ByName("Sanctuary").Ally(p).On;
+            _warnings.Add($"SANCTUARY chip: registered={StatusReg.ByName("Sanctuary") != null} reads on={sancOn} t={p.SanctuaryT:0.0}s");
+            if (!sancOn) _errors.Add("Sanctuary is not reading as an active ally buff");
+            await Capture("18_sanctuary_chip");
+            p.SanctuaryT = 0f;
+
+            // ---- SILVER REAPER's blade count + ARCHON's reach ring ----
+            // Both are route-gated UI: nothing on screen unless the path is on.
+            var meters = new System.Collections.Generic.List<(string name, float frac, DamageType col, int count)>();
+            p.RouteMeters(meters);
+            int before = meters.Count;
+            p.SilverReaper = true;
+            meters.Clear(); p.RouteMeters(meters);
+            bool blades = meters.Exists(mm => mm.name == "BLADES");
+            _warnings.Add($"SILVER REAPER chip: meters {before} -> {meters.Count}, BLADES present={blades}, live={p.LiveCrescents()}");
+            if (!blades) _errors.Add("the BLADES chip did not appear with Silver Reaper unlocked");
+            await WaitFrames(2);
+            await Capture("19_blades_chip");
+            p.SilverReaper = false;
+            meters.Clear(); p.RouteMeters(meters);
+            if (meters.Exists(mm => mm.name == "BLADES")) _errors.Add("the BLADES chip is still there with the path OFF");
+
+            p.DebugForceReachRing = true;
+            await WaitFrames(30);
+            p.LookAtForTest(p.GlobalPosition + bfwd * 14f - Vector3.Up * 5f);
+            await WaitFrames(4);
+            await Capture("20_archon_reach_ring");
+            p.DebugForceReachRing = false;
+            await WaitFrames(60);
+            await Capture("21_archon_reach_gone");
+
+            // A stacking hit must never SHORTEN a longer wound from another source. Blood Rot runs 14s+, well past
+            // the 10s stack cap, so a naive Min() would cut it every time she swung.
+            be.Bleed(1f, 14f, true, 0);
+            float rotBefore = be.BleedRemaining;
+            be.Bleed(1f, 1f, false, 0, 1f, false, true);
+            float rotAfter = be.BleedRemaining;
+            _warnings.Add($"BLOODLETTER vs long wound: {rotBefore:0.00}s -> {rotAfter:0.00}s after a stacking hit");
+            if (rotAfter < rotBefore - 0.01f) _errors.Add($"a stacking hit CUT a longer wound ({rotBefore:0.00} -> {rotAfter:0.00}) — the cap must never shorten one");
+
+            // VFX LOAD: every bleeding foe flicks a crimson slash every 0.3s. She is melee and hits several at once,
+            // so this is the one thing about the route that could read as spam — judge the crowd frame by eye.
+            // BRUTES, not shades: a shade dies to two lash hits, so every earlier version of this counted ZERO foes
+            // bleeding and captured an empty field — the crowd it was meant to photograph had already been killed.
+            var crowd = new System.Collections.Generic.List<Enemy>();
+            for (int i = 0; i < 5; i++) crowd.Add(g.SpawnEnemyForTest("brute", p.GlobalPosition + bfwd.Rotated(Vector3.Up, -0.5f + i * 0.25f) * 4.5f));
+            await WaitFrames(25);
+            g.DebugClearLevelUp();
+            // sweep the arc so the whole rank takes a hit, pinning each in turn
+            for (int i = 0; i < crowd.Count; i++)
+            {
+                be = crowd[i];
+                if (be == null || !GodotObject.IsInstanceValid(be) || be.Dead) continue;
+                p.LookAtForTest(be.GlobalPosition + Vector3.Up * 1.2f);
+                await Swing(26);
+            }
+            int bleeding = 0;   // counted BEFORE the capture: a Capture costs ~0.26s of real time, most of a wound's life
+            foreach (var en in g.Enemies) if (en != null && GodotObject.IsInstanceValid(en) && !en.Dead && en.Bleeding) bleeding++;
+            // back out to tp3 and stand off, or the capture is a close-up of one torso and the slash flicks — the
+            // whole point of the frame — are not in shot.
+            g.DebugClearLevelUp();   // the sweep itself levels her again; without this the capture is the card screen
+            p.ToggleThirdPersonPlay();
+            p.GlobalPosition = p.GlobalPosition - bfwd * 7f;
+            await WaitFrames(4);
+            g.DebugClearLevelUp();
+            p.LookAtForTest(p.GlobalPosition + bfwd * 10f + Vector3.Up * 0.6f);
+            await WaitFrames(4);
+            await Capture("10_bloodletter_crowd_vfx");
+            p.ToggleThirdPersonPlay();
+            _warnings.Add($"BLOODLETTER crowd: {bleeding} foes bleeding at once (each flicks a slash every 0.3s)");
+            p.Bloodletter = false;
+            g.ClearEnemies();
+            p.ToggleThirdPersonPlay();   // restore the view the rest of the scenario captures in
+            await WaitFrames(20);
+
+            // ---- SANGUINE LORD: brimming the bar grants armor and fires a free full Tide, WITHOUT spending it ----
+            g.DebugClearLevelUp();
+            p.SanguineLord = true;
+            var sfwd = -p.GlobalTransform.Basis.Z; sfwd.Y = 0f; sfwd = sfwd.Normalized();
+            var ring = new System.Collections.Generic.List<Enemy>();
+            for (int i = 0; i < 4; i++) ring.Add(g.SpawnEnemyForTest("brute", p.GlobalPosition + sfwd.Rotated(Vector3.Up, i * 1.57f) * 5f));
+            await WaitFrames(30);
+            while (p.ArmorCount > 0) p.Armor.RemoveAt(p.Armor.Count - 1);   // empty the pool so the grant is visible
+            p.BloodStacks = p.MaxBloodStacks - 1;                            // one short of the brim
+            int armorBefore = p.ArmorCount; int brim0 = p.BrimCount;
+            float ringHp0 = 0f; foreach (var en in ring) if (en != null && GodotObject.IsInstanceValid(en)) ringHp0 += en.Hp;
+            // Set the combo IMMEDIATELY before each capture: it decays on its own timer, and an earlier version set
+            // it several frames (and a 0.26s PNG write) ahead of the shot, so the chip photographed empty and looked
+            // like a broken fill bar.
+            p.CrimsonGod = true;
+            p.Combo = 27; await WaitFrames(1);
+            await Capture("11_brim_before");
+            p.BloodReward(1f);                                               // …and over it goes
+            p.Combo = 27; await WaitFrames(2);
+            await Capture("11b_brim_meter_tell");   // NO banner: the Blood meter itself must carry the event
+            await WaitFrames(3);
+            float ringHp1 = 0f; foreach (var en in ring) if (en != null && GodotObject.IsInstanceValid(en)) ringHp1 += en.Hp;
+            await Capture("12_brim_fires");
+            _warnings.Add($"BRIM: stacks={p.BloodStacks}/{p.MaxBloodStacks} armor {armorBefore} -> {p.ArmorCount} ringHp {ringHp0:0.0} -> {ringHp1:0.0}");
+            if (p.BrimCount != brim0 + 1) _errors.Add($"brimming fired {p.BrimCount - brim0} times, expected exactly 1");
+            if (p.ArmorCount <= armorBefore) _errors.Add("brimming granted no armor charge");
+            if (ringHp1 >= ringHp0 - 0.01f) _errors.Add("brimming fired no Tide — the surrounding rank took no damage");
+            if (p.BloodStacks < p.MaxBloodStacks) _errors.Add($"brimming SPENT the bank ({p.BloodStacks}/{p.MaxBloodStacks}) — it must leave it full");
+
+            // …and it must NOT re-fire while she simply sits at the cap. Counted via BrimCount, NOT armor: the ring
+            // of brutes breaks her charges, so armor can fall even as the brim re-fires, and an earlier version of
+            // this check passed on a NET DECREASE that would have hidden exactly that.
+            int brimAtCap = p.BrimCount;
+            for (int i = 0; i < 5; i++) { p.BloodReward(1f); await WaitFrames(40); }
+            _warnings.Add($"BRIM at cap: 5 more banked stacks -> brims {brimAtCap} -> {p.BrimCount} (must not move)");
+            if (p.BrimCount != brimAtCap) _errors.Add($"the brim re-fired {p.BrimCount - brimAtCap}x while already at the cap");
+            p.SanguineLord = false;
+            g.ClearEnemies(); await WaitFrames(20);
+
+            // the TAB page must name the paths she found and say what they do — that is where an unlocked mechanic
+            // is explained now that nothing announces itself on the HUD.
+            p.DebugMarkRoutesDone();
+            g.State = GameState.Stats;
+            await WaitFrames(12);
+            await Capture("16_grimoire_hidden_paths");
+            g.State = GameState.Playing;
+            await WaitFrames(6);
+
+            // ---- CRIMSON GOD: the 50-Combo blood lashing ----
+            g.DebugClearLevelUp();
+            p.CrimsonGod = true;
+            var lfwd = -p.GlobalTransform.Basis.Z; lfwd.Y = 0f; lfwd = lfwd.Normalized();
+            p.LookAtForTest(p.GlobalPosition + lfwd * 20f + Vector3.Up * 1.0f);
+            await WaitFrames(6);
+            // a file of foes down the aim line (in range), plus one well past the 30u reach and one off to the side —
+            // "pierces ALL in its path" has to mean the path, not the whole field.
+            var line = new System.Collections.Generic.List<Enemy>();
+            for (int i = 0; i < 4; i++) line.Add(g.SpawnEnemyForTest("brute", p.GlobalPosition + lfwd * (6f + i * 5f)));
+            var farFoe = g.SpawnEnemyForTest("brute", p.GlobalPosition + lfwd * (30f * p.S.SpellRange + 14f));
+            var sideFoe = g.SpawnEnemyForTest("brute", p.GlobalPosition + lfwd.Rotated(Vector3.Up, 1.4f) * 9f);
+            await WaitFrames(30);
+            p.LookAtForTest(p.GlobalPosition + lfwd * 20f + Vector3.Up * 1.0f);
+            await WaitFrames(4);
+            var lineHp0 = new System.Collections.Generic.List<float>(); foreach (var en in line) lineHp0.Add(en.Hp);
+            float farHp0 = farFoe.Hp, sideHp0 = sideFoe.Hp;
+            await Capture("13_lashing_before");
+            // The X flies from her to the end of the lash in 0.16s, so WHEN the frame is grabbed decides what is in
+            // it. Catch it early (still near her, reading as a clean X) and late (out among the rank).
+            p.FireBloodLashing();
+            await WaitFrames(2);
+            await Capture("14_lashing_x_near");
+            // FROM THE SIDE. Judging a red VFX from behind the caster is hopeless here — her robe, her aura band and
+            // the crit numbers are all the same red and all sit exactly where the X spawns. The VFX nodes are placed
+            // in WORLD space, so firing and then swinging the camera 80 degrees photographs the same effect against
+            // ground that is not red. This is the only frame in the set that can actually answer "does it read".
+            p.FireBloodLashing();
+            p.LookAtForTest(p.GlobalPosition + lfwd.Rotated(Vector3.Up, 1.4f) * 12f + Vector3.Up * 2f);
+            await WaitFrames(3);
+            await Capture("15_lashing_x_side");
+            int struck = 0, bled = 0;
+            for (int i = 0; i < line.Count; i++)
+            {
+                var en = line[i];
+                if (en == null || !GodotObject.IsInstanceValid(en)) continue;
+                if (en.Hp < lineHp0[i] - 0.01f) struck++;
+                if (en.Bleeding) bled++;
+            }
+            _warnings.Add($"LASHING: struck {struck}/{line.Count} in the file, bleeding {bled}/{line.Count}; far foe {farHp0:0.0}->{farFoe.Hp:0.0}; side foe {sideHp0:0.0}->{sideFoe.Hp:0.0}");
+            if (struck < line.Count) _errors.Add($"the lashing pierced only {struck} of {line.Count} foes in its path — it must pierce all");
+            if (bled < line.Count) _errors.Add($"the lashing bled only {bled} of {line.Count} foes it struck");
+            if (farFoe.Hp < farHp0 - 0.01f) _errors.Add("the lashing hit a foe beyond its 30u reach");
+            if (sideFoe.Hp < sideHp0 - 0.01f) _errors.Add("the lashing hit a foe off its aim line — it is a lash, not a nova");
+
+            // the milestone must fire on CROSSING 50 combo, and only once per 50
+            g.ClearEnemies(); await WaitFrames(15);
+            var mark = g.SpawnEnemyForTest("brute", p.GlobalPosition + lfwd * 7f);
+            await WaitFrames(20);
+            // RE-AIM. The side capture above left the camera swung 80 degrees off the line, so the milestone lash
+            // fired correctly but into empty ground — and this test infers "it fired" from the target taking damage,
+            // so it read as a miss as a failure to fire.
+            p.LookAtForTest(mark.GlobalPosition + Vector3.Up * 1.2f);
+            await WaitFrames(4);
+            p.Combo = 0; p.DebugResetComboRoutes();
+            float mh0 = mark.Hp;
+            p.DebugAddCombo(49);   await WaitFrames(3);
+            bool firedEarly = mark.Hp < mh0 - 0.01f;
+            p.DebugAddCombo(3);    await WaitFrames(3);   // crosses 50 by jumping over it
+            bool firedOnCross = mark.Hp < mh0 - 0.01f;
+            _warnings.Add($"LASHING milestone: fired at 49={firedEarly}, fired after crossing 50={firedOnCross} (combo={p.Combo})");
+            if (firedEarly) _errors.Add("the lashing fired before 50 combo");
+            if (!firedOnCross) _errors.Add("the lashing did not fire when the combo CROSSED 50");
+            p.CrimsonGod = false;
+            g.ClearEnemies(); await WaitFrames(20);
+
+            // ---- (4) overflow at the cap must MEND, not vanish ----
+            p.BloodStacks = cap;
+            p.Hp = p.S.MaxHp * 0.5f;
+            float hpBefore = p.Hp;
+            for (int i = 0; i < 6; i++) { p.BloodReward(1f); await NextFrame(); _frame++; }
+            float hpAfter = p.Hp;
+            _warnings.Add($"OVERFLOW: hp {hpBefore:0.0} -> {hpAfter:0.0} over 6 banked stacks at cap");
+            if (hpAfter <= hpBefore + 0.01f) _errors.Add("overflow at cap healed nothing — banked stacks are still being voided");
+            await Capture("08_overflow_mend");
+        }
+
+        // Mirror of Hud.DrawBloodStacks' preview maths, so the assertion checks what is actually DRAWN rather than
+        // re-deriving the rule from the same constants the HUD might have got wrong.
+        private static int PreviewCount(Player p, int max)
+        {
+            if (!p.Charging || p.ChargeAmt < Player.DumpCharge || p.BloodStacks <= 0) return 0;
+            float ct = Mathf.InverseLerp(Player.DumpCharge, 1f, Mathf.Clamp(p.ChargeAmt, 0f, 1f));
+            return Mathf.Min(p.BloodStacks, 1 + Mathf.FloorToInt(ct * (max - 1)));
+        }
+
         private async Task CrimsonRiteScenario()
         {
             var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }

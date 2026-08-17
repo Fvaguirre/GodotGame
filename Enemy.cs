@@ -985,11 +985,20 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
     }
     // bleed DoT; rot=true spreads to nearby enemies when this one dies
     private bool _bleedPersist = false;   // (BLOOD ROT mod) the DoT never times out — bleeds until the foe dies
-    public void Bleed(float dps, float dur, bool rot = false, int owner = 0, float burstMul = 1f, bool persist = false)
+    // A STACKING wound ADDS its duration to what is already there instead of best-of'ing it, up to BleedStackCap.
+    // Opt-in per call, because `Bleed` is shared by every bleed in the game — Blood Rot's persistent field, Crimson
+    // Plague, the Fae cantrip, RotDps ground fields — and making them all accumulate would, among other things, make
+    // Blood Rot effectively permanent.
+    public const float BleedStackCap = 10f;
+    public float BleedRemaining => _bleedT;   // (HARNESS) so a scenario can assert the stack actually grows and caps
+    public void Bleed(float dps, float dur, bool rot = false, int owner = 0, float burstMul = 1f, bool persist = false, bool stack = false)
     {
-        if (Remote) { Game.I.NetMgr?.ReportStatus(NetId, 0, dps, dur, (rot ? 1f : 0f) + (persist ? 2f : 0f), burstMul); return; }   // flags packed into slot c; burstMul rides d (it used to be dropped, so a client's Rupture never amplified the death burst)
+        if (Remote) { Game.I.NetMgr?.ReportStatus(NetId, 0, dps, dur, (rot ? 1f : 0f) + (persist ? 2f : 0f) + (stack ? 4f : 0f), burstMul); return; }   // flags packed into slot c; burstMul rides d (it used to be dropped, so a client's Rupture never amplified the death burst)
         _bleedDps = Mathf.Max(_bleedDps, dps);
-        _bleedT = Mathf.Max(_bleedT, dur);
+        // The outer Max is not redundant: a 14s Blood Rot already ticking would otherwise be CUT to the 10s cap by a
+        // single stacking hit landing on top of it. A stack may only ever lengthen a wound.
+        if (stack) _bleedT = Mathf.Max(_bleedT, Mathf.Min(_bleedT + dur, BleedStackCap));
+        else _bleedT = Mathf.Max(_bleedT, dur);
         _bleedBurstMul = Mathf.Max(_bleedBurstMul, burstMul);   // (OVERHAUL) Rupture: keep the strongest burst multiplier
         if (rot) _bleedRot = true;
         if (persist) _bleedPersist = true;
@@ -3752,11 +3761,18 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
 
     private void UpdateCastAnim(float dt)
     {
-        // FROZEN is a total lockout, so a cast caught mid-wind-up is LOST rather than fired out of a block of ice.
-        if (FrozenT > 0f && (_castWindT > 0f || _castHoldT > 0f))
+        // FROZEN **OR STUNNED** is a total lockout, so a cast caught mid-wind-up is LOST rather than fired out of a
+        // block of ice or through a stagger. Stun was missing here, which is why the Marksman could be stunned during
+        // his draw and still loose the arrow: every hard-CC tool in the game reads as doing nothing to the one enemy
+        // whose whole design is a long, interruptible wind-up.
+        if ((FrozenT > 0f || StunT > 0f) && (_castWindT > 0f || _castHoldT > 0f))
         {
             _castWindT = 0f; _castPend = 0; _castHoldT = 0f;
             _creature?.CastEnd();
+            // …and drop the SNIPE with it. Cancelling the cast alone stopped the arrow but left _snipeT running and
+            // the laser painting, so the shot read as interrupted while the telegraph insisted it was still coming.
+            // He has to start the draw over, which is the entire reward for landing the CC.
+            if (IsMarksman) HideSnipeLaser();
             return;
         }
         if (_castWindT > 0f)
@@ -4705,7 +4721,11 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
         // (host or client: e.Hurt is called on the attacker's side), so it's MP-correct. The busy flag stops recursion.
         {
             var lp = Game.I?.Player;
-            if (lp != null && lp.EclipseOn && !lp.EclipseNovaBusy && type == DamageType.Lunar)
+            // (ECLIPSE WARDEN) …and outside the ult too, for a warden who found the route — but ONLY from a
+            // full-charge crescent, not from every lunar tick. The ult's version fires on any lunar hit at all;
+            // making the permanent one do that would be strictly better than the ultimate it is derived from.
+            bool warden = lp != null && lp.EclipseFullChargeNova && !lp.EclipseOn && lp.LastHitWasFullCharge;
+            if (lp != null && (lp.EclipseOn || warden) && !lp.EclipseNovaBusy && type == DamageType.Lunar)
                 lp.EclipseNovaAt(GlobalPosition);
         }
         if (Remote)

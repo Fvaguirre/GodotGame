@@ -148,8 +148,10 @@ public partial class IceSpire : Node3D
     private void BuildSpear(float h)
     {
         var riser = new Node3D(); AddChild(riser);
-        var mat = Game.ToonEmissive(IceCol.Lerp(Colors.White, 0.25f), 1.3f, 0.05f);
-        mat.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; mat.AlbedoColor = new Color(IceCol.R, IceCol.G, IceCol.B, 0.9f);
+        // Same glacial ice as the walls (IceWall/glacial_ice.gdshader) — Sunder's spears are the same substance, so
+        // they should not be a different material. Shape and motion unchanged.
+        var mat = IceWall.Shard(h, GlobalPosition.X * 0.11f + GlobalPosition.Z * 0.05f, 0.30f);
+        // (the old alpha/albedo pair is gone: the glacial shader owns opacity and colour now, and it is opaque)
         // a jagged natural icicle: a tall core cone plus a few offset shards clustered at the base
         var core = new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.55f, Height = h, RadialSegments = 6 }, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, MaterialOverride = mat };
         core.Position = new Vector3(0, h * 0.5f, 0);

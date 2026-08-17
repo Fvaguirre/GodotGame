@@ -2805,7 +2805,7 @@ public partial class Net : Node
             if (e == null || !GodotObject.IsInstanceValid(e) || e.Dead || e.Remote || e.NetId != netId) continue;
             switch (kind)
             {
-                case 0: { int fl = (int)(p2 + 0.01f); e.Bleed(p0, p1, (fl & 1) != 0, (int)from, p3 > 0.01f ? p3 : 1f, (fl & 2) != 0); break; }   // owner = the client who cast it; bit1 = rot, bit2 = persist (Blood Rot mod); p3 = Rupture burst multiplier (WAS DROPPED)
+                case 0: { int fl = (int)(p2 + 0.01f); e.Bleed(p0, p1, (fl & 1) != 0, (int)from, p3 > 0.01f ? p3 : 1f, (fl & 2) != 0, (fl & 4) != 0); break; }   // owner = the client who cast it; bit1 = rot, bit2 = persist (Blood Rot mod), bit4 = stacking (Bloodletter); p3 = Rupture burst multiplier (WAS DROPPED)
                 case 1: e.Slow(p0, p1); break;
                 case 2: e.Root(p0); break;
                 case 3: e.Mark(p0, p1, (int)p2, p3); break;   // p3 = Doombrand's on-death detonation payload (WAS DROPPED)

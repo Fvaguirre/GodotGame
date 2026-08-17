@@ -1045,7 +1045,7 @@ public partial class Hud : Control
             T(_head, new Vector2(0f, m), $"{g.PhaseName}  ·  {Mathf.CeilToInt(g.PhaseTimeLeft)}s", 16 * u, phaseCol, HorizontalAlignment.Center, vp.X, Mathf.RoundToInt(2 * u));
         }
         if (p != null && g.RitualActive) DrawRitual(g, vp, u);
-        if (p != null && p.Minors.Count > 0) DrawMinors(p, vp, u, m);
+        if (p != null && (p.Minors.Count > 0 || p.SunCleric || p.LunarColossus || p.CrimsonGod || p.SilverReaper)) DrawMinors(p, vp, u, m);
 
         if (p != null) DrawVitals(p, vp, u, m);
         if (p != null) DrawBuffs(p, vp, u);   // (NEW) always-visible self status chips (Blessed, ...)
@@ -1619,14 +1619,37 @@ public partial class Hud : Control
         float pip = 9 * u, gap = 4 * u;
         float totalW = max * pip + (max - 1) * gap;
         float x0 = c.X - totalW / 2f, y = c.Y + 122 * u;
+        // LIVE SPEND PREVIEW. A tap no longer cashes the bank and a deep hold cashes ALL of it (Player.DumpCharge),
+        // which is a rule the player can only learn if the meter shows it. While she holds past the threshold, the
+        // pips this release WOULD spend pulse white — so the bar teaches the hold depth just by being watched.
+        int prev = 0;
+        if (p.Charging && p.ChargeAmt >= Player.DumpCharge && n > 0)
+        {
+            float ct = Mathf.InverseLerp(Player.DumpCharge, 1f, Mathf.Clamp(p.ChargeAmt, 0f, 1f));
+            prev = Mathf.Min(n, 1 + Mathf.FloorToInt(ct * (max - 1)));
+        }
+        float pulse = 0.72f + 0.28f * Mathf.Sin((float)Time.GetTicksMsec() * 0.011f);
+        // THE BRIM'S ONLY TELL (Sanguine Lord). The meter that filled is the thing that reacts: the whole bar flares
+        // white-hot and swells for a beat. No banner — a witch's own mechanic firing is not a world event.
+        float brim = Mathf.Clamp(p.BrimFlash, 0f, 1f);
+        if (brim > 0f)
+        {
+            float halo = totalW * (0.5f + 0.35f * (1f - brim)), hh = pip * 1.6f;
+            DrawRect(new Rect2(c.X - halo, y - hh * 0.35f, halo * 2f, hh * 1.7f), new Color(col.R, col.G, col.B, 0.30f * brim));
+        }
         for (int i = 0; i < max; i++)
         {
             var r = new Rect2(x0 + i * (pip + gap), y, pip, pip * 1.6f);
-            bool on = i < n;
-            DrawRect(r, new Color(col.R, col.G, col.B, on ? 0.9f : 0.18f));
-            Frame(r, new Color(col.R, col.G, col.B, on ? 1f : 0.4f), 1.5f * u);
+            bool on = i < n, spend = i < prev;
+            DrawRect(r, new Color(col.R, col.G, col.B, spend ? pulse : (on ? 0.9f : 0.18f)));
+            var frameCol = spend ? Colors.White : new Color(col.R, col.G, col.B, on ? 1f : 0.4f);
+            if (brim > 0f && on) frameCol = frameCol.Lerp(Colors.White, brim);
+            Frame(r, frameCol, (spend ? 2.2f : 1.5f) * u + brim * 1.8f * u);
         }
-        T(_body, new Vector2(0f, y + pip * 1.6f + 3 * u), $"BLOOD \u00d7{n}", 11 * u, new Color(col.R, col.G, col.B, 0.9f), HorizontalAlignment.Center, vp.X, Mathf.RoundToInt(1 * u));
+        // +14u, was +3u. T() places a BASELINE, so an 11u font offset only 3u below the pip boxes drew its glyphs
+        // straight back up through them — the label and the meter were overprinted. The Verdant ent row beside it
+        // already used a full line height for the same reason.
+        T(_body, new Vector2(0f, y + pip * 1.6f + 14 * u), prev > 0 ? $"BLOOD \u00d7{n}   \u2014   SPEND \u00d7{prev}" : $"BLOOD \u00d7{n}", 11 * u, new Color(col.R, col.G, col.B, 0.9f), HorizontalAlignment.Center, vp.X, Mathf.RoundToInt(1 * u));
     }
 
     private void DrawMystic(Game g, Vector2 vp, float u)
@@ -1752,9 +1775,14 @@ public partial class Hud : Control
         if (ttTitle != null) DrawTooltip(GetGlobalMousePosition(), vp, ttTitle, ttBody, ttCol, u);
     }
 
+    private readonly System.Collections.Generic.List<(string name, float frac, DamageType col, int count)> _routeChips = new();
     private void DrawMinors(Player p, Vector2 vp, float u, float m)
     {
-        int n = p.Minors.Count;
+        // The combo-gated hidden routes ride in this same row: they are cantrips that happen to have been found in
+        // the perk tree, and a player reads "how close is my next one" the same way for both.
+        _routeChips.Clear();
+        p.RouteMeters(_routeChips);
+        int n = p.Minors.Count + _routeChips.Count;
         float cw = 58 * u, chh = 22 * u, gap = 6 * u;
         int perRow = Mathf.Max(1, Mathf.FloorToInt((vp.X * 0.7f) / (cw + gap)));
         float y0 = m + 26 * u;
@@ -1764,17 +1792,36 @@ public partial class Hud : Control
             float rowCount = Mathf.Min(perRow, n - row * perRow);
             float rowW = rowCount * cw + (rowCount - 1) * gap;
             float x0 = vp.X / 2f - rowW / 2f;
-            var ms = p.Minors[i];
-            var c = MinorMeta.Col(ms.Type);
+            bool isRoute = i >= p.Minors.Count;
+            string ab; float frac; Color c; int stacks;
+            if (isRoute)
+            {
+                var rc = _routeChips[i - p.Minors.Count];
+                ab = rc.name; frac = Mathf.Clamp(rc.frac, 0f, 1f); c = DamageTypes.Col(rc.col); stacks = rc.count;
+            }
+            else
+            {
+                var ms = p.Minors[i];
+                c = MinorMeta.Col(ms.Type); frac = Mathf.Clamp(ms.Charge / (float)ms.Every, 0f, 1f); stacks = ms.Stacks;
+                ab = MinorMeta.Name(ms.Type);
+            }
+            if (ab.Length > 7) ab = ab.Substring(0, 7);
             var r = new Rect2(x0 + col * (cw + gap), y0 + row * (chh + 4 * u), cw, chh);
             DrawRect(r, new Color(0.05f, 0.04f, 0.08f, 0.7f));
-            float frac = Mathf.Clamp(ms.Charge / (float)ms.Every, 0f, 1f);
             DrawRect(new Rect2(r.Position.X, r.Position.Y, cw * frac, chh), new Color(c.R, c.G, c.B, 0.5f));
-            Frame(r, new Color(c.R, c.G, c.B, 0.85f), 1f * u);
-            string ab = MinorMeta.Name(ms.Type);
-            if (ab.Length > 7) ab = ab.Substring(0, 7);
-            T(_body, new Vector2(r.Position.X + 3 * u, r.Position.Y + 5 * u), ab, 9 * u, new Color(0.92f, 0.9f, 0.96f), HorizontalAlignment.Left, cw - 6 * u, 0);
-            if (ms.Stacks > 1) T(_body, new Vector2(r.Position.X, r.Position.Y + 5 * u), $"x{ms.Stacks}", 9 * u, c, HorizontalAlignment.Right, cw - 4 * u, 0);
+            // A route chip wears a gold edge — the same gold the perk tree traces a completed hidden path in — so it
+            // is legible at a glance as "this one came from the tree", not another cantrip you picked up.
+            Frame(r, isRoute ? Gold : new Color(c.R, c.G, c.B, 0.85f), (isRoute ? 1.6f : 1f) * u);
+            // Baseline at 0.62 of the chip height, not +5u. T() places a BASELINE, so a 9u font hung 5u below the
+            // chip's top edge drew its glyphs UPWARD out of the box and across the frame — the same overprint the
+            // Blood meter's label had. This centres the text in the chip instead.
+            float ty = r.Position.Y + chh * 0.62f;
+            T(_body, new Vector2(r.Position.X + 4 * u, ty), ab, 9 * u, new Color(0.92f, 0.9f, 0.96f), HorizontalAlignment.Left, cw - 8 * u, 0);
+            // A counting route chip prints its number even at zero (that is the whole point of it); a minor keeps the
+            // old "only when stacked" rule, and a progress-only route chip passes -1 and prints nothing.
+            if (isRoute ? stacks >= 0 : stacks > 1)
+                T(_body, new Vector2(r.Position.X, ty), isRoute ? $"{stacks}" : $"x{stacks}", 9 * u,
+                  isRoute ? Gold : c, HorizontalAlignment.Right, cw - 4 * u, 0);
         }
     }
 
@@ -2530,10 +2577,22 @@ public partial class Hud : Control
         for (int i = 0; i < shown; i++)
         {
             var def = _pipBuf[i].def;
+            var read = _pipBuf[i].read;
             var col = def.Color;
             // near-black ground + a bright rim, and the glyph drawn with an INK OUTLINE so it survives whatever
             // colour the world behind the plate happens to be
             DrawRect(new Rect2(px, y, ps, ps), new Color(0.04f, 0.03f, 0.06f, 0.92f));
+            // DEPTH, drawn as the pip FILLING LIKE A VESSEL from the bottom up. It was a thin bar along the bottom
+            // edge first, in the keyword's own colour — which is the same colour as the pip's frame, so a 10% wound
+            // and a 100% one were indistinguishable at pip size. Filling the interior changes the whole glyph's
+            // ground instead, which reads at a glance. Only keywords that report BOTH a remaining time and what that
+            // time counts toward fill at all; everything else keeps the flat binary pip it always had.
+            if (read.T > 0.01f && read.Max > 0.01f)
+            {
+                float f = Mathf.Clamp(read.T / read.Max, 0f, 1f);
+                float fh = ps * f;
+                DrawRect(new Rect2(px, y + ps - fh, ps, fh), new Color(col.R, col.G, col.B, 0.55f));
+            }
             Frame(new Rect2(px, y, ps, ps), new Color(col.R, col.G, col.B, 0.95f), Mathf.Max(1.2f, 1.4f * u));
             T(_body, new Vector2(px, y + ps * 0.86f), def.Glyph, ps * 1.02f, col, HorizontalAlignment.Center, ps, Mathf.RoundToInt(2f * u));
             px += ps + gap;
@@ -3057,9 +3116,20 @@ public partial class Hud : Control
             StatusDef kw = null; int span = 1;
             for (int n = Mathf.Min(3, words.Length - i); n >= 1 && kw == null; n--)
             {
-                string joined = string.Join(" ", words, i, n);
-                var hit = StatusReg.ByName(Bare(joined));
-                if (hit != null && Bare(joined) == hit.Name) { kw = hit; span = n; }   // ByName is case-insensitive; require the author's exact case
+                string joined = Bare(string.Join(" ", words, i, n));
+                var hit = StatusReg.ByName(joined);
+                if (hit != null && joined == hit.Name) { kw = hit; span = n; }   // ByName is case-insensitive; require the author's exact case
+                // PLURALS. Several keywords are verbs a card naturally writes in the plural — "Shatters Frozen foes",
+                // "damages & Flings foes", "per Combo". Without this they silently fail to light up and the player
+                // gets no definition for the very word the card is built around, which is the whole point of the
+                // system. One trailing 's' only, and the singular must still match the author's exact case, so this
+                // cannot start matching ordinary prose.
+                else if (kw == null && joined.Length > 3 && joined.EndsWith("s"))
+                {
+                    string sing = joined.Substring(0, joined.Length - 1);
+                    var h2 = StatusReg.ByName(sing);
+                    if (h2 != null && sing == h2.Name) { kw = h2; span = n; }
+                }
             }
             string tok = string.Join(" ", words, i, span);
             float w = f.GetStringSize(tok, HorizontalAlignment.Left, -1, fs).X;
@@ -4223,6 +4293,32 @@ public partial class Hud : Control
             }
             else { T(_body, new Vector2(rx, yR), "— empty —", 12 * u, new Color(1, 1, 1, 0.3f)); yR += lh; }
         }
+        // HIDDEN PATHS — the routes she has actually completed this run, named and explained. These grant real
+        // mechanics now rather than stat bundles, so without this the player has no page anywhere that says what the
+        // path she found actually DID. Attributed by name, in the same gold the tree traces the path with.
+        {
+            var rts = Perks.Routes(p.WitchIndex);
+            int done = 0; for (int ri = 0; ri < rts.Length; ri++) if (p.RouteDone(ri)) done++;
+            yR += lh * 0.6f;
+            yR = Sec(rx, yR, $"HIDDEN PATHS   {done}/{rts.Length}");
+            if (done == 0) { T(_body, new Vector2(rx, yR), "— none found —", 12 * u, new Color(1, 1, 1, 0.3f)); yR += lh; }
+            for (int ri = 0; ri < rts.Length; ri++)
+            {
+                if (!p.RouteDone(ri)) continue;
+                T(_body, new Vector2(rx, yR), rts[ri].Name, 12 * u, Gold, HorizontalAlignment.Left, -1, o1);
+                yR += lh * 0.72f;
+                // WRAPPED, not clipped. These descriptions were sized against the PERK PANEL's ~50-character limit,
+                // but this column is narrower — every one of them lost its tail ("every hit Ble…", "and a fre…").
+                // DrawMultilineString wraps instead of truncating, so the sentence survives at whatever width.
+                float dw = colW - 12 * u; int ds = Mathf.RoundToInt(10.5f * u);
+                float tw = _body.GetStringSize(rts[ri].Desc, HorizontalAlignment.Left, -1, ds).X;
+                int dl = Mathf.Max(1, Mathf.CeilToInt(tw / Mathf.Max(1f, dw)));
+                DrawMultilineString(_body, new Vector2(rx + 10 * u, yR), rts[ri].Desc, HorizontalAlignment.Left,
+                                    dw, ds, dl + 1, new Color(0.78f, 0.76f, 0.86f));
+                yR += lh * 0.62f * dl + lh * 0.30f;
+            }
+        }
+
         yR += lh * 0.6f;
         yR = Sec(rx, yR, $"MINOR CANTRIPS   {p.Minors.Count}");
         if (p.Minors.Count == 0) { T(_body, new Vector2(rx, yR), "— none —", 12 * u, new Color(1, 1, 1, 0.3f)); yR += lh; }
