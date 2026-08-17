@@ -1,4 +1,4 @@
-using Godot;
+﻿using Godot;
 using System;
 using System.Collections.Generic;
 
@@ -78,8 +78,10 @@ public static class AbilityUpg
         [ModType.Implosion] = new[] { new Path("Rend", "+grind dps"), new Path("Event Horizon", "+radius"), new Path("Sustained", "+vortex duration"), new Path("Crush", "a heavier opening hit", true), new Path("Singularity", "pulls harder, ends in a burst", true) },
         [ModType.Whirlwind] = new[] { new Path("Shred", "+grind dps"), new Path("Funnel", "+radius"), new Path("Enduring", "+duration"), new Path("Launch Pad", "higher launch + it deals damage", true), new Path("Roaming Twister", "wanders toward foes", true) },
         // (DOOM kit) betray · spread · focus. None of them detonate — only the charged release does that.
-        [ModType.Turncoat] = new[] { new Path("Barbs", "+Doom banked on both"), new Path("Wide Pin", "+reach for its victim"), new Path("Deep Pin", "+how long it fights for you"), new Path("Crossed Pins", "the betrayal lasts longer", true), new Path("Pincushion", "whoever it hits turns too", true) },
-        [ModType.Fray]     = new[] { new Path("Copy", "+share of the bank passed on"), new Path("Reach", "+radius"), new Path("Spread", "+foes it reaches"), new Path("Wildfire", "+foes again", true), new Path("Snarl", "the snapping threads root what they touch", true) },
+        // Turncoat/Fray have NO rows on purpose — AbilityUpg.IsMod/IsFin gate every roll on ContainsKey, so a
+        // missing row is what makes a retired ability unobtainable.
+        [ModType.Pincushion] = new[] { new Path("Barbs", "+Doom each pin banks"), new Path("Spread", "+circle radius"), new Path("Volley", "+pins in the drop"), new Path("Hailstorm", "+3 more pins", true), new Path("Reckoning", "pins hold what they pierce, and the last one sets the whole circle off", true) },
+        [ModType.DustDevil]  = new[] { new Path("Grit", "+Doom banked per second"), new Path("Sprawl", "+circle radius"), new Path("Standing", "+how long it stands"), new Path("Updraft", "a wider eye that throws harder", true), new Path("Reap", "it drags at the outer band, then collapses onto every bank inside", true) },
         [ModType.Effigy]   = new[] { new Path("Sympathy", "+share of your damage banked on it"), new Path("Nail", "+opening Doom"), new Path("Binding", "+duration"), new Path("Bloodline", "+share again", true), new Path("Reckoning", "when the effigy ends, everything banked on it goes off", true) },
         [ModType.ArcStorm]    = new[] { new Path("Voltage", "+per-bolt damage"), new Path("Arc", "+jump count"), new Path("Conductance", "+fork range"), new Path("Overcharge", "+1 chain jump", true), new Path("Chain Reaction", "struck foes are conduit-marked & take amplified damage", true) },
         [ModType.ArcaneVortex] = new[] { new Path("Maelstrom", "+grind dps"), new Path("Expanse", "+radius"), new Path("Drag", "+slow strength"), new Path("Singularity", "the vortex pulls foes inward", true), new Path("Unstable Core", "collapses into a nova when it ends", true) },
@@ -116,7 +118,11 @@ public static class AbilityUpg
         // (DOOM kit) all three ADD Doom rather than spending it — the charged release is the only thing that sets it off.
         [FinType.DanseMacabre] = new[] { new Path("Fervor", "+Doom applied & +damage their blows bank"), new Path("Ballroom", "+radius"), new Path("Tempo", "+how long they fight each other"), new Path("Encore", "the dance lasts longer and spreads", true), new Path("Grand Finale", "when the music stops, every surviving dancer's Doom goes off at once", true) },
         [FinType.Rout]         = new[] { new Path("Terror", "+flee duration"), new Path("Stampede", "+radius"), new Path("Trample", "+Doom applied"), new Path("Contagious Panic", "+flee duration again — the panic spreads", true), new Path("Scattered", "fleeing foes lose you entirely, not just their nerve", true) },
-        [FinType.CurtainCall]  = new[] { new Path("Obeisance", "+Doom applied"), new Path("Stage", "+reach & arc"), new Path("Held", "+kneel duration"), new Path("Exposed", "kneeling foes eat an automatic crit", true), new Path("Last Rites", "the cone DETONATES every bank it touches instead of feeding them", true) },
+        // (REWORK) These read against the ORB, not the retired cone. Every one of them is wired in FinCortege:
+        // Obeisance→Budget, Stage→AreaMul, Held→Life, Exposed→Budget again (a flat +25%/stack), Last Rites→LastRites.
+        // (RENAMED with the ability) Obeisance and Held were both bows/kneels — flavour from the retired cone. Tithe /
+        // Shroud / Vigil / Surfeit are funerary and describe the orb. Last Rites was already right and is untouched.
+        [FinType.Cortege]  = new[] { new Path("Tithe", "+Doom in the orb's pool"), new Path("Shroud", "+orb size — a wider body and wider seeding bands"), new Path("Vigil", "+how long the orb drifts before it fades"), new Path("Surfeit", "+25% to the pool it carries", true), new Path("Last Rites", "the orb sets off the Doom on everything it passes the instant it seeds it, splash and all", true) },
         [FinType.Swarm]       = new[] { new Path("Spellbite", "+bolt damage"), new Path("Coven", "+bolt count"), new Path("Tracking", "sharper homing"), new Path("Conduit Swarm", "bolts leave conduit marks", true), new Path("Living Current", "bolts arc to another foe on hit", true) },
         [FinType.Volley]      = new[] { new Path("Volley", "+bolt damage"), new Path("Salvo", "+bolt count"), new Path("Velocity", "+bolt speed"), new Path("Seeking", "the bolts gain homing", true), new Path("Barrage", "+1 delayed volley", true) },
         // NOTE: Overcharge is a FLAT crit bonus, not a ramp — Arcane Torrent is one instantaneous sweep, not a channel.
@@ -521,6 +527,53 @@ public static class UpgradePool
         }
         return l;
     }
+    // (CROSS-WITCH) "+N% <element> damage" for an element she is CARRYING but was not born with.
+    //
+    // One def per element, each hidden unless she owns that element through a finisher / modifier / cantrip AND it
+    // is not her native one — her own element is already served by the witch ladder, and offering both would put two
+    // cards with the same effect on one screen. NOT marked Affinity: the Coven effigy probes that flag to roll "her
+    // own cards", and a Lunar witch's purple shrine should not start handing out fae flavour.
+    //
+    // These are what the per-element ElemBonus array exists for. They are deliberately WEAKER per card than the
+    // native ladder's opener (4% vs 6%): her primary and secondary always deal her native element, so native
+    // scaling already pays out on more of her damage — this keeps a second element a real branch without making
+    // abandoning her own kit correct.
+    // ONE DEF PER ELEMENT, and deliberately so after trying the alternative.
+    //
+    // A single def that PICKED among her carried elements looked tidier and avoided nine usually-Hidden defs, but it
+    // had to randomise inside `Make(...)` — and `Make` is called by the affinity/Coven probes and by `DebugPool()`,
+    // which is meant to be a stable audit surface. That made the pool non-deterministic and pulled from the global
+    // engine RNG instead of the seeded `rng` every other card decision uses. It also inverted supply: one def gives
+    // the family a flat share, so the MORE elements she carried the rarer any specific one became.
+    //
+    // Per-element defs cost a small drift in the rarity mix (the roll loop re-rolls rarity on a rejection, so a
+    // family that only exists at Com/Unc/Rare and is usually hidden nudges accepted picks upward). That drift is the
+    // same kind the roll comments already document, it is bounded, and it is worth paying for determinism.
+    //
+    // ComUncRare matches the native ladder's RANGE. An earlier version used UncRareEpic, which made "deliberately
+    // weaker" false where it counts: 4%xEpic reaches 15.2% against the ladder's 15.0% best, on a tier the ladder
+    // cannot reach at all. Same range + a smaller coefficient (4% vs 6%) is strictly weaker at every rarity — for a
+    // witch whose primary still deals her native element, which is every witch unless the attune vendor is revived.
+    private static List<UpgradeDef> CarriedElementDefs()
+    {
+        var l = new List<UpgradeDef>();
+        foreach (DamageType dt in System.Enum.GetValues(typeof(DamageType)))
+        {
+            if (dt == DamageType.Physical) continue;   // not an element anything scales
+            var d = dt;                                // capture per iteration
+            string el = DamageTypes.Name(d).ToLower();
+            l.Add(Def(ComUncRare, (r, m) =>
+            {
+                var pl = Game.I?.Player;
+                if (pl == null || pl.WitchDamage == d || !pl.OwnsElement(d)) return new UpgradeCard { Rarity = r, Hidden = true };
+                // One decimal, matching Witchfire. RoundToInt showed "+7%" for an applied 6.8% at Uncommon — a lie in
+                // the very family the Witchfire nerf is measured against.
+                return Card(r, $"Borrowed {DamageTypes.Name(d)}", $"+{(4 * m):0.#}% {el} damage — the {el} magic you carry answers to you",
+                            p => p.AddElemBonus(d, 0.04f * m));
+            }));
+        }
+        return l;
+    }
     private static UpgradeCard AttuneCard(Rarity r, int slot, string t, string d) => new UpgradeCard { Rarity = r, Title = t, Desc = d, AttuneSlot = slot };
     private static UpgradeDef Def(Rarity[] rars, Func<Rarity, float, UpgradeCard> make) => new UpgradeDef { Rars = rars, Make = make };
 
@@ -560,7 +613,13 @@ public static class UpgradePool
         _defs = new List<UpgradeDef>
         {
             // ---- core stats ----
-            Def(AllR,  (r,m)=>Card(r,"Witchfire",       $"+{Mathf.RoundToInt(6*m)}% spell damage",        p=>p.S.Atk *= 1+0.06f*m)),
+            // 6% -> 3.5%. Witchfire multiplies S.Atk, so it buffs EVERY source she has — at 6% it matched the witch
+            // ladder's own best element card while being strictly broader, which made committing to an element a
+            // trap. It stays the safe pick for a scattered build; it is no longer the correct one for a focused one.
+            // ONE DECIMAL, not RoundToInt: at Common 3.5 rounds to "+4%" while applying 3.5%, and "+4%" is also
+            // exactly what a Common Borrowed <element> card shows — so the nerf became invisible at the only tier
+            // where the two families sit side by side.
+            Def(AllR,  (r,m)=>Card(r,"Witchfire",       $"+{(3.5f*m):0.#}% spell damage",                p=>p.S.Atk *= 1+0.035f*m)),
             Def(AllR,  (r,m)=>CapCard(r,s=>s.Speed,StatCap.Speed,s=>s.Speed*0.03f*m,"Quicksilver",     $"+{Mathf.RoundToInt(3*m)}% movement speed",      p=>p.S.Speed = StatCap.Speed.Add(p.S.Speed, p.S.Speed*0.03f*m))),
             Def(AllR,  (r,m)=>Card(r,"Hex Tempo",       $"{Mathf.RoundToInt(4.5f*m)}% faster casting",       p=>p.S.FireCd *= 1-Mathf.Min(0.45f,0.045f*m))),
             Def(AllR,  (r,m)=>CapCard(r,s=>s.ProjSpeed,StatCap.ProjSpeed,s=>s.ProjSpeed*0.08f*m,"Swift Conjury",   $"+{Mathf.RoundToInt(8*m)}% projectile speed",       p=>p.S.ProjSpeed = StatCap.ProjSpeed.Add(p.S.ProjSpeed, p.S.ProjSpeed*0.08f*m))),
@@ -604,6 +663,7 @@ public static class UpgradePool
             // upgrade tree, so every roll path (which gates on AbilityUpg.IsFin) already skipped these defs. Witch's Hollow
             // was still reachable via the scroll vendor and arrived permanently un-upgradable; that hole is closed in
             // Game.BuildScrollOffer. Their FinType cases in Player.ExecuteFinisher stay for save/state compat.
+            Def(UncRareEpic,(r,m)=>FinCard(r,FinType.HarvestMoon, r==Rarity.Uncommon?7:(r==Rarity.Rare?6:5), 0.9f+m*0.22f, "loose a slow flat crescent that pierces and Slows, then orbits and scythes where it stops — press again to blink to it")),   // (NEW Lunar, replaces the retired Crescendo)
             Def(UncRareEpic,(r,m)=>FinCard(r,FinType.LunarNova, r==Rarity.Uncommon?7:(r==Rarity.Rare?6:5), 0.9f+m*0.22f, "erupt a Lunar nova + slow")),      // (NEW Lunar)
             Def(UncRareEpic,(r,m)=>FinCard(r,FinType.CrescentStorm, r==Rarity.Uncommon?7:(r==Rarity.Rare?6:5), 0.9f+m*0.22f, "loose homing crescent blades")),   // (NEW Lunar)
             Def(LegP,       (r,m)=>{ var pl=Game.I?.Player; if (pl!=null && pl.S.FinSlots>=5) return new UpgradeCard { Rarity=r, Hidden=true }; return Card(r,"Coven Bond",  "+1 finisher slot (max 5)",                        p=>{ if(p.S.FinSlots<5) p.S.FinSlots++; }); }),
@@ -729,8 +789,9 @@ public static class UpgradePool
             Def(UncRareEpic,(r,m)=>ModCard(r,ModType.FrostNova,  m, $"burst a frost nova: damage, +{(1f+0.5f*m):0.0} freeze stacks & a slow around the impact")),   // (NEW Frost)
             Def(UncRareEpic,(r,m)=>ModCard(r,ModType.Spore,      m, $"release a spore cloud ({Mathf.RoundToInt(6+m)}-unit) that poisons foes for ~4s")),   // (NEW Nature)
             // (DOOM kit) witch-agnostic: each banks its own Doom, which detonates on the fuse for anyone who isn't her.
-            Def(ComUncRare, (r,m)=>ModCard(r,ModType.Turncoat, m, "turn the foe you hit — it attacks the nearest enemy once, with its own attack")),
-            Def(UncRareEpic,(r,m)=>ModCard(r,ModType.Fray,     m, $"snap the threads: copy half the struck foe's Doom onto everything within {Mathf.RoundToInt(6f+m)} units")),
+            // (REPLACED) Turncoat and Fray are retired — their Defs are gone, so no roll path can offer them.
+            Def(ComUncRare, (r,m)=>ModCard(r,ModType.Pincushion, m, $"giant voodoo pins rain into a {Mathf.RoundToInt(7f+m)}u circle at an angle — each foe pierced makes the next pin bank more Doom, and every pin crits on its own")),
+            Def(UncRareEpic,(r,m)=>ModCard(r,ModType.DustDevil,  m, $"kick up a stationary violet dust devil ({Mathf.RoundToInt(8f+m)}u) — it banks Doom across the circle and flings whatever enters its eye")),
             Def(UncRareEpic,(r,m)=>ModCard(r,ModType.Effigy,   m, "nail your doll to the foe you hit — a share of all damage you deal elsewhere is banked on it")),
             Def(RareP,      (r,m)=>ModCard(r,ModType.Moonfall,   m, $"call down a Lunar nova ({Mathf.RoundToInt(6.5f+m)}-unit) — can crit & briefly slows")),   // (NEW Lunar)
             // ---- holy finishers ----
@@ -753,9 +814,9 @@ public static class UpgradePool
             // --- Curse finishers (NEW) — universal, but they lean into the curse fantasy ---
             // (DOOM kit) witch-agnostic like every finisher: each applies its own Doom, so a non-Forsaken build still
             // gets bombs going off on the fuse without owning her channel.
-            Def(ComUncRare, (r,m)=>FinCard(r,FinType.DanseMacabre, r==Rarity.Common?8:(r==Rarity.Uncommon?7:6), 0.9f+m*0.22f, "aimed: doom the area, then the doomed turn on each other")),
-            Def(ComUnc,     (r,m)=>FinCard(r,FinType.Rout,         r==Rarity.Common?8:6, 0.9f+m*0.22f, "doom everything around you and send it fleeing — buy yourself room")),
-            Def(UncRareEpic,(r,m)=>FinCard(r,FinType.CurtainCall,  r==Rarity.Uncommon?7:(r==Rarity.Rare?6:5), 0.9f+m*0.24f, "a cone of dread: the heaviest Doom load, and the doomed kneel where they stand")),
+            Def(ComUncRare, (r,m)=>FinCard(r,FinType.DanseMacabre, r==Rarity.Common?8:(r==Rarity.Uncommon?7:6), 0.9f+m*0.22f, "aimed: Doom the area, then the Doomed turn on each other")),
+            Def(ComUnc,     (r,m)=>FinCard(r,FinType.Rout,         r==Rarity.Common?8:6, 0.9f+m*0.22f, "Doom everything around you and send it fleeing — buy yourself room")),
+            Def(UncRareEpic,(r,m)=>FinCard(r,FinType.Cortege,  r==Rarity.Uncommon?7:(r==Rarity.Rare?6:5), 0.9f+m*0.24f, "roll out a slow orb of hex energy — it pierces everything, Slows what it touches, and seeds Doom from its pool as it passes")),
             // --- Ember finishers (NEW) — universal, the fire fantasy; each spans the whole rarity hierarchy ---
             Def(AllR, (r,m)=>FinCard(r,FinType.FireWall,    r==Rarity.Common?8:(r==Rarity.Uncommon?7:(r==Rarity.Rare?6:(r==Rarity.Epic?5:4))), 0.9f+m*0.22f, "raise a ring of fire that eats incoming enemy projectiles and burns foes standing in it")),
             Def(AllR, (r,m)=>FinCard(r,FinType.Fireball,    r==Rarity.Common?8:(r==Rarity.Uncommon?7:(r==Rarity.Rare?6:(r==Rarity.Epic?5:4))), 0.9f+m*0.22f, "hurl a fireball at your cursor — a heavy direct hit plus a medium blast on impact")),
@@ -784,6 +845,7 @@ public static class UpgradePool
             // ---- cantrips (minor passive auto-finishers) are appended below, one def PER CANTRIP ----
         };
         _defs.AddRange(MinorDefs());     // (CANTRIPS) 18 discrete defs, each pinned to its own rarity
+        _defs.AddRange(CarriedElementDefs());   // (CROSS-WITCH) "+N% <element> damage" for elements she CARRIES
         // (EFFIGY) THE GOLD SHRINE IS THE CANTRIP SHRINE. Fortune's theme held exactly two cards — "Keen Eye" and
         // "Black Cat" — so a pick-3 there could only ever be those two at different rarities, the thinnest shrine in
         // the game. Every cantrip joins the theme, and because RollEffigy rolls a RARITY first and then filters, the
@@ -808,12 +870,16 @@ public static class UpgradePool
         var l = new List<UpgradeDef>();
         void Witch(Func<Player, bool> w, string el, string n1, string n2, string n3, Func<float, string> sigDesc, Action<Player, float> sig)
         {
-            // These say "<element> damage" and now MEAN it: ElementBonus multiplies only damage of the witch's own type,
-            // applied at Enemy.Hurt so it reaches primary, secondary, finishers, mods and auto-finishers alike. They used
-            // to raise S.Atk, which is global — the label was a lie, and an off-element finisher got the buff too.
-            l.Add(WCard(w, n1, m => $"+{Mathf.RoundToInt(6 * m)}% {el} damage", (p, m) => p.ElementBonus += 0.06f * m));
-            l.Add(WCard(w, n2, m => $"+{Mathf.RoundToInt(4 * m)}% {el} damage & +{Mathf.RoundToInt(2 * m)}% crit", (p, m) => { p.ElementBonus += 0.04f * m; p.S.CritChance += 0.02f * m; }));
-            l.Add(WCard(w, n3, m => $"+{Mathf.RoundToInt(4 * m)}% {el} damage & {sigDesc(m)}", (p, m) => { p.ElementBonus += 0.04f * m; sig(p, m); }));
+            // These say "<element> damage" and MEAN it: they feed the witch's own slot in the per-element ElemBonus
+            // array, which rides CasterProfile to whichever machine resolves the damage. They used to raise S.Atk,
+            // which is global — the label was a lie, and an off-element finisher got the buff too.
+            // These write HER OWN element's slot. Identical behaviour to the old single scalar — the ladder is still
+            // native-only, and the Coven effigy still probes these by Affinity. Off-element investment is a separate
+            // set of cards (see the cross-witch element block in Build), deliberately kept apart so a witch's own
+            // ladder cannot start surfacing somebody else's flavour names.
+            l.Add(WCard(w, n1, m => $"+{Mathf.RoundToInt(6 * m)}% {el} damage", (p, m) => p.AddElemBonus(p.WitchDamage, 0.06f * m)));
+            l.Add(WCard(w, n2, m => $"+{Mathf.RoundToInt(4 * m)}% {el} damage & +{Mathf.RoundToInt(2 * m)}% crit", (p, m) => { p.AddElemBonus(p.WitchDamage, 0.04f * m); p.S.CritChance += 0.02f * m; }));
+            l.Add(WCard(w, n3, m => $"+{Mathf.RoundToInt(4 * m)}% {el} damage & {sigDesc(m)}", (p, m) => { p.AddElemBonus(p.WitchDamage, 0.04f * m); sig(p, m); }));
         }
         void Hp(Player p, float m) { p.S.MaxHp *= 1 + 0.06f * m; p.Hp = Mathf.Min(p.S.MaxHp, p.Hp + p.S.MaxHp * 0.06f * m); }
         void Area(Player p, float m) => p.S.SpellArea *= 1 + 0.05f * m;

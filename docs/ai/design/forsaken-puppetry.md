@@ -114,7 +114,7 @@ Three distinct verbs: chaos, control, payoff. None is a nova centred on you.
 |---|---|---|---|---|---|
 | **Danse Macabre** | Tempo — +duration | Ballroom — +radius | Fervor — +damage of their swings | **Encore** — a dancer that dies pulls the nearest foe into the dance | **Grand Finale** — when the music stops every survivor lands one maximum-force blow |
 | **Death March** | Conscription — +foes marched | Forced March — +march speed & range | Trampling — +damage on arrival | **Pallbearers** — marchers trample everything on the route | **Mass Grave** — the destination becomes a pit that strings anything entering |
-| **Cut the Strings** | Severance — +damage per string | Wide Cut — +foes affected | Deadfall — +damage to what they land on | **Puppet's Rest** — each collapse throws strings to the nearest foe | **Curtain Call** — the fallen rise briefly as husks and keep fighting for you |
+| **Cut the Strings** | Severance — +damage per string | Wide Cut — +foes affected | Deadfall — +damage to what they land on | **Puppet's Rest** — each collapse throws strings to the nearest foe | **Cortège** — the fallen rise briefly as husks and keep fighting for you |
 
 **Mods**
 

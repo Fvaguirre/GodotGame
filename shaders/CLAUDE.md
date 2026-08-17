@@ -9,6 +9,9 @@ Durable conventions only. Art intent: `SHADER_DIRECTION.md`; overall look: `VISU
   needs a higher `render_priority` (transparent water sorts otherwise).
 - Instanced props sample baked albedo/normal via `prop_instanced.gdshader` + per-instance jitter — keep
   that path for scattered repeats (`PropField`).
+- Reusing a bought VFX-pack effect on different geometry (e.g. tornado → sphere): read the pack's
+  `.tscn` + `VisualShader` `.tres` for the recipe and rebuild it — do NOT instance the scene, which
+  drags its authored shape along. Procedure and traps: `docs/ai/architecture/vfx-pack-remap.md`.
 - Any shader change is a **visual** change → validate with a scenario and inspect adversarially
   (`docs/ai/architecture/ai-test-harness.md` + `VISUAL_VALIDATION.md`). A compile is not validation.
 - When a mesh's local axes are unknown, don't guess — use an RGB axis gizmo or an in-engine poser.

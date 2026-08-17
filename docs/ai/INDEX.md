@@ -13,6 +13,7 @@ Read **only** the row(s) that match your task. Don't pre-load everything.
 | Status effects / buffs / debuffs / CC | `architecture/status-effects.md` (full inventory + merge/MP/immunity rules) |
 | Visual / model / material / lighting work | `VISUAL_DIRECTION.md`, then `VISUAL_VALIDATION.md` (inspect adversarially) |
 | Shaders / VFX | `SHADER_DIRECTION.md`; `shaders/CLAUDE.md` |
+| Reusing a bought VFX-pack effect on new geometry | `architecture/vfx-pack-remap.md` |
 | Animation (cast/locomotion/procedural) | `ANIMATION_DIRECTION.md`, `WITCH_CAST_ANIMS.md` |
 | Character models / Mixamo / silhouettes | `MODEL_DIRECTION.md`, `MODEL_BRIEFS.md` |
 | Spell / impact VFX | `SPELL_OR_SPELL_IMPACT_DIRECTION.md` |

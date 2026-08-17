@@ -351,6 +351,42 @@ void fragment(){
         if (!on) _spectralOrig.Clear();
     }
 
+    // PHASE WALKER — the Arcane route's "not really here" state, wearing the same energy-outline look the Fae
+    // Glamour illusions use (FloatingAvatar.MakeIllusion), tinted arcane instead of fae.
+    //
+    // This is the third-person/ally view. In FIRST person nothing is drawn at all: the old shell was a sphere around
+    // her, so her own camera sat inside it and rendered a flat violet wash with a hard straight edge across the
+    // screen. An outline ON THE MODEL has no such problem — there is no model in front of her own eyes.
+    private StandardMaterial3D _phaseMat;
+    private readonly System.Collections.Generic.Dictionary<MeshInstance3D, Material> _phaseOrig = new();
+    public void SetPhased(bool on, Color col)
+    {
+        _phaseMat ??= new StandardMaterial3D {
+            AlbedoColor = new Color(col.R, col.G, col.B, 0.30f),
+            EmissionEnabled = true, Emission = col, EmissionEnergyMultiplier = 0.9f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            DisableReceiveShadows = true,
+            RimEnabled = true, Rim = 1f, RimTint = 0.6f,   // the RIM is what reads as an energy outline
+            RenderPriority = 4,
+        };
+        void Walk(Node n)
+        {
+            foreach (var ch in n.GetChildren())
+            {
+                if (ch is MeshInstance3D mi)
+                {
+                    if (on) { if (!_phaseOrig.ContainsKey(mi)) _phaseOrig[mi] = mi.MaterialOverride; mi.MaterialOverride = _phaseMat; }
+                    else if (_phaseOrig.TryGetValue(mi, out var om)) mi.MaterialOverride = om;
+                }
+                Walk(ch);
+            }
+        }
+        Walk(this);
+        if (!on) _phaseOrig.Clear();
+    }
+
     public void Collapse(bool down)
     {
         if (_root != null) _root.RotationDegrees = down ? new Vector3(82, 0, 0) : Vector3.Zero;

@@ -1,15 +1,15 @@
-using Godot;
+﻿using Godot;
 
 // Finisher.cs — FinType enum + FinMeta display metadata for spell-combo finishers. A finisher fires
 // automatically every Nth combo cast and is WITCH-AGNOSTIC (any witch can equip any finisher).
 // Granted by a FinCard (Upgrade.cs), equipped via Player.EquipFinisher, and EXECUTED in the big
 // switch in Player.ExecuteFinisher (each case calls a Fin* method + an arm pose). To add one:
 // extend this enum + FinMeta, add the execution case in Player, add a FinCard Def in UpgradePool.
-// RETIRED / UNOBTAINABLE members: Fullmod ("Witching Hour") and HexField ("Witch's Hollow"). Both survive here and in
+// RETIRED / UNOBTAINABLE members: Fullmod ("Witching Hour"), HexField ("Witch's Hollow") and Crescendo. Both survive here and in
 // Player.ExecuteFinisher ONLY for save/state compatibility — no roll path, vendor or card can grant either one. Treat
 // any code they touch as dead when reasoning about balance: e.g. FinFull is the sole remaining reader of S.Pierce
 // outside the bolt witches, and it can never actually fire.
-public enum FinType { Wave, Beam, Volley, Fullmod, Heal, Root, Swarm, HexField, Crescendo, Halo, Lance, BloodNova, CrimsonRush, BloodCurse, PoisonField, SeedMine, ThornSkin, Updraft, WindRush, WindSlice, IceSpike, FrostVault, FrostWalls, SoulReap, HexChains, DoomSigil, FireWall, Fireball, EmberFervor, LunarNova, CrescentStorm, ArcaneBlink, ArcaneBlast, DanseMacabre, Rout, CurtainCall, FaeSkip, FairyRing, WispRoad }   // ArcaneBlink/ArcaneBlast = Arcane; DanseMacabre/Rout/CurtainCall = the Doom kit; FaeSkip/FairyRing/WispRoad = the FAE school. APPEND ONLY — these are serialized by value.
+public enum FinType { Wave, Beam, Volley, Fullmod, Heal, Root, Swarm, HexField, Crescendo, Halo, Lance, BloodNova, CrimsonRush, BloodCurse, PoisonField, SeedMine, ThornSkin, Updraft, WindRush, WindSlice, IceSpike, FrostVault, FrostWalls, SoulReap, HexChains, DoomSigil, FireWall, Fireball, EmberFervor, LunarNova, CrescentStorm, ArcaneBlink, ArcaneBlast, DanseMacabre, Rout, Cortege, FaeSkip, FairyRing, WispRoad, HarvestMoon }   // ArcaneBlink/ArcaneBlast = Arcane; DanseMacabre/Rout/Cortege = the Doom kit; FaeSkip/FairyRing/WispRoad = the FAE school. APPEND ONLY — these are serialized by value.
 
 public static class FinMeta
 {
@@ -22,7 +22,7 @@ public static class FinMeta
         FinType.Root => "Snare Verse",
         FinType.Swarm => "Coven Swarm",
         FinType.HexField => "Witch's Hollow",
-        FinType.Crescendo => "Crescendo",
+        FinType.Crescendo => "Crescendo",   // RETIRED — the only PASSIVE finisher, never converted to the upgrade tree, so no path row and no card Def exist and no roll path can grant it. Replaced in the Lunar kit by Harvest Moon. Kept for save/state compat only.
         FinType.Halo => "Radiant Halo",
         FinType.Lance => "Heaven's Lances",
         FinType.BloodNova => "Blood Nova",
@@ -49,10 +49,11 @@ public static class FinMeta
         FinType.ArcaneBlast => "Arcane Torrent",
         FinType.DanseMacabre => "Danse Macabre",
         FinType.Rout => "Rout",
-        FinType.CurtainCall => "Curtain Call",
+        FinType.Cortege => "Cortège",   // (RENAMED) was "Curtain Call" — the theatre name described the retired cone, where the doomed kneeling WAS the bow. A cortège is a funeral procession that moves slowly through a crowd, which is the orb's actual behaviour.
         FinType.FaeSkip => "Fae Skip",
         FinType.FairyRing => "Fairy Ring",
         FinType.WispRoad => "Wisp Road",
+        FinType.HarvestMoon => "Harvest Moon",
         _ => "?" };
 
     public static bool Passive(FinType t) => t == FinType.Crescendo;   // no key-press, but still occupies a slot
@@ -67,7 +68,7 @@ public static class FinMeta
         FinType.Root => "Roots every nearby enemy in place and deals a burst of Nature damage.",
         FinType.Swarm => "Summons a swarm of homing spectral bolts that chase down foes.",
         FinType.HexField => "Opens a cursed hollow that damages and weakens enemies standing in it.",
-        FinType.Crescendo => "Passive: every Nth combo cast erupts on its own for bonus lunar damage.",
+        FinType.Crescendo => "Passive: every Nth combo cast erupts on its own for bonus lunar damage.",   // (RETIRED — unobtainable, see FinMeta.Name)
         FinType.Halo => "A radiant nova that sears nearby foes, heals you, and blesses you.",
         FinType.Lance => "Calls down holy lances across a swath of ground, leaving healing light where they fall.",
         FinType.BloodNova => "A close blood detonation — strong damage and knockback; kills feed your blood.",
@@ -84,7 +85,7 @@ public static class FinMeta
         FinType.FrostWalls => "Clap two ice walls together in front of you, crushing the foes between them for a chunk of their max health.",
         FinType.SoulReap => "A reaping curse-nova that bites harder the more wounded each foe is — and siphons their souls to mend you.",
         FinType.HexChains => "Binds nearby foes in cursed chains: for a few seconds a share of ALL damage any of them takes bleeds to the rest.",
-        FinType.DoomSigil => "Brands nearby foes with a doom sigil that detonates a moment later for heavy Curse damage — the more branded, the bigger the blast.",
+        FinType.DoomSigil => "Brands nearby foes with a Doom sigil that detonates a moment later for heavy Curse damage — the more branded, the bigger the blast.",
         FinType.FireWall => "Raise a ring of fire around you for a few seconds — it eats incoming enemy projectiles (puff + crackle) and burns anything standing in it.",
         FinType.Fireball => "Hurl a fireball at your cursor — a heavy direct hit, plus a medium blast where it lands.",
         FinType.EmberFervor => "Ignite yourself: a burst of crit chance and move speed for a few seconds (both scale with rarity). Fists and feet blaze while it lasts; can't recharge until it fades.",
@@ -92,13 +93,14 @@ public static class FinMeta
         FinType.CrescentStorm => "Looses a storm of homing crescent blades that arc out and scythe through nearby foes.",
         FinType.ArcaneBlink => "Blink the way you're moving in a flash of raw arcane (reach grows with rarity, ~9→23u). An arcane rift erupts where you left AND where you land, detonating a moment later for area damage.",
         FinType.ArcaneBlast => "Unleash a wide torrent of raw arcane straight ahead — hits everything in a broad line and hurls them back.",
-        FinType.DanseMacabre => "Aimed where you're looking: everything in the area is doomed, and a FEW of them turn on whoever is nearest and beat it with their own attacks. The blows they land feed their victims' Doom. Ballroom widens it and takes one more dancer.",
+        FinType.DanseMacabre => "Aimed where you're looking: everything in the area is Doomed, and a FEW of them turn on whoever is nearest and beat it with their own attacks. The blows they land feed their victims' Doom. Ballroom widens it and takes one more dancer.",
         FinType.Rout => "Dooms everything around you and sends it fleeing in a panic. Little damage — you're buying room, and a fleeing foe detonates inside its own pack.",
-        FinType.CurtainCall => "A cone of dread: the heaviest Doom load in the kit, and doomed foes drop to their knees, held in place and taking amplified damage.",
+        FinType.Cortege => "Rolls out a slow, sightless mass of hex energy that drifts through everything in its path. It carries a POOL of Doom and spends it on whatever it passes — the closer a foe is to its heart, the more it seeds. Foes it pierces are badly Slowed, the crowd it wades into stalls it, and it ricochets off walls. It fades when the pool runs dry, so a shot lined up through a whole pack is worth several through open air.",
         FinType.FairyRing => "Calls a circle of six fae guardians to orbit you. Each one strikes a single foe and winks out, and each carries a chance to leave an instance of Wild Magic behind. They are summoned spirits, not your own — the Fae witch's court keeps orbiting alongside them, untouched.",
         // KEYWORDS: capitalised names matching StatusReg light up in card text and can be hovered for a definition.
         // Only write one where the ability really applies it — Fae Skip's ring deals Fae damage over time, which is
         // NOT the Ember "Burning" keyword, so that stays lowercase prose.
+        FinType.HarvestMoon => "Looses a single flat crescent of moonlight that drifts SLOWLY forward, cutting through everything in its path and leaving it badly Slowed. At the end of its reach it settles and orbits that spot, scything anything that steps in. While it is out the finisher key becomes its RETRIGGER: press it and you blink to the blade, and it settles around you there and then. Only one can exist at a time.",
         FinType.WispRoad => "A lantern-wisp wanders off ahead of you, laying a glowing road behind it. Wardens who run the road are Hasted and Warded, for a moment after they leave it too. Whatever the wisp brushes past pays a tithe of its own health and takes an instance of Wild Magic.",
         FinType.FaeSkip => "Skips a faelight across the ground — it passes THROUGH foes, and each of its 2 bounces leaves a fae ring that leaves enemies badly Slowed, burns them slowly, and feeds allies mana. On the last bounce everything it struck is dragged in, then a pillar of fae light erupts.",
         _ => "" };
@@ -132,7 +134,8 @@ public static class FinMeta
         FinType.DoomSigil => DamageType.Curse,
         FinType.DanseMacabre => DamageType.Curse,
         FinType.Rout => DamageType.Curse,
-        FinType.CurtainCall => DamageType.Curse,
+        FinType.Cortege => DamageType.Curse,
+        FinType.HarvestMoon => DamageType.Lunar,
         FinType.FireWall => DamageType.Ember,
         FinType.Fireball => DamageType.Ember,
         FinType.EmberFervor => DamageType.Ember,

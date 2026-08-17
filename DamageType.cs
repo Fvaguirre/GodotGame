@@ -10,6 +10,17 @@ public enum DamageType { Lunar, Arcane, Nature, Frost, Curse, Holy, Ember, Physi
 
 public static class DamageTypes
 {
+    // How many slots a per-element array needs. Computed as MAX VALUE + 1, not as the member count: the two are the
+    // same only while the enum stays contiguous, and sizing by count would silently drop the top element the day
+    // somebody gives a member an explicit value. Used by Player.ElemBonus and CasterProfile.
+    public static readonly int Count = MaxValue() + 1;
+    private static int MaxValue()
+    {
+        int mx = 0;
+        foreach (DamageType t in System.Enum.GetValues(typeof(DamageType))) if ((int)t > mx) mx = (int)t;
+        return mx;
+    }
+
     public static string Name(DamageType t) => t.ToString();
 
     public static Color Col(DamageType t) => t switch {

@@ -58,7 +58,7 @@ throughout. `forsaken_doom` scenario **passes**, 9 captures, all inspected. Noth
   (`_doomWalking`/`_doomWalkPayload`/`ReleaseDoomWalk`, `DoomWalkerCap`, released in `_ExitTree`),
   `Die()` interception, `HitTarget`'s `_tgtIsEnemy` branch.
 - `Player.cs` — `DoomFocus`/`FocusMax`/`DoomRate`/`DoomPower`/`DoomSpreadRadius`/`DoomSpreadMul()`,
-  `BeamOrigin()`, `UpdateCurseBeam`, `FireVoodooCrush`, `FinDanseMacabre`/`FinRout`/`FinCurtainCall`,
+  `BeamOrigin()`, `UpdateCurseBeam`, `FireVoodooCrush`, `FinDanseMacabre`/`FinRout`/`FinCortege`,
   `ReticlePoint`/`NearestFoeTo`, Turncoat/Fray/Effigy in `ApplyChargedMods`, `EffigyTgt` + its feed hook
   inside `Enemy.Hurt`, `UpdateHexCircle`, the `"flame"` arm pose, `TestFireFinisher`/`LookAtForTest`.
 - `EnemyBolt.cs` — `HitsEnemies`/`OwnerPeer`/`Shooter`. **`OwnerPeer`, not `Owner`** (collides with

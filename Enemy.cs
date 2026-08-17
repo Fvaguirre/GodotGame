@@ -1,4 +1,4 @@
-using Godot;
+﻿using Godot;
 
 // Enemy.cs — every enemy in the game. Configure(type, wave) is the STAT TABLE (a switch on the type
 // string setting MaxHp/Speed/Dmg/Score/Radius/Col/_behav + specials) and where HP/damage scaling is
@@ -1055,8 +1055,45 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
     public const int DoomMaxGen = 2;
     public const float DoomSplashFrac = 0.25f;
     public const float DoomSplashRadius = 5f;
-    public float DoomBank = 0f;
-    public float DoomT = 0f;
+    // (DOOM) EACH APPLICATION CARRIES ITS OWN FUSE. It used to be one bank with one timer that every application
+    // refreshed, which had a consequence the old comment stated outright: "a foe she's actively feeding never goes
+    // off on its own". Beaming a target postponed its detonation indefinitely, so her sustained damage was hostage
+    // to her stopping. Now the early portions pop while she is still feeding, and the channel reads as a stream.
+    //
+    // BUCKETED, not literally per-application. Her beam calls AddDoom EVERY FRAME and the herald aura four times a
+    // second — one entry per call would be ~60 live timers per beamed foe. Applications landing inside BucketWindow
+    // of each other merge into the newest bucket instead, which is invisible in play (a 0.25s difference in when a
+    // sliver pops) and bounds the list.
+    public struct DoomBit
+    {
+        public float Amt;         // how much this bit banks
+        public float T;           // …and how long until it goes off
+        public long Owner;        // who gets the kill/souls when it does
+        public int Gen;           // chain depth, so a splash-fed bit cannot restart the chain
+        public bool Crit;         // carried so a deferred detonation does not silently lose its crit
+        public float SpreadMul;   // …nor the ult-tier area multiplier it was fired with
+        public float SplashBonus; // the APPLIER's Sympathy/Grim Chorus share…
+        public float SpreadR;     // …and their blast reach, so two casters' bits detonate with their own numbers
+    }
+    private readonly System.Collections.Generic.List<DoomBit> _doomBits = new();
+    private const float BucketWindow = 0.25f;
+    // MUST exceed DoomFuse / BucketWindow (5 / 0.25 = 20) or the ceiling is not a safety net — it is a path taken on
+    // every sustained channel. At 12 a 60fps beam filled the list by t=3.0s and then folded the remaining 2 seconds
+    // of the cast into ONE bucket 9x the size of the others, detonating long after she stopped: precisely the
+    // late-arriving lump this rework exists to delete, reintroduced mid-channel.
+    private const int MaxDoomBits = 24;
+    // The TOTAL still reads as one number everywhere else in the game — every consumer (Fray, Effigy, the HUD pip,
+    // Hexer's inheritance, the lethal check) asked for `DoomBank` and still can.
+    public float DoomBank
+    {
+        get { float s = 0f; for (int i = 0; i < _doomBits.Count; i++) s += _doomBits[i].Amt; return s; }
+    }
+    // Time until the NEXT bit pops — what the fuse readout means now that there can be several.
+    public float DoomT
+    {
+        get { float t = float.MaxValue; for (int i = 0; i < _doomBits.Count; i++) if (_doomBits[i].T < t) t = _doomBits[i].T; return t == float.MaxValue ? 0f : t; }
+    }
+    public int DoomBitCount => _doomBits.Count;   // (HARNESS) the bucketing is the part that can silently run away
     private int _doomGen = 0;
     private long _doomOwner = 0;                     // peer credited with the detonation's damage, kills and souls
     private bool _doomGuard = false;                 // a detonation's own damage must never re-enter the detonation
@@ -1254,7 +1291,7 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
     public bool IsMiniboss => _type == "miniboss";   // (HAUNT BREAK) an authored fight — the storm collapse must never delete one
     public string TypeName => _type;                 // (OBJECTIVE) "defeat 5 casters" needs to know what it just killed
     public bool ShowsPuppetRig => _puppetRig != null;   // (HARNESS) the marionette strands can silently fail to build
-    public void ClearDoomForTest() { DoomBank = 0f; DoomT = 0f; }   // (HARNESS) reset between coverage measurements
+    public void ClearDoomForTest() { _doomBits.Clear(); }   // (HARNESS) reset between coverage measurements
     public Vector3 GraspPos => GlobalPosition + (_creature != null ? new Vector3(Mathf.Sin(_creature.Rotation.Y), 0, Mathf.Cos(_creature.Rotation.Y)) : Vector3.Forward) * (Radius + 0.5f) + new Vector3(0, 0.4f, 0);
     public bool IsSwarmer => _type == "swarmer";
     public bool Alerted => _alerted;
@@ -2096,7 +2133,32 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
         if (MarkT > 0) MarkT -= dt; else MarkAmp = 1f;
         if (ConduitT > 0f) ConduitT -= dt;   // (NEW) conduit brand self-expires (so cross-witch producers don't need the Arcane-only mark manager)
         if (CurseT > 0f) { CurseT -= dt; if (CurseT <= 0f) { CurseGroup = 0; CurseStacks = 0f; } }   // (NEW) curse fades → drop the tether + stacks
-        if (DoomT > 0f) { DoomT -= dt; if (DoomT <= 0f) DetonateDoom(); }   // (DOOM) the fuse. Every application refreshes it, so a foe she's actively feeding never goes off on its own
+        // (DOOM) every bit runs its OWN fuse, so a foe she is actively feeding starts paying out while she feeds it
+        // instead of holding the whole bank hostage until she stops. Walked newest-first so a removal cannot skip one.
+        // HOLD, do not burn, while untouchable. HurtFrom bounces during Invuln, and the tick removes a bit from the
+        // list BEFORE detonating it — so a boss's invulnerable phase used to shred the whole bank into deflected
+        // slivers that were simply lost, while AddDoom also refuses to re-bank during that window. The old single
+        // fuse accidentally protected against this by refreshing; per-bit timers removed that, so it is explicit now.
+        if (_doomBits.Count > 0 && !Invuln)
+        {
+            float ready = 0f; long readyOwner = 0; int readyGen = 0;
+            float bestAmt = 0f; bool crit = false; float spread = 1f, splashB = 0f, splashR = DoomSplashRadius;
+            for (int i = _doomBits.Count - 1; i >= 0; i--)
+            {
+                var b = _doomBits[i];
+                b.T -= dt;
+                if (b.T > 0f) { _doomBits[i] = b; continue; }
+                ready += b.Amt;                       // collect everything expiring THIS frame into one blast…
+                readyGen = Mathf.Max(readyGen, b.Gen);
+                // Credit follows the BIGGEST contributor, not list position. Walking newest-first and assigning every
+                // time handed the kill, the souls and the link cap to whichever bit happened to be oldest — which
+                // could be a gen-2 splash sliver stealing the credit for a player's own bank.
+                if (b.Amt > bestAmt) { bestAmt = b.Amt; readyOwner = b.Owner; crit = b.Crit; spread = b.SpreadMul; splashB = b.SplashBonus; splashR = b.SpreadR; }
+                _doomBits.RemoveAt(i);
+            }
+            // …because two bits popping on the same frame should read as one detonation, not two overlapping novas.
+            if (ready > 0.01f) DetonateBits(ready, readyOwner, readyGen, crit, spread, splashB, splashR);
+        }
         if (PuppetT > 0f)   // (PUPPET) the leash — it also drops the moment its victim dies, so it never swings at a corpse
         {
             PuppetT -= dt;
@@ -4809,7 +4871,7 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
                 // the local witch: use her live doll reference directly (also the solo path)
                 if (Game.I.Player is Player efp && efp.EffigyT > 0f && efp.EffigyTgt != null
                     && efp.EffigyTgt != this && !efp.EffigyTgt.Dead && GodotObject.IsInstanceValid(efp.EffigyTgt))
-                    efp.EffigyTgt.AddDoom(dealt * efp.EffigyShare, _lastAttackerPeer, DoomMaxGen);
+                    { efp.EffigyTgt.AddDoom(dealt * efp.EffigyShare, _lastAttackerPeer, DoomMaxGen); efp.EffigyBanked += dealt * efp.EffigyShare; }
             }
             else
             {
@@ -4980,9 +5042,7 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
         if (amt <= 0f) return;
         if (Remote) { Game.I.NetMgr?.ReportStatus(NetId, 10, amt, 0f, 0f); return; }   // clients route to the host, which owns the bank
         if (Dead || Invuln) return;                                                    // untouchable windows swallow it, like every other damage source
-        DoomBank += amt;
         WasDoomed = true;                                    // (SOUL EATER) remembered past the detonation that clears the bank
-        DoomT = DoomFuse;                                    // every application refreshes the fuse — she is the one who decides when it ends
         // resolve the owner FIRST, because the profile stamped below has to be theirs
         if (owner != 0) _doomOwner = owner;
         else if (_doomOwner == 0 && Game.I != null) _doomOwner = Game.I.AttackerPeer != 0 ? Game.I.AttackerPeer : Game.I.LocalPeer;
@@ -4998,6 +5058,36 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
             _doomSpreadR = dp.DoomSpreadRadius;     // …and her B column's blast reach travels with the bank the same way
         }
         _doomGen = Mathf.Max(_doomGen, gen);                 // a bank fed by a splash carries the deeper generation, so it can't restart the chain
+        // MERGE OR PUSH. A bit landing within BucketWindow of the newest one folds into it (and keeps that bucket's
+        // fuse rather than extending it — merging must never become the old "every application refreshes" rule by
+        // the back door). Only a genuinely later application starts its own timer.
+        float sMul = 1f, sBonus = 0f, sR = DoomSplashRadius;
+        if (Game.I != null) { var dp2 = Game.I.ProfileFor(_doomOwner); sMul = dp2.DoomSpreadMul; sBonus = dp2.DoomSplashBonus; sR = dp2.DoomSpreadRadius; }
+        int last = _doomBits.Count - 1;
+        // GEN IS PART OF THE KEY, not something merged upward. Taking Max(gen) folded a deep splash sliver into the
+        // live beam bucket and promoted the WHOLE bucket past DoomMaxGen, silently deleting the splash from a quarter
+        // second of channelled Doom. Bits of different depth are different things and never share a bucket.
+        if (last >= 0 && _doomBits[last].T >= DoomFuse - BucketWindow
+            && _doomBits[last].Owner == _doomOwner && _doomBits[last].Gen == gen)
+        {
+            var b = _doomBits[last];
+            b.Amt += amt;
+            _doomBits[last] = b;
+        }
+        else if (_doomBits.Count >= MaxDoomBits)
+        {
+            // At the ceiling the newest absorbs it — but it MUST carry the deeper generation forward. Dropping `gen`
+            // here removed the only bound on the splash chain (DetonateBits reads the per-bit Gen), so two ceilinged
+            // foes splashed into each other without end at up to ~4.5x amplification per generation. That is the
+            // uncapped fan-out the project's AoE rule exists to prevent.
+            var b = _doomBits[last];
+            b.Amt += amt;
+            b.Gen = Mathf.Max(b.Gen, gen);
+            _doomBits[last] = b;
+        }
+        else _doomBits.Add(new DoomBit { Amt = amt, T = DoomFuse, Owner = _doomOwner, Gen = gen,
+                                         SpreadMul = sMul, SplashBonus = sBonus, SpreadR = sR });
+
         if (DoomBank >= Hp - DoomFloorHp()) DetonateDoom();   // the execute: it's covered the distance, so don't make the player wait out the fuse
     }
 
@@ -5024,29 +5114,60 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
 
     // Set it off. Deals the bank (clamped so it can't punch past the floor in one go), splashes a share around, and
     // clears. `frac` is how much of the bank goes — her charged release picks 10%→100%; the fuse always passes 1.
+    // Take `frac` of EVERY live bit and set the total off as one blast. Draining proportionally rather than
+    // oldest-first is what keeps a partial release feeling like "half the bank" regardless of how it was built up.
+    //
+    // The remainder keeps its own fuses. The single-timer version re-armed the whole thing to a full DoomFuse on a
+    // partial release, which is the refresh-the-world behaviour this rework exists to remove.
     public void DetonateDoom(float frac = 1f, bool crit = false, float spreadMul = 1f)
     {
-        if (Remote || Dead || _doomGuard || DoomBank <= 0.01f) return;
+        if (Remote || Dead || _doomGuard || _doomBits.Count == 0) return;
+        float f = Mathf.Clamp(frac, 0f, 1f);
+        float take = 0f; long owner = _doomOwner; int gen = 0; float bestAmt = 0f;
+        float splashB = 0f, splashR = DoomSplashRadius, bitSpread = 1f;
+        for (int i = _doomBits.Count - 1; i >= 0; i--)
+        {
+            var b = _doomBits[i];
+            float part = b.Amt * f;
+            take += part; gen = Mathf.Max(gen, b.Gen);
+            if (part > bestAmt) { bestAmt = part; owner = b.Owner; splashB = b.SplashBonus; splashR = b.SpreadR; bitSpread = b.SpreadMul; }
+            b.Amt -= part;
+            if (b.Amt <= 0.01f) _doomBits.RemoveAt(i); else _doomBits[i] = b;
+        }
+        if (take > 0.01f) DetonateBits(take, owner, gen, crit, spreadMul * bitSpread, splashB, splashR);
+    }
+
+    // The blast itself. Split out from DetonateDoom because the fuse path now arrives here directly with an exact
+    // amount already removed from the list, rather than asking for a fraction of a single bank.
+    private void DetonateBits(float take, long owner, int gen, bool crit = false, float spreadMul = 1f,
+                              float splashBonus = 0f, float spreadR = DoomSplashRadius)
+    {
+        if (Remote || Dead || _doomGuard || take <= 0.01f) return;
         ulong fr = Engine.GetProcessFrames();
         if (fr != _doomFrame) { _doomFrame = fr; _doomBudget = 24; _doomWarned = false; }   // per-frame ceiling on detonations…
         if (_doomBudget <= 0)
         {
             if (!_doomWarned) { _doomWarned = true; GD.PushWarning($"[perf] doom detonation budget exhausted this frame ({Game.I.Enemies.Count} enemies) — deferring the rest to the next frame"); }
-            DoomT = Mathf.Max(DoomT, 0.02f);   // …and the overflow is DEFERRED, not dropped — it still all goes off, just spread over frames
+            // …and the overflow is DEFERRED, not dropped: it goes back on the list as a bit due almost immediately,
+            // so it still all goes off, just spread over frames.
+            // …carrying its crit and spread with it. Without these fields a deferred blast silently lost the crit
+            // roll and the ult-tier area multiplier it was fired with — which is every detonation past the 24th in
+            // a Hex Finale or a Last Rites sweep.
+            _doomBits.Add(new DoomBit { Amt = take, T = 0.02f, Owner = owner, Gen = gen,
+                                        Crit = crit, SpreadMul = spreadMul, SplashBonus = splashBonus, SpreadR = spreadR });
             return;
         }
         _doomBudget--;
-        float take = Mathf.Clamp(frac, 0f, 1f) * DoomBank;
-        DoomBank -= take;
-        if (DoomBank <= 0.01f) { DoomBank = 0f; DoomT = 0f; } else DoomT = DoomFuse;   // a partial release re-arms the fuse on the remainder
-        int gen = _doomGen;
-        long owner = _doomOwner;
+        if (owner == 0) owner = _doomOwner;
         var col = DamageTypes.Col(DamageType.Curse);
         Vector3 at = GlobalPosition;
         // The splash is computed BEFORE the killing blow so a lethal detonation still seeds the neighbours it should.
-        float spread = Mathf.Clamp(spreadMul * _doomSpreadMul, 0.2f, 4f);
-        float splash = gen < DoomMaxGen ? take * Mathf.Min(0.75f, DoomSplashFrac * spread + _doomSplashBonus) : 0f;
-        float splashR = _doomSpreadR * spread;
+        // These come from the BIT now, not from the enemy's last-applier stamp. With two Forsakens on one foe the
+        // stamp was whoever applied most recently, so peer A's bank detonated with peer B's Fray, Sympathy and
+        // reach — the same class of bug the per-peer CasterProfile was introduced to fix.
+        float spread = Mathf.Clamp(spreadMul, 0.2f, 4f);
+        float splash = gen < DoomMaxGen ? take * Mathf.Min(0.75f, DoomSplashFrac * spread + splashBonus) : 0f;
+        float splashR = spreadR * spread;
         int seedCap = Game.I != null ? Mathf.Max(2, Game.I.ProfileFor(owner).MaxLinks) : 6;   // her B column = how many a blast seeds (the OWNER's, not the host witch's)
         float dealt = Mathf.Min(take, Mathf.Max(0f, Hp - DoomFloorHp()));
         _doomGuard = true;
@@ -5383,7 +5504,9 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
                 {
                     heir.AddDoom(DoomBank, _doomOwner != 0 ? _doomOwner : Game.I.LocalPeer, _doomGen + 1);
                     Game.I.CurseTether(GlobalPosition + Vector3.Up * 1.0f, heir.GlobalPosition + Vector3.Up * 1.0f);
-                    DoomBank = 0f;   // it MOVED — leaving it would let the corpse's own fuse pay out a second time
+                    // It MOVED — every bit goes with it. Leaving any behind would let the corpse's own fuses pay out
+                    // a second time, which with per-bit timers would be a trickle of ghost detonations, not one.
+                    _doomBits.Clear();
                 }
             }
         }

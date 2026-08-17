@@ -41,7 +41,7 @@ public enum StatusId
     // --- GLOSSARY-ONLY MECHANICS. Not states on anything: verbs and resources a card can name that a player has no
     // other way to look up. They render no pip and no body tint (Primary/Secondary = None), they exist purely so the
     // keyword hover can define them. Wild Magic already worked this way; these are the rest of the vocabulary.
-    Fling, BloodStacks, Shatter, Combo, Weave, Execute,
+    Fling, BloodStacks, Shatter, Combo, Weave, Execute, Doom,
     // --- ally ---
     Hasted, Warded, Blessed, Empowered, Immune, Venomed, Fervor, WindRush, Sanctuary,
 }
@@ -241,6 +241,17 @@ public static class StatusReg
             Id = StatusId.Execute, Name = "Execute", Glyph = "☠", Col = DamageType.Curse,
             Cat = StatusCat.Event, Primary = StatusSlot.None, Secondary = StatusSlot.None, Synced = false,
             Define = () => "Kills a foe outright once it falls below a health threshold, instead of dealing damage. Bosses are immune — against them it becomes bonus damage.",
+        },
+        // DOOM, the RESOURCE — distinct from Doomed, the state. The whole Forsaken kit writes cards about "+Doom
+        // applied", "seeds Doom", "detonates the Doom it passes", and none of those words could be looked up: the
+        // registry only knew "Doomed", and the matcher demands the author's exact spelling. A player reading the
+        // ability that is entirely ABOUT this resource had no way to find out what it was.
+        new StatusDef {
+            Id = StatusId.Doom, Name = "Doom", Glyph = "☠", Col = DamageType.Curse,
+            Cat = StatusCat.Event, Primary = StatusSlot.None, Secondary = StatusSlot.None, Synced = false,
+            Define = () => $"Curse damage BANKED on a foe instead of dealt. Each bank goes off on its own after {Enemy.DoomFuse:0.#}s — or the instant it would be lethal — "
+                         + $"carrying {Enemy.DoomSplashFrac * 100f:0}% of the blast to foes within {Enemy.DoomSplashRadius:0.#}u. "
+                         + "Applying more Doom adds a SEPARATE bank with its own timer; it never refreshes the one already ticking.",
         },
 
         // ===== ALLY-FACING =====

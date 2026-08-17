@@ -72,6 +72,60 @@ public static class Vis
 	public static Mesh Quad(Vector2 size)
 		=> Get(MK(5, size.X, size.Y), () => new QuadMesh { Size = size });
 
+	// ===== THE PACK-SWIRL RECIPE =====
+	// The tornado pack's master material is a plain UV-space effect — noise panned across UV, colour looked up from a
+	// 1D ramp BY that noise, alpha = noise*substract + add, then an alpha scissor. Nothing about it is cone-shaped, so
+	// it maps onto any mesh with sane UVs: Cortège's orb wears it on spheres, and Spellblade's sword wears it on a box
+	// and a cone. Full procedure and traps: docs/ai/architecture/vfx-pack-remap.md.
+	public const string PackSwirlShader = "res://assets/vfx/shaders/tornado/s_master_fire2_treshold_ds.tres";
+	public const string PackSwirlNoise = "res://assets/vfx/textures/noise/T_VFX_WindNoise1.png";
+
+	// FLAT, deliberately. Both mask uniforms are sampled by UV and the pack's own maps fade to black at the edges to
+	// shape a funnel — on other geometry that drives alpha to zero and the scissor discards the whole mesh, which
+	// renders perfectly invisible with no shader error and a passing scenario. Constants remove UV from the question.
+	private static readonly System.Collections.Generic.Dictionary<int, ImageTexture> _flats = new();
+	public static ImageTexture FlatTex(float v)
+	{
+		int key = Mathf.RoundToInt(v * 1000f);
+		if (_flats.TryGetValue(key, out var cached)) return cached;
+		var img = Image.CreateEmpty(2, 2, false, Image.Format.Rgb8);
+		img.Fill(new Color(v, v, v));
+		var t = ImageTexture.CreateFromImage(img);
+		_flats[key] = t;
+		return t;
+	}
+
+	// A DENSITY ramp — indexed by the noise value, not laid across the mesh. The shoulder between stops is what gives
+	// a hot filament inside a darker body; a two-colour mix has no shoulder and always reads flat.
+	public static GradientTexture1D SwirlRamp(params (float at, Color col)[] stops)
+	{
+		var g = new Gradient();
+		g.SetOffset(0, stops[0].at); g.SetColor(0, stops[0].col);
+		if (stops.Length > 1) { g.SetOffset(1, stops[1].at); g.SetColor(1, stops[1].col); }
+		else g.RemovePoint(1);
+		for (int i = 2; i < stops.Length; i++) g.AddPoint(stops[i].at, stops[i].col);
+		return new GradientTexture1D { Gradient = g, Width = 128 };
+	}
+
+	// `solid` is the alpha floor the surface keeps regardless of noise. Near 1 = an opaque skin that churns (a weapon);
+	// low = a wispy mass the scissor eats into (a cloud). `thresh` is the scissor; raise it to fray, drop it to fill.
+	public static ShaderMaterial PackSwirl(GradientTexture1D ramp, float intensity, Vector2 speed, Vector2 scale,
+										   float solid, float thresh, int prio = 0)
+	{
+		var m = new ShaderMaterial { Shader = GD.Load<Shader>(PackSwirlShader) };
+		if (m.Shader == null) GD.PushError("[Vis.PackSwirl] pack shader failed to load — the surface will be invisible");
+		m.SetShaderParameter("Base_noise2", GD.Load<Texture2D>(PackSwirlNoise));
+		m.SetShaderParameter("Gradient_Color_1D2", ramp);
+		m.SetShaderParameter("Color_Intensity2", intensity);
+		m.SetShaderParameter("Speed_XY2", speed);
+		m.SetShaderParameter("Scale_XY2", scale);
+		m.SetShaderParameter("Texture_substract", FlatTex(1.0f));
+		m.SetShaderParameter("Texture_add", FlatTex(solid));
+		m.SetShaderParameter("AlphaTreshold", thresh);
+		m.RenderPriority = prio;
+		return m;
+	}
+
 	private static Shader _painterly;
 	private static Shader PainterlyShader => _painterly ??= GD.Load<Shader>("res://shaders/painterly.gdshader");
 

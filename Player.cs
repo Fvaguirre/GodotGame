@@ -1,4 +1,4 @@
-using Godot;
+﻿using Godot;
 using System.Collections.Generic;
 
 // Player.cs — THE WITCH. Movement, the whole casting pipeline, all four witches' primaries/
@@ -568,6 +568,10 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     public float EffigyT = 0f;
     public float EffigyShare = 0f;
     public int EffigyBurst = 0;           // Leg Reckoning: detonate what's banked when the effigy's time runs out
+    // EVERYTHING the doll has banked this binding, not just what is still sitting on it. Doom now fuses PER BIT and
+    // goes off on its own after Enemy.DoomFuse, so by the time an 8-12s effigy expires most of what it banked has
+    // already detonated — Reckoning was left popping only the last few seconds and had stopped being a legendary.
+    public float EffigyBanked = 0f;
     // (DOOM) how hard everything she applies banks. This is what her A column now feeds: CurseStackCap used to be the
     // crush's effective-stack ceiling, which strings made meaningless, so those six nodes point here instead and keep
     // their names, their column and their build identity.
@@ -585,7 +589,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // what earns it a slot on her, where the crush already spreads. Read live off the equipped mod so upgrades count.
     public float DoomSpreadMul()
     {
-        var f = Mods.Find(m => m.Type == ModType.Fray);
+        var f = Mods.Find(m => m.Type == ModType.DustDevil);   // (REPLACED) was Fray, which is retired — this passive would have silently read 1f forever
         if (f == null) return 1f;
         return 1.5f + 0.12f * f.SVal(1) + (f.Evo[0] > 0 ? 0.15f * f.Evo[0] : 0f);   // +50%, more with Reach/Wildfire
     }
@@ -850,8 +854,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (AttackPressed()) { EndPhase(); return; }
         PhaseT -= dt;
         Heal(S.MaxHp * 0.012f * dt);   // "very lightly" — ~6% of her pool over a full base phase
-        if (_phaseVfx != null && GodotObject.IsInstanceValid(_phaseVfx))
-            _phaseVfx.Scale = Vector3.One * (1f + 0.05f * Mathf.Sin(Time.GetTicksMsec() * 0.008f));
+        ApplyPhaseSkin(true);   // re-applied live: the tp3 puppet is rebuilt on camera swaps
         if (PhaseT <= 0f) EndPhase();
     }
     private static bool AttackPressed()
@@ -859,37 +862,34 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         || Input.IsActionJustPressed("fin1") || Input.IsActionJustPressed("fin2") || Input.IsActionJustPressed("fin3")
         || Input.IsActionJustPressed("fin4") || Input.IsActionJustPressed("fin5");
 
-    private Node3D _phaseVfx;
+    private bool _phaseSkinned = false;
+    // Skins her third-person body with the arcane energy outline. Idempotent, and safe when there is no tp3 puppet
+    // (first person, or a client that has not built one) — the state is simply not drawn there.
+    private void ApplyPhaseSkin(bool on)
+    {
+        if (on == _phaseSkinned && !(on && _tp3Puppet != null)) { if (on == _phaseSkinned) return; }
+        _phaseSkinned = on;
+        if (_tp3Puppet != null && GodotObject.IsInstanceValid(_tp3Puppet))
+            _tp3Puppet.SetPhased(on, DamageTypes.Col(DamageType.Arcane));
+    }
     public void BeginPhase()
     {
         if (!PhaseWalker || !ArcaneWitch) return;
         PhaseMax = PhaseDur * S.SpellDur;   // DURATION cards
         PhaseT = PhaseMax;
-        if (_phaseVfx == null || !GodotObject.IsInstanceValid(_phaseVfx))
-        {
-            var col = DamageTypes.Col(DamageType.Arcane);
-            _phaseVfx = new Node3D();
-            AddChild(_phaseVfx);
-            // A shell around her that says "not really here": translucent, unlit, double-sided so it reads from
-            // inside in first person too.
-            var m = new StandardMaterial3D {
-                AlbedoColor = new Color(col.R, col.G, col.B, 0.20f),
-                EmissionEnabled = true, Emission = col, EmissionEnergyMultiplier = 1.1f,
-                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            };
-            var shell = new MeshInstance3D { Mesh = Vis.Sphere(1.25f, 2.9f), MaterialOverride = m, Position = new Vector3(0, 1.3f, 0) };
-            _phaseVfx.AddChild(shell);
-        }
-        _phaseVfx.Visible = true;
+        // THE ENERGY-OUTLINE LOOK, not a shell. This used to build a 1.25u translucent sphere around her, which in
+        // first person put the camera INSIDE it: a flat violet wash over the lower screen with a hard, dead-straight
+        // horizon where the surface crossed the view. Skinning her MODEL instead — the same treatment the Fae
+        // Glamour illusions wear, tinted arcane — reads correctly from every camera, because there is never a
+        // surface between her eyes and the world.
+        ApplyPhaseSkin(true);
         Game.I?.Sfx?.Cast(DamageType.Arcane);
     }
     public void EndPhase()
     {
-        if (PhaseT <= 0f && _phaseVfx == null) return;
+        if (PhaseT <= 0f && !_phaseSkinned) return;
         PhaseT = 0f;
-        if (_phaseVfx != null && GodotObject.IsInstanceValid(_phaseVfx)) _phaseVfx.Visible = false;
+        ApplyPhaseSkin(false);
     }
 
     // ===== FORSAKEN HIDDEN ROUTES =====
@@ -1542,6 +1542,13 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         // Shown from the moment the path is found, including at zero — the readout has to be there BEFORE it matters
         // or the player never learns it exists. 12 is the recall's own budget cap, so the fill doubles as "how close
         // am I to pulling back a full fan".
+        // (HARVEST MOON) Not a charge — an AVAILABILITY. While the crescent is out the finisher key does something
+        // different, and nothing else on screen would say so. Full bar = press it and you blink to the blade.
+        if (Fin.Exists(x => x.Type == FinType.HarvestMoon))
+        {
+            var hm = HarvestMoon.Live(this);
+            into.Add(("REAP", hm != null && !hm.Orbiting ? 1f : 0f, DamageType.Lunar, -1));
+        }
         if (SilverReaper) { int lc = LiveCrescents(); into.Add(("BLADES", lc / 12f, DamageType.Lunar, lc)); }
     }
 
@@ -1673,6 +1680,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     public static bool UseFloatingAvatar = true;     // tp3 spawns the floating avatar instead of the WitchModel puppet
     private float _tp3H = 4.0f, _tp3D = 2.8f, _tp3Lat = 1.2f;   // OVER-THE-SHOULDER cam: height, distance behind, lateral offset
     public bool ThirdPersonPlay => _tp3;
+    // TRUE when the local camera is inside her own body — the case where a shell drawn around her renders
+    // as a full-screen tint instead of an aura. Remote avatars are never first-person to this client.
+    public bool FirstPersonView => !_tp3 && !_tp;
     private float _leftFire;    // 0→1 left-arm thrust blend (ramps up while LMB held, down on release)
     private bool _castIK;       // (DEV EXPERIMENT) drive the cast arms with IK instead of the clip poses
     private float _releaseIK;   // 0→1 decaying push-out blend fired on charge release
@@ -2802,10 +2812,25 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
 
     // (WITCH LADDER) her element bonus. The three ladder cards advertise "+N% <element> damage" and used to raise
     // S.Atk, which is GLOBAL — the label was simply false. This is the real thing: it multiplies only damage of her own
-    // type, and because it is applied in Enemy.Hurt it covers every source at once — primary, charged secondary,
-    // finishers, right-click mods, auto-finishers, fields and Doom detonations alike.
-    public float ElementBonus = 0f;
-    public float ElementDmgMul(DamageType t) => t == WitchDamage ? 1f + ElementBonus : 1f;
+    // type. NOTE the multiplier is NOT applied from here: Enemy.Hurt resolves it through the attacker's
+    // CasterProfile.DmgMul (so the host uses the CASTER's numbers, not its own), and that path is taken in solo too.
+    // ElementDmgMul below is the local-read convenience only — anything that must match real damage reads the profile.
+    // PER-ELEMENT, not one scalar keyed to her own type. It used to be a single `ElementBonus` that `ElementDmgMul`
+    // only applied when `t == WitchDamage`, which meant a "+Fae damage" card taken by a Lunar witch would silently
+    // buff her LUNAR damage — the card would lie. One slot per element is what lets an off-element investment mean
+    // what it says, and it is what the cross-witch element cards are built on.
+    //
+    // Indexed by (int)DamageType. That enum is cast to int and sent over the wire, so its order is already frozen —
+    // see the note on the enum itself — which makes the index safe to persist and to pack into CasterProfile.
+    public float[] ElemBonus = new float[DamageTypes.Count];
+    public void AddElemBonus(DamageType d, float v) { int i = (int)d; if (i >= 0 && i < ElemBonus.Length) ElemBonus[i] += v; }
+    public float ElemBonusOf(DamageType d) { int i = (int)d; return (i >= 0 && i < ElemBonus.Length) ? ElemBonus[i] : 0f; }
+    // Her NATIVE element's slot. Kept as a named accessor because that is the one the ladder cards feed and the one
+    // the legacy CasterProfile wire slot carries.
+    public float ElementBonus => ElemBonusOf(WitchDamage);
+    // (REMOVED) `ElementDmgMul(t)`. It had no callers, and damage already multiplies by the ATTACKER's
+    // CasterProfile.DmgMul in Enemy.Hurt — so keeping a second, identical-looking multiplier on Player was a trap:
+    // using it at any damage site would have applied the element ladder twice. Read the profile instead.
 
     // (CROSS-WITCH) Does she deal this element AT ALL — through her own kit, or through anything she is carrying?
     //
@@ -2819,6 +2844,10 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     public bool OwnsElement(DamageType d)
     {
         if (WitchDamage == d) return true;
+        // Her ATTACKS count too, not just her identity. PrimaryType/SecondaryType are mutable — the Mystic attune
+        // path rewrites them — and without this a retuned witch could not be offered a single card that scales the
+        // element she now actually casts: the ladder feeds WitchDamage, which the retune does not move.
+        if (PrimaryType == d || SecondaryType == d) return true;
         foreach (var f in Fin) if (FinMeta.DType(f.Type) == d) return true;
         foreach (var m in Mods) if (ModMeta.DType(m.Type) == d) return true;
         foreach (var n in Minors) if (MinorMeta.DType(n.Type) == d) return true;
@@ -6560,7 +6589,44 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     break;
                 }
                 // ---- the DOOM kit. All three BANK Doom; nothing but the charged release itself sets any of it off. ----
-                case ModType.Turncoat:   // one clean betrayal: the struck foe attacks its nearest ally, once
+                // PINCUSHION — a radial volley of voodoo pins that jabs the circle, escalating with every foe pierced.
+                case ModType.Pincushion:
+                {
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
+                    var pf = new PinFall {
+                        Src = this,
+                        Radius = (7f + 0.7f * s1) * S.SpellArea,                            // Stat② Spread
+                        DoomEach = Base() * 0.55f * (1f + 0.18f * s0) * ComboMul() * DoomPower,   // Stat① Barbs
+                        HitDmg = Base() * 0.25f * (1f + 0.12f * s0),
+                        Pins = 8 + s2 + (e0 > 0 ? 3 * e0 : 0),                              // Stat③ Volley (+ Epic Hailstorm)
+                        CritMul = 1f + S.CritDamage,
+                        Snarl = e1 > 0, SnarlDur = 0.5f,                                    // pinned foes are held a beat
+                        Reckoning = e1 > 0,                                                 // Leg Reckoning: the last pin sets the circle off
+                    };
+                    Game.I.AddChild(pf);
+                    pf.GlobalPosition = new Vector3(pos.X, 0.02f, pos.Z);
+                    Game.I.NetMgr?.BroadcastVfx(86, pf.GlobalPosition, Vector3.Forward, pf.Radius, pf.Pins, DamageTypes.Col(DamageType.Curse));
+                    break;
+                }
+                // DUST DEVIL — a stationary cursed whirl: banks Doom across its circle, flings whatever enters the eye.
+                case ModType.DustDevil:
+                {
+                    int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
+                    var dd = new DustDevil {
+                        Src = this,
+                        Radius = (8f + 0.8f * s1) * S.SpellArea,                             // Stat② Sprawl (base 8u)
+                        DoomRate = Base() * 0.32f * (1f + 0.18f * s0) * ComboMul() * DoomPower,   // Stat① Grit
+                        Dur = (6f + 0.9f * s2) * S.SpellDur,                                 // Stat③ Standing
+                        FlingUp = 13f + (e0 > 0 ? 4f * e0 : 0f),                             // Epic Updraft: it throws harder
+                        EyeFrac = 0.32f + (e0 > 0 ? 0.06f * e0 : 0f),                        // …and the eye widens
+                        Rooting = e1 > 0, Reap = e1 > 0,                                     // Leg Reap: it drags, then collapses onto every bank
+                    };
+                    Game.I.AddChild(dd);
+                    dd.GlobalPosition = new Vector3(pos.X, 0.02f, pos.Z);
+                    Game.I.NetMgr?.BroadcastVfx(87, dd.GlobalPosition, Vector3.Forward, dd.Radius, dd.Dur, DamageTypes.Col(DamageType.Curse));
+                    break;
+                }
+                case ModType.Turncoat:   // RETIRED — unobtainable (no card Def, no path row). Kept for save compat only; replaced by Pincushion.
                 {
                     int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float doom = Base() * 1.5f * (1f + 0.18f * s0) * ComboMul() * DoomPower;   // Stat① Barbs
@@ -6579,7 +6645,8 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                     }
                     break;
                 }
-                case ModType.Fray:   // the threads snap outward — COPIES the bank onto a crowd (it loads, it never detonates)
+                case ModType.Fray:   // RETIRED — unobtainable (no card Def, no path row). Kept for save compat only; replaced by DustDevil.
+                                     // the threads snap outward — COPIES the bank onto a crowd (it loads, it never detonates)
                 {
                     int s0 = m.SVal(0), s1 = m.SVal(1), s2 = m.SVal(2), e0 = m.Evo[0], e1 = m.Evo[1];
                     float fr = (6f + 0.9f * s1) * S.SpellArea;            // Stat② Reach
@@ -6616,7 +6683,8 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                         EffigyT = 8f + 1.2f * s2;                                  // Stat③ Binding
                         EffigyShare = 0.25f + 0.04f * s0 + (e0 > 0 ? 0.08f * e0 : 0f);   // Stat① Sympathy (+ Epic Bloodline)
                         tgt2.AddDoom(Base() * (1.2f + 0.3f * s1) * ComboMul() * DoomPower);     // Stat② Nail: the opening slug
-                        if (e1 > 0) EffigyBurst = e1;                              // Leg Reckoning: when the effigy ends, what's banked goes off
+                        EffigyBanked = 0f;
+                        if (e1 > 0) EffigyBurst = e1;                              // Leg Reckoning: when the effigy ends, its WHOLE life's banking goes off
                         Game.I.SpawnGroundSigil(tgt2.GlobalPosition, 2.2f, DamageTypes.Col(DamageType.Curse));
                     }
                     break;
@@ -6982,6 +7050,14 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (DanceActive) return;   // (FAE) Dance owns her completely — no spells come out of a streak of light
         var f = Fin[idx];
         if (FinMeta.Passive(f.Type)) return;   // Crescendo is passive — occupies a slot, never key-fired
+        // (HARVEST MOON) While her crescent is in flight the key is its RETRIGGER, not a second cast — checked BEFORE
+        // the armed/mana gates because the retrigger is the back half of a cast already paid for. This is also what
+        // enforces "only one at a time": with the key bound here, rebuilding the combo cannot start a second one.
+        if (f.Type == FinType.HarvestMoon)
+        {
+            var live = HarvestMoon.Live(this);
+            if (live != null) { live.Retrigger(); Game.I.PlayerSound(GlobalPosition, 1.2f); return; }
+        }
         Game.I.PlayerSound(GlobalPosition, 1.6f);   // spell-combo noise
         if (!f.Armed) { FinNotReady(f); return; }
         if (CrimsonWitch)
@@ -7077,7 +7153,8 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             case FinType.FrostWalls: FinFrostWalls(pow, t, col); SetArm("together", 0.4f); break;  // (NEW)
             case FinType.DanseMacabre: FinDanseMacabre(pow, t, col); SetArm("together", 0.45f); break;   // (DOOM kit)
             case FinType.Rout: FinRout(pow, t, col); SetArm("raise", 0.45f); break;                      // (DOOM kit)
-            case FinType.CurtainCall: FinCurtainCall(pow, t, col); SetArm("palmsup", 0.5f); break;        // (DOOM kit)
+            case FinType.Cortege: FinCortege(pow, t, col); SetArm("palmsup", 0.5f); break;        // (DOOM kit)
+            case FinType.HarvestMoon: FinHarvestMoon(pow, t, col); SetArm("thrust", 0.45f); break;   // (LUNAR) the reaping crescent
             case FinType.SoulReap: FinSoulReap(pow, t, col); SetArm("draw", 0.5f); break;           // (NEW Curse)
             case FinType.HexChains: FinHexChains(pow, t, col); SetArm("together", 0.45f); break;    // (NEW Curse)
             case FinType.DoomSigil: FinDoomSigil(pow, t, col); SetArm("palmsup", 0.5f); break;      // (NEW Curse)
@@ -7356,32 +7433,85 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         FinFxFor(dur);   // the payoff is the SPACE it buys — hold the pall for as long as they stay scattered
     }
 
-    // CURTAIN CALL — an aimed cone on the Ice Spike template. The heaviest Doom load in the kit, so it's the fast route
-    // to an execute, and the kneel is the window to detonate into.
-    private void FinCurtainCall(float pow, int t, Color col)
+    // CORTÈGE — a rolled orb of hex energy carrying a pool of Doom it spends by proximity. The heaviest Doom load
+    // in the kit, so it's the fast route to an execute, but the load is now spent over a flight instead of all at once.
+    private void FinCortege(float pow, int t, Color col)
     {
+        // (REWORK) Was an instant cone that dumped Base()x3 of Doom into everything in front of her and rooted them.
+        // It is now a slow, piercing ORB of hex energy carrying a BUDGET of Doom that it spends by proximity as it
+        // drifts — see DoomOrb. The cone version had no aiming decision beyond facing; the orb has to be led, and
+        // stalls when it reaches a crowd, so the same cast is worth wildly different amounts depending on the shot.
         int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
-        Vector3 o = GlobalPosition, fwd = AimDir(); fwd.Y = 0;
+        Vector3 fwd = AimDir(); fwd.Y = 0;
         fwd = fwd.LengthSquared() > 0.001f ? fwd.Normalized() : Vector3.Forward;
-        float reach = (12f + 1.5f * s1) * S.SpellArea, cosArc = Mathf.Max(0.35f, 0.5f - 0.035f * s1);   // Stat② Stage
-        float doom = Base() * 3.0f * (1f + 0.18f * s0) * ComboMul() * DoomPower;   // Stat① Obeisance
-        float kneel = 1.2f + 0.3f * s2;                                // Stat③ Held
-        foreach (var e in Game.I.Enemies.ToArray())
-        {
-            if (e == null || e.Dead || e.Remote || !GodotObject.IsInstanceValid(e)) continue;
-            var to = e.GlobalPosition - o; float d = to.Length(); to.Y = 0f;
-            if (d > reach + e.Radius || to.LengthSquared() < 0.001f) continue;
-            if (fwd.Dot(to.Normalized()) < cosArc) continue;
-            if (e1 > 0 && e.Doomed) e.DetonateDoom(1f, true);   // Leg Last Rites: the cone sets off every bank it touches instead of feeding them
-            else e.AddDoom(doom);
-            if (e.Doomed || e1 > 0) { e.Root(kneel); e.Mark(kneel, 1.2f, 0); }   // kneeling foes take amplified damage — the window
-            if (e0 > 0) e.Hurt(doom * 0.25f * e0, DamageType.Curse, true, true);  // Epic Exposed: kneeling foes eat an automatic crit
-            ComboFromSource();
-        }
-        Game.I.SpawnGroundSigil(o + fwd * (reach * 0.5f), reach * 0.5f, col);
-        Game.I.NetMgr?.BroadcastVfx(54, o, fwd, reach, 0f, col);
+        // BUDGET, expressed against Base() rather than as a flat number: 45 at a stock witch, and it keeps pace with
+        // her damage cards the way every other finisher does. Stat(1) Tithe still feeds it.
+        float budget = Base() * 4.5f * (1f + 0.18f * s0) * ComboMul() * DoomPower;
+        var orb = new DoomOrb {
+            Src = this,
+            Dir = fwd,
+            Budget = budget,
+            // LONG-LIVED on purpose. Its real limiter is the BUDGET — it fades the moment the pool is empty — so a
+            // short timer only ever cut good flights short. 14s base, and BOTH duration and range cards extend it:
+            // the orb's speed is deliberately fixed (a faster orb spends less time beside anything, so projectile
+            // speed would be a trap card here), which leaves lifetime as the only way "reach" can mean anything.
+            Life = (14f + 1.5f * s2) * S.SpellDur * S.SpellRange,   // Stat(3) Vigil
+            // Stat(2) Shroud: the orb's body AND every seeding band AND its light radius. SOFT-CAPPED, because s1 is
+            // SVal(1) = Stat[1] + Mastery, and Mastery stacks forever once the five paths are maxed — a linear term
+            // there grows the orb without bound until it is a screen-filling ball lighting the whole grove. This
+            // still rises forever but converges on 2.5x, so Shroud never stops being worth a point and never runs away.
+            AreaMul = (1f + 0.10f * s1 / (1f + s1 / 15f)) * S.SpellArea,
+            LastRites = e1 > 0,                          // Leg Last Rites: it ALSO detonates each bank right after seeding it
+        };
+        Game.I.AddChild(orb);
+        // BORN CLEAR OF THE LENS. At 1.6u the orb's own body (radius ~1.35) and its light sat on the first-person
+        // camera and washed the entire frame violet — she could not see the thing she had just cast, or anything else.
+        orb.GlobalPosition = GlobalPosition + Vector3.Up * 1.3f + fwd * 3.6f;
+        // ALLIES SEE IT. Visual-only on their side; this machine keeps every application.
+        Game.I.NetMgr?.BroadcastVfx(85, orb.GlobalPosition, fwd, orb.AreaMul, orb.Life, col);
+        if (e0 > 0) orb.Budget *= 1f + 0.25f * e0;       // Epic Surfeit: a heavier charge (the old crit rider is gone with the kneel)
+        // NO CAST BURST. This used to fire BroadcastVfx(54) — SpawnIceSpikeCone — which is a leftover from the retired
+        // cone version built on the ice-spike template. It dumped a cone of spikes and smoke on the ground under the
+        // caster on every cast: nothing to do with the orb, and it fouled the one view the player needs, which is the
+        // lane the orb is about to roll down. The orb IS the effect; it does not need an entrance.
         CamKick(0.5f);
-        Game.I.Sfx?.CurseCrush(o);
+        Game.I.Sfx?.CurseCrush(GlobalPosition);
+    }
+
+    // HARVEST MOON — one slow flat crescent, then an orbiting scythe. Its whole skill expression is WHEN the
+    // retrigger is pressed (see HarvestMoon.Retrigger and FireFinisher), so nothing here is instant.
+    private void FinHarvestMoon(float pow, int t, Color col)
+    {
+        // ONE AT A TIME, ENFORCED HERE — not only at the key. FireFinisher binds the key to the retrigger, but that
+        // is the UX path; the dev console, the harness and any future caller reach Execute() directly and would each
+        // have quietly spawned a second crescent. The invariant belongs with the ability, so every path obeys it:
+        // asking for another while one is out simply retriggers the one that is out.
+        var already = HarvestMoon.Live(this);
+        if (already != null) { already.Retrigger(); return; }
+
+        int s0 = _curFin.SVal(0), s1 = _curFin.SVal(1), s2 = _curFin.SVal(2), e0 = _curFin.Evo[0], e1 = _curFin.Evo[1];
+        Vector3 fwd = AimDir(); fwd.Y = 0f;
+        fwd = fwd.LengthSquared() > 0.001f ? fwd.Normalized() : Vector3.Forward;
+        var hm = new HarvestMoon {
+            Src = this,
+            Dir = fwd,
+            Dmg = Base() * 1.35f * (1f + 0.18f * s0) * ComboMul(),      // Stat(1) Whetstone
+            Area = (6f + 0.6f * s1) * S.SpellArea,                      // Stat(2) Gibbous — RADIUS of the settled sphere
+            Linger = (2f + 0.45f * s2) * S.SpellDur,                    // Stat(3) Long Night
+            MaxDist = 10f * S.SpellRange,                               // RANGE cards push how far it drifts
+            SlowMul = Mathf.Max(0.30f, 0.55f - 0.05f * e0),             // Epic Reaper's Pull also bites deeper
+            ReaperPull = e0 > 0,
+            TwoMoons = e1 > 0,                                          // Leg Two Moons: it comes home, cutting again
+        };
+        Game.I.AddChild(hm);
+        // BELOW THE EYELINE, deliberately. At 1.15u it flew at exactly camera height, so a blade that lies flat and
+        // spins was seen perfectly edge-on for its whole flight — it read as a thin line rather than a thrown disc,
+        // and neither its shape nor its spin was visible. Waist height means she looks slightly DOWN on it and sees
+        // the crescent's face turning.
+        hm.GlobalPosition = GlobalPosition + Vector3.Up * 0.55f + fwd * 2.2f;
+        Game.I.NetMgr?.BroadcastVfx(88, hm.GlobalPosition, fwd, hm.MaxDist, hm.Area, col);
+        CamKick(0.4f);
+        Game.I.Sfx?.Cast(DamageType.Lunar);
     }
 
     private void FinSoulReap(float pow, int t, Color col)
@@ -9683,8 +9813,8 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         _swordChg = 0; SwordsThrown = 0; SingularitiesFormed = 0; PhaseT = 0f; PhaseMax = 0f;
         // (WITCH LADDER) the element bonus is earned on WITCH-GATED cards, and ElementDmgMul keys off the CURRENT
         // witch's type — leaving it set would silently re-point a Forsaken's +Curse% onto whatever she swapped into.
-        ElementBonus = 0f;
-        EffigyTgt = null; EffigyT = 0f; EffigyShare = 0f; EffigyBurst = 0;        // and the doll never survives the swap either
+        System.Array.Clear(ElemBonus, 0, ElemBonus.Length);   // every element's slot, not just her native one
+        EffigyTgt = null; EffigyT = 0f; EffigyShare = 0f; EffigyBurst = 0; EffigyBanked = 0f;   // and the doll never survives the swap either
         // Ember
         EmberBurnMul = 1f; FlameReachMul = 1f; LivingBombMul = 1f;
         EmberInferno = false; FervorWildfire = 0; FervorPhoenix = 0;
@@ -9920,8 +10050,15 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             bool gone = EffigyTgt == null || EffigyTgt.Dead || !GodotObject.IsInstanceValid(EffigyTgt);
             if (EffigyT <= 0f || gone)
             {
-                if (!gone && EffigyBurst > 0) EffigyTgt.DetonateDoom(1f, RollCrit());   // Leg Reckoning: time's up, so is it
-                EffigyT = 0f; EffigyTgt = null; EffigyShare = 0f; EffigyBurst = 0;
+                // Leg Reckoning: time's up. Pay back a share of everything the binding banked over its life — otherwise
+                // the per-bit fuses have already spent most of it — then set the lot off at once.
+                if (!gone && EffigyBurst > 0)
+                {
+                    float payout = EffigyBanked * 0.5f * EffigyBurst;
+                    if (payout > 0.01f) EffigyTgt.AddDoom(payout, Game.I != null ? Game.I.LocalPeer : 0, Enemy.DoomMaxGen);
+                    EffigyTgt.DetonateDoom(1f, RollCrit());
+                }
+                EffigyT = 0f; EffigyTgt = null; EffigyShare = 0f; EffigyBurst = 0; EffigyBanked = 0f;
             }
         }
         if (UltActive && Ult == UltKind.Crescent)

@@ -3104,7 +3104,10 @@ public partial class Hud : Control
     private Vector2 _kwMouse;                         // set by the screen that's drawing cards
     private readonly System.Collections.Generic.List<(string text, Vector2 pos, float w, StatusDef kw)> _runs = new();
 
-    private static string Bare(string w) => w.TrimEnd('.', ',', ';', ':', '!', '?', ')').TrimStart('(');
+    // '+' leads a huge share of upgrade-PATH text ("+Doom in the orb's pool", "+Combo per cast"). Without stripping it
+    // the keyword never matched on exactly the surfaces that are densest in keywords, so the word the path is named
+    // after stayed dead. Stripping it is safe: a token that is only "+3" bares to "3" and matches nothing.
+    private static string Bare(string w) => w.TrimEnd('.', ',', ';', ':', '!', '?', ')').TrimStart('(', '+');
 
     // Lays `s` into _runs, wrapped to maxW. Returns the total height used.
     private float LayoutKeywordRuns(Font f, string s, float size, float maxW)

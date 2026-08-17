@@ -1,11 +1,11 @@
-using Godot;
+﻿using Godot;
 
 // Modifier.cs — ModType enum + ModMeta metadata for CHARGED-CAST MODIFIERS (riders that fire on your
 // charged release: chill/root/blast/ground/etc.). Granted by a ModCard (Upgrade.cs), equipped via
 // Player.EquipModifier, and applied in Player.ApplyChargedMods (switch on m.Type, reading magnitude
 // from the equipped Modifier). To add one: extend this enum + ModMeta, handle it in ApplyChargedMods,
 // add a ModCard Def in UpgradePool. Witch-agnostic, like finishers. See DEV_GUIDE.md §6.3.
-public enum ModType { FrostWall, Bramble, Sunder, HexMark, Moonbeam, Consecrate, Smite, Hemorrhage, CrimsonPool, SanguineSpikes, Implosion, Whirlwind, Meteor, Eruption, FrostNova, Spore, Cursefield, Moonfall, ArcaneVortex, ArcStorm, Turncoat, Fray, Effigy }   // FrostWall replaced the old Frost Veil (redundant with FrostNova); ArcaneVortex/ArcStorm = Arcane; Turncoat/Fray/Effigy = the Doom kit (NEW)
+public enum ModType { FrostWall, Bramble, Sunder, HexMark, Moonbeam, Consecrate, Smite, Hemorrhage, CrimsonPool, SanguineSpikes, Implosion, Whirlwind, Meteor, Eruption, FrostNova, Spore, Cursefield, Moonfall, ArcaneVortex, ArcStorm, Turncoat, Fray, Effigy, Pincushion, DustDevil }   // FrostWall replaced the old Frost Veil (redundant with FrostNova); ArcaneVortex/ArcStorm = Arcane; Effigy/Pincushion/DustDevil = the Doom kit. APPEND ONLY. RETIRED: Turncoat and Fray — replaced by Pincushion and DustDevil respectively; both keep their enum slot and their ApplyChargedMods case for save compat, but have no card Def and no upgrade-path row, so no roll path can grant either (same status as FinType.HexField).
 
 public static class ModMeta
 {
@@ -30,7 +30,9 @@ public static class ModMeta
         ModType.Moonfall => "Moonfall",
         ModType.ArcaneVortex => "Arcane Vortex",
         ModType.ArcStorm => "Arc Storm",
-        ModType.Turncoat => "Turncoat",
+        ModType.Turncoat => "Turncoat",       // RETIRED — unobtainable, replaced by Pincushion
+        ModType.Pincushion => "Pincushion",
+        ModType.DustDevil => "Dust Devil",
         ModType.Fray => "Fray",
         ModType.Effigy => "Effigy",
         _ => "?" };
@@ -59,6 +61,8 @@ public static class ModMeta
         ModType.Moonfall => "A full charge calls down a shaft of moonlight — a Lunar nova that can crit and briefly slows what it hits.",
         ModType.ArcaneVortex => "A full charge tears open a swirling arcane vortex (~5u, grows with rarity & area) that slows and grinds every foe inside it, wreathed in raw arcane lightning.",
         ModType.ArcStorm => "A full charge looses a bolt of arcane chain-lightning at a random foe in sight — it forks to nearby enemies (2 jumps → 6 at legendary).",
+        ModType.Pincushion => "A full charge calls giant voodoo pins into the sky around the spot you hit. They come down at an angle and jab everything in the circle, banking Doom — and every foe a pin pierces makes the pins that follow bank MORE. Each pin rolls its own crit.",
+        ModType.DustDevil => $"A full charge kicks up a stationary violet dust devil where it lands. Everything caught in the circle banks Doom while it stands, and anything that strays into its eye is flung skyward.",
         ModType.Turncoat => "A full charge turns the foe you hit: it attacks the nearest enemy once with its own attack — a brute runs over and swings, an archer puts its shot into a friend. Dooms both.",
         ModType.Fray => "A full charge snaps the threads outward: half of the struck foe's Doom is COPIED onto everything nearby. It sets nothing off — it loads a crowd.",
         ModType.Effigy => "A full charge nails your doll to the foe you hit. For a while, a share of all damage you deal to anything ELSE is banked as Doom on it. One effigy at a time.",
@@ -74,6 +78,7 @@ public static class ModMeta
         ModType.FrostNova => "FN", ModType.Spore => "SP", ModType.Cursefield => "CF", ModType.Moonfall => "MF",
         ModType.ArcaneVortex => "AV", ModType.ArcStorm => "AS",
         ModType.Turncoat => "TC", ModType.Fray => "FY", ModType.Effigy => "EF",
+        ModType.Pincushion => "PC", ModType.DustDevil => "DD",
         _ => "?" };
 
     public static DamageType DType(ModType t) => t switch {
@@ -98,6 +103,8 @@ public static class ModMeta
         ModType.ArcaneVortex => DamageType.Arcane,
         ModType.ArcStorm => DamageType.Arcane,
         ModType.Turncoat => DamageType.Curse,
+        ModType.Pincushion => DamageType.Curse,
+        ModType.DustDevil => DamageType.Curse,
         ModType.Fray => DamageType.Curse,
         ModType.Effigy => DamageType.Curse,
         _ => DamageType.Arcane };

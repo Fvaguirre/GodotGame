@@ -1,4 +1,4 @@
-using Godot;
+﻿using Godot;
 
 // A visible stand-in for another player on the network. Net feeds it position+facing+vitals;
 // it smoothly interpolates and animates a procedural witch body, color-coded to that ally's
@@ -20,6 +20,7 @@ public partial class RemoteAvatar : Node3D
     public float Bark = 0f;
 
     private WitchModel _model;
+    private bool _phasing = false;
     private MenuBubble _menuBubble;   // (NEW) witchy rune bubble + meditation pose while this ally is in a menu
     private bool _menuing = false;
     private bool _eclipsed = false;   // (ECLIPSE MP) mirror of the ally's eclipse state → drives the black/white model recolour
@@ -53,6 +54,11 @@ public partial class RemoteAvatar : Node3D
         }
         bool specter = ((armorPacked >> 11) & 0x1) != 0;   // (REWORK) bit 11 = LifeCurse Specter → violet translucent projection
         if (specter != _specter) { _specter = specter; _model?.SetSpectral(specter); }
+        // (PHASE WALKER MP) bit 12 — an ally mid-phasewalk is untouchable, and that has to be legible to the rest
+        // of the coven or they keep firing support at someone nothing can reach. Same arcane energy outline she
+        // sees on herself in third person.
+        bool phasing = ((armorPacked >> 12) & 0x1) != 0;
+        if (phasing != _phasing) { _phasing = phasing; _model?.SetPhased(phasing, DamageTypes.Col(DamageType.Arcane)); }
         if (_thorns != null) _thorns.Visible = bark > 0f;
         if (_bloodMoon != null) _bloodMoon.Visible = eclipse > 0f;
         bool eclipsed = eclipse > 0f;   // (ECLIPSE MP) recolour the ally's model black-with-white-outline while eclipsed

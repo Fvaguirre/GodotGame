@@ -42,6 +42,9 @@ namespace Grove.Dev.Ai
             { "verdant_routes", 3 },    // VERDANT: Grovekeeper's rolled thorn plating (1-3, bursts), Ancient Warden's damage share + tether, Worldtree's full poison + needler ents
             { "gale_routes", 4 },       // GALE: Duelist's airborne auto-crit + its ALOFT chip, Skydancer's pass-through dash cut, Storm Sovereign's launch + jump reset
             { "frost_routes", 5 },      // FROST: Frozen Sniper's distance scaling, Frost Fortress's rime plating, Absolute Zero's 10u intercept → frozen shot → area freeze
+            { "harvest_moon", 0 },     // LUNAR: the reaping crescent — one-at-a-time, the slow pierce, and the retrigger blink
+            { "doom_mods", 6 },        // FORSAKEN: the two REPLACEMENT charged-release mods — Pincushion's pierce ramp + per-pin crits, and the Dust Devil's doom circle / flinging eye
+            { "doom_orb", 6 },          // FORSAKEN: Curtain Call reworked into a slow piercing hex orb — the stall on contact, the distance-banded seeding, and the budget cap
             { "fae_routes", 9 },        // FAE: Ringmistress's outward volley on revel end, Fatespinner's 60-combo random finisher, Thornrunner's longer dash + briar trail
             { "forsaken_routes", 6 },   // FORSAKEN: Hexer's Doom inheritance on death, Soul Eater's wraith, Doom Herald's passive aura
             { "ember_routes", 7 },      // EMBER: Firestarter's spread, Skyfire's meteor rain, Cataclysm's 75-combo hunting firenado
@@ -184,6 +187,9 @@ namespace Grove.Dev.Ai
                 case "divine_routes": await DivineRoutesScenario(); break;
                 case "lunar_routes": await LunarRoutesScenario(); break;
                 case "verdant_routes": await VerdantRoutesScenario(); break;
+                case "harvest_moon": await HarvestMoonScenario(); break;
+                case "doom_mods": await DoomModsScenario(); break;
+                case "doom_orb": await DoomOrbScenario(); break;
                 case "fae_routes": await FaeRoutesScenario(); break;
                 case "forsaken_routes": await ForsakenRoutesScenario(); break;
                 case "ember_routes": await EmberRoutesScenario(); break;
@@ -918,6 +924,10 @@ namespace Grove.Dev.Ai
                 // and Deep Hex. All five are live in game — DoomPower feeds her beam, cloud, minors, mods, finishers
                 // and ult, and the other two reach the enemy through CasterProfile. The audit was blind, not the tree.
                 Add(p.DoomPower); Add(p.DoomSpreadRadius); Add(p.DoomSplashBonus); Add(p.DoomFocus); Add(p.DoomRate);
+                // (ELEMENT) every per-element slot, not just her native one. This enumeration is what the reset
+                // round-trip checks against, and element scaling was never in it — so a missed clear of any of the
+                // eleven slots would have leaked across a restart completely unseen.
+                foreach (var eb in p.ElemBonus) Add(eb);
                 Add(p.EmberBurnMul); Add(p.FlameReachMul); Add(p.LivingBombMul);
                 Add(p.ArcanePowerMul); Add(p.ArcaneCritManaBonus); Add(p.ArcaneMarkDur);
                 // (FAE) her ring cap and both Wild Magic knobs — a tree column and a card ladder BOTH feed these, so
@@ -1269,7 +1279,7 @@ namespace Grove.Dev.Ai
                 int faeOff0 = FaeCards(), curseOff0 = CurseCards();
 
                 p.Fin.Add(new FinisherSlot { Type = FinType.WispRoad, Rarity = Rarity.Rare, Every = 6 });   // a fae ability, equippable by any witch
-                p.Mods.Add(new Modifier { Type = ModType.Turncoat, Rarity = Rarity.Rare, Mag = 1f });        // a curse ability
+                p.Mods.Add(new Modifier { Type = ModType.Pincushion, Rarity = Rarity.Rare, Mag = 1f });      // a curse ability (Turncoat is retired)
                 await WaitFrames(2);
                 bool fae1 = p.OwnsElement(DamageType.Fae), curse1 = p.OwnsElement(DamageType.Curse), wields1 = p.WieldsFae;
                 int faeOff1 = FaeCards(), curseOff1 = CurseCards();
@@ -1282,6 +1292,75 @@ namespace Grove.Dev.Ai
                 if (!curse1) _errors.Add("equipping a Curse mod did not make her own the Curse element");
                 if (faeOff1 == 0) _errors.Add("owning a Fae ability offered her no Wild Magic card");
                 if (curseOff1 == 0) _errors.Add("owning a Curse ability offered her no Doom Power card");
+                // ---- CARRIED-ELEMENT CARDS: offered only for a non-native element she owns, and they must BITE ----
+                // The whole family is worthless unless the bonus reaches the thing that actually multiplies damage,
+                // which is the attacker's CasterProfile — not Player.ElementDmgMul. Asserted through the profile.
+                // (the WispRoad finisher from the gate check above is still equipped — it is the Fae source here too)
+                await WaitFrames(2);
+                int borrowed = 0, borrowedNative = 0;
+                foreach (var c in UpgradePool.DebugPool())
+                {
+                    if (c == null || c.Hidden || string.IsNullOrEmpty(c.Title) || !c.Title.StartsWith("Borrowed ")) continue;
+                    borrowed++;
+                    if (c.Title == $"Borrowed {DamageTypes.Name(p.WitchDamage)}") borrowedNative++;
+                }
+                float faeBefore = p.ElemBonusOf(DamageType.Fae);
+                p.AddElemBonus(DamageType.Fae, 0.25f);
+                g.LocalProfile?.CaptureFrom(p);
+                await WaitFrames(2);
+                float mulFae = g.ProfileFor(g.LocalPeer).DmgMul(DamageType.Fae);
+                float mulOther = g.ProfileFor(g.LocalPeer).DmgMul(DamageType.Holy);
+                _warnings.Add($"CARRIED ELEMENT: {borrowed} Borrowed card(s) offered ({borrowedNative} for her own element), fae bonus {faeBefore:0.00}->{p.ElemBonusOf(DamageType.Fae):0.00}, profile DmgMul fae={mulFae:0.00} holy={mulOther:0.00}");
+                if (borrowed == 0) _errors.Add("owning a Fae ability offered her no Borrowed <element> card");
+                if (borrowedNative > 0) _errors.Add("a Borrowed card was offered for her OWN element — the witch ladder already covers that");
+                if (mulFae < 1.24f) _errors.Add($"the carried-element bonus never reached the damage path (profile DmgMul for fae is {mulFae:0.00}, expected ~1.25) — the card is a placebo");
+                if (Mathf.Abs(mulOther - 1f) > 0.001f) _errors.Add($"a fae-only bonus leaked onto another element (holy DmgMul {mulOther:0.00})");
+                p.AddElemBonus(DamageType.Fae, -0.25f);
+
+                // ---- THE WIRE. Pack/Unpack are pure, so the fragile half of this change is testable without a peer.
+                // Both are exercised at three lengths, because tolerance is the whole design claim: a full packet, a
+                // legacy-only packet (a sender from before the element block existed), and a PARTIAL one (a sender
+                // from before an element was appended). The partial case is the one that regressed in review.
+                {
+                    var src = new CasterProfile();
+                    src.ElemBonus[(int)DamageType.Fae] = 0.30f;
+                    src.ElemBonus[(int)DamageType.Frost] = 0.10f;
+                    src.Element = (int)DamageType.Lunar; src.ElementBonus = 0.42f;
+                    var full = src.Pack();
+
+                    var rt = new CasterProfile(); rt.Unpack(full);
+                    bool rtOk = Mathf.Abs(rt.DmgMul(DamageType.Fae) - 1.30f) < 0.001f
+                             && Mathf.Abs(rt.DmgMul(DamageType.Frost) - 1.10f) < 0.001f
+                             && Mathf.Abs(rt.DmgMul(DamageType.Holy) - 1f) < 0.001f;
+
+                    var legacy = new float[CasterProfile.LegacySlots];
+                    System.Array.Copy(full, legacy, CasterProfile.LegacySlots);
+                    var oldSender = new CasterProfile(); oldSender.Unpack(legacy);
+                    bool legacyOk = Mathf.Abs(oldSender.DmgMul(DamageType.Lunar) - 1.42f) < 0.001f;   // native via the legacy pair
+
+                    int partialLen = CasterProfile.LegacySlots + (int)DamageType.Frost + 1;   // element block cut short
+                    var partial = new float[partialLen];
+                    System.Array.Copy(full, partial, partialLen);
+                    var midSender = new CasterProfile();
+                    midSender.ElemBonus[(int)DamageType.Fae] = 0.77f;   // pre-dirty a slot the partial packet omits
+                    midSender.Unpack(partial);
+                    // …AND the slots past the cut must read as ZERO, not as whatever was there before. Net reuses one
+                    // CasterProfile per peer forever, so a missing Array.Clear would keep a dropped bonus alive on
+                    // the host for the rest of the session — and without this second assert the test would pass.
+                    bool partialOk = Mathf.Abs(midSender.DmgMul(DamageType.Frost) - 1.10f) < 0.001f
+                                  && Mathf.Abs(midSender.DmgMul(DamageType.Fae) - 1f) < 0.001f;
+
+                    var tooShort = new CasterProfile(); tooShort.ElemBonus[(int)DamageType.Fae] = 0.9f;
+                    tooShort.Unpack(new float[3]);   // must be REJECTED, leaving the profile untouched
+                    bool shortOk = Mathf.Abs(tooShort.DmgMul(DamageType.Fae) - 1.9f) < 0.001f;
+
+                    _warnings.Add($"WIRE: slots={CasterProfile.Slots} (legacy {CasterProfile.LegacySlots}) roundTrip={rtOk} legacyOnly={legacyOk} partial={partialOk} rejectShort={shortOk}");
+                    if (!rtOk) _errors.Add("CasterProfile Pack/Unpack round-trip lost the per-element bonuses");
+                    if (!legacyOk) _errors.Add("a legacy-length packet did not reconstruct the native element bonus");
+                    if (!partialOk) _errors.Add("a PARTIAL element block was discarded — the elements that WERE sent must still land");
+                    if (!shortOk) _errors.Add("an undersized packet was accepted and corrupted the profile");
+                }
+
                 p.Fin.Clear(); p.Mods.Clear();
                 await WaitFrames(2);
             }
@@ -4118,6 +4197,349 @@ namespace Grove.Dev.Ai
             g.ClearEnemies(); await WaitFrames(10);
         }
 
+        // CURTAIN CALL, REWORKED. An instant cone became a slow piercing orb that spends a Doom BUDGET by proximity.
+        // Three things can silently fail and all three are asserted: it must actually travel, it must STALL when it
+        // reaches a foe (the stall is what makes a single-target shot worth casting), and the seeding must fall off
+        // with distance rather than treating everything in reach the same.
+        private async Task DoomOrbScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            if (p.WitchIndex != 6) { _errors.Add($"expected Forsaken (6), got witch {p.WitchIndex}"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.GodMode = true;
+            await WaitFrames(40);
+            g.DebugClearLevelUp();
+            await WaitFrames(20);
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+
+            // ---- (1) it travels, on empty ground, at full speed ----
+            p.LookAtForTest(p.GlobalPosition + fwd * 30f + Vector3.Up * 1.2f);
+            await WaitFrames(6);
+            p.DevCastFinisher(FinType.Cortege);
+            await WaitFrames(4);
+            if (DoomOrb.All.Count == 0) { _errors.Add("casting Curtain Call spawned no orb"); return; }
+            var orb = DoomOrb.All[0];
+            float budget0 = orb.Budget;
+            var at0 = orb.GlobalPosition;
+            await WaitFrames(30);
+            float freeRun = orb.GlobalPosition.DistanceTo(at0);
+            float freeSpeedMul = orb.SpeedMulNow;
+            _warnings.Add($"ORB free flight: travelled {freeRun:0.0}u in 30 frames, speedMul={freeSpeedMul:0.00}, budget {budget0:0.0}");
+            if (freeRun < 1.5f) _errors.Add($"the orb barely moved on empty ground ({freeRun:0.0}u)");
+            if (freeSpeedMul < 0.99f) _errors.Add($"the orb was slowed with nothing near it (speedMul {freeSpeedMul:0.00})");
+            // AIM AT IT, and capture while it is still in the air. The first pass photographed empty ground because
+            // the shot was taken after the orb had drifted out of frame — the body of the thing was never judged.
+            if (GodotObject.IsInstanceValid(orb))
+            {
+                p.LookAtForTest(orb.GlobalPosition);
+                await WaitFrames(6);
+                _warnings.Add($"ORB framing: {orb.GlobalPosition.DistanceTo(p.GlobalPosition):0.0}u from the camera");
+            }
+            await Capture("00_orb_flight");
+            foreach (var o in DoomOrb.All.ToArray()) o.QueueFree();
+            await WaitFrames(10);
+
+            // ---- (2) contact STALLS it to half speed, and it recovers once clear ----
+            var wall = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 8f);
+            await WaitFrames(20);
+            if (wall != null) wall.Root(60f);
+            p.LookAtForTest((wall != null ? wall.GlobalPosition : p.GlobalPosition + fwd * 8f) + Vector3.Up * 0.8f);
+            await WaitFrames(6);
+            p.DevCastFinisher(FinType.Cortege);
+            await WaitFrames(4);
+            if (DoomOrb.All.Count == 0) { _errors.Add("no orb for the stall test"); return; }
+            var orb2 = DoomOrb.All[0];
+            float slowest = 1f; bool shot = false;
+            for (int i = 0; i < 70; i++)
+            {
+                await WaitFrames(2);
+                if (!GodotObject.IsInstanceValid(orb2)) break;
+                slowest = Mathf.Min(slowest, orb2.SpeedMulNow);
+                // Capture the moment it is ACTUALLY stalled beside the foe — that is the frame worth judging, and it
+                // only exists mid-loop. Waiting until afterwards photographs whatever is left once the orb has gone.
+                if (!shot && orb2.SpeedMulNow <= 0.55f)
+                {
+                    shot = true;
+                    p.LookAtForTest(orb2.GlobalPosition);
+                    await WaitFrames(4);
+                    await Capture("01_orb_stalled");
+                }
+            }
+            _warnings.Add($"ORB stall: lowest speedMul seen near a foe = {slowest:0.00} (floor is 0.50)");
+            if (!shot) await Capture("01_orb_stalled");
+            if (slowest > 0.99f) _errors.Add("the orb never slowed despite piercing a foe — the stall is the whole reason a single-target shot works");
+            if (slowest < 0.49f) _errors.Add($"the orb slowed past its floor ({slowest:0.00} < 0.50)");
+            foreach (var o in DoomOrb.All.ToArray()) o.QueueFree();
+            g.ClearEnemies(); await WaitFrames(12);
+
+            // ---- (3) seeding falls off with distance, and the budget is a real cap ----
+            // Two foes on the orb's line: one it will pass through, one parked well out to the side.
+            var close = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 10f);
+            var side = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 10f + fwd.Rotated(Vector3.Up, 1.57f) * 5.0f);
+            await WaitFrames(25);
+            if (close != null) close.Root(60f);
+            if (side != null) side.Root(60f);
+            p.LookAtForTest((close != null ? close.GlobalPosition : p.GlobalPosition + fwd * 10f) + Vector3.Up * 0.8f);
+            await WaitFrames(6);
+            p.DevCastFinisher(FinType.Cortege);
+            await WaitFrames(4);
+            var orb3 = DoomOrb.All.Count > 0 ? DoomOrb.All[0] : null;
+            float budgetStart = orb3 != null ? orb3.Budget : 0f;
+            await WaitFrames(220);
+            float spent = orb3 != null && GodotObject.IsInstanceValid(orb3) ? orb3.Spent : budgetStart;
+            float dClose = close != null && GodotObject.IsInstanceValid(close) ? close.DoomShownBank : 0f;
+            float dSide  = side  != null && GodotObject.IsInstanceValid(side)  ? side.DoomShownBank  : 0f;
+            _warnings.Add($"ORB seeding: budget {budgetStart:0.0}, spent {spent:0.0} | near-line foe banked {dClose:0.0}, 5u-off foe banked {dSide:0.0}");
+            await Capture("02_orb_seeding");
+            if (dClose <= 0.01f) _errors.Add("the orb passed a foe and seeded it no Doom at all");
+            if (dClose <= dSide) _errors.Add($"distance banding is not working — the far foe banked as much as the near one ({dSide:0.0} vs {dClose:0.0})");
+            if (spent > budgetStart + 0.01f) _errors.Add($"the orb spent {spent:0.0} of a {budgetStart:0.0} budget — the cap is not holding");
+            foreach (var o in DoomOrb.All.ToArray()) if (GodotObject.IsInstanceValid(o)) o.QueueFree();
+            g.ClearEnemies(); await WaitFrames(10);
+
+            // ---- (4) BEAUTY SHOT — the only leg that exists to be LOOKED at ----
+            // The three legs above are mechanical assertions and they frame the orb wherever the world happens to put
+            // it. That made the visuals unjudgeable: the grove reseeds every run, so the shot landed behind a rock, or
+            // inside fog, or against a cliff, and three separate "the orb is invisible" readings turned out to be the
+            // backdrop rather than the effect. This leg removes the world from the question — it lifts the witch well
+            // above the terrain and shoots the orb against open SKY, where a silhouette either reads or it does not.
+            var sky = p.GlobalPosition + Vector3.Up * 60f;
+            p.GlobalPosition = sky;
+            await WaitFrames(20);
+            p.LookAtForTest(sky + fwd * 30f);      // level, out at the horizon
+            await WaitFrames(6);
+            p.DevCastFinisher(FinType.Cortege);
+            await WaitFrames(30);                  // let it clear the muzzle and settle into its drift
+            var beauty = DoomOrb.All.Count > 0 ? DoomOrb.All[0] : null;
+            if (beauty != null && GodotObject.IsInstanceValid(beauty))
+            {
+                p.LookAtForTest(beauty.GlobalPosition);
+                await WaitFrames(4);
+                _warnings.Add($"ORB beauty shot: {beauty.GlobalPosition.DistanceTo(p.GlobalPosition):0.0}u from the camera, against sky");
+            }
+            else _errors.Add("beauty shot: no orb to photograph");
+            await Capture("03_orb_beauty");
+            // …and again once it has given away a chunk of the pool, because "visibly empties" is a claim about the
+            // SHADER (threshold + intensity ride `fill`) that no assertion above can check.
+            if (beauty != null && GodotObject.IsInstanceValid(beauty))
+            {
+                beauty.Budget *= 0.25f;
+                await WaitFrames(8);
+                p.LookAtForTest(beauty.GlobalPosition);
+                await WaitFrames(4);
+                await Capture("04_orb_nearly_spent");
+            }
+            foreach (var o in DoomOrb.All.ToArray()) if (GodotObject.IsInstanceValid(o)) o.QueueFree();
+            await WaitFrames(10);
+        }
+
+        // HARVEST MOON. Three things can silently fail and all three are asserted: only ONE may exist however many
+        // times the key is pressed, the flight must actually pierce, and the retrigger must both move her and settle
+        // the blade. The retrigger is the ability, so it gets the closest look.
+        private async Task HarvestMoonScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.GodMode = true;
+            await WaitFrames(40);
+            g.DebugClearLevelUp();
+            await WaitFrames(20);
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+
+            // ---- (0) THE FLIGHT ITSELF, ON OPEN GROUND, HITTING NOTHING ----
+            // Every other leg photographs the blade in a crowd, mid-pierce, or from inside the storm. None of them
+            // shows the thing a thrown crescent is mostly doing: FLYING. Empty ground, no foes, camera tilted DOWN the
+            // travel line so its flat face and its spin are both visible, and three frames across the whole 10u so the
+            // travel actually reads as travel.
+            g.ClearEnemies();
+            await WaitFrames(10);
+            p.LookAtForTest(p.GlobalPosition + fwd * 14f - Vector3.Up * 2.6f);   // look DOWN the lane, not level with it
+            await WaitFrames(6);
+            p.DevCastFinisher(FinType.HarvestMoon);
+            await WaitFrames(8);
+            await Capture("00a_flight_near");
+            await WaitFrames(16);
+            await Capture("00b_flight_mid");
+            await WaitFrames(16);
+            await Capture("00c_flight_far");
+            var f0 = HarvestMoon.All.Count > 0 ? HarvestMoon.All[0] : null;
+            _warnings.Add($"HM open flight: {(f0 != null && GodotObject.IsInstanceValid(f0) ? "still airborne, orbiting=" + f0.Orbiting : "already settled")}");
+            foreach (var h in HarvestMoon.All.ToArray()) if (GodotObject.IsInstanceValid(h)) h.QueueFree();
+            await WaitFrames(8);
+
+            // ---- (1) it flies, it pierces a line, and only ONE can exist ----
+            for (int i = 0; i < 4; i++)
+            {
+                var e = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * (5f + i * 2.5f));
+                if (e != null) e.Root(60f);
+            }
+            await WaitFrames(25);
+            p.LookAtForTest(p.GlobalPosition + fwd * 20f + Vector3.Up * 1.0f);
+            await WaitFrames(6);
+            p.DevCastFinisher(FinType.HarvestMoon);
+            await WaitFrames(6);
+            if (HarvestMoon.All.Count == 0) { _errors.Add("casting Harvest Moon spawned no crescent"); return; }
+            var hm = HarvestMoon.All[0];
+            int after1 = HarvestMoon.All.Count;
+            p.DevCastFinisher(FinType.HarvestMoon);   // a SECOND cast while one is live
+            await WaitFrames(4);
+            _warnings.Add($"HM one-at-a-time: {after1} live after one cast, {HarvestMoon.All.Count} after two");
+            if (HarvestMoon.All.Count > 1) _errors.Add($"a second crescent spawned while one was live ({HarvestMoon.All.Count})");
+            await WaitFrames(20);
+            await Capture("00_crescent_flight");
+            int cutsFlight = hm.Cuts;
+            _warnings.Add($"HM flight: {cutsFlight} cuts while travelling, orbiting={hm.Orbiting}");
+            if (cutsFlight == 0) _errors.Add("the crescent flew through a rooted line and cut nothing");
+
+            // ---- (2) the RETRIGGER, on a FRESH cast ----
+            // The second cast above is correctly swallowed as a retrigger, which settles that blade — so it cannot
+            // also be the subject of the retrigger test. Clear and cast again, then trigger it deliberately mid-flight.
+            foreach (var h0 in HarvestMoon.All.ToArray()) if (GodotObject.IsInstanceValid(h0)) h0.QueueFree();
+            await WaitFrames(6);
+            p.LookAtForTest(p.GlobalPosition + fwd * 20f + Vector3.Up * 1.0f);
+            await WaitFrames(4);
+            p.DevCastFinisher(FinType.HarvestMoon);
+            await WaitFrames(10);
+            if (HarvestMoon.All.Count == 0) { _errors.Add("the second cast spawned no crescent"); return; }
+            hm = HarvestMoon.All[0];
+            var wasAt = p.GlobalPosition;
+            var bladeAt = hm.GlobalPosition;
+            if (GodotObject.IsInstanceValid(hm) && !hm.Orbiting)
+            {
+                hm.Retrigger();
+                await WaitFrames(4);
+                float moved = p.GlobalPosition.DistanceTo(wasAt);
+                float toBlade = new Vector3(p.GlobalPosition.X - bladeAt.X, 0f, p.GlobalPosition.Z - bladeAt.Z).Length();
+                _warnings.Add($"HM retrigger: she moved {moved:0.0}u, landed {toBlade:0.0}u from the blade, orbiting={hm.Orbiting}");
+                if (moved < 1f) _errors.Add($"the retrigger did not move her ({moved:0.0}u)");
+                if (toBlade > 3f) _errors.Add($"the retrigger did not land her at the blade ({toBlade:0.0}u away)");
+                if (!hm.Orbiting) _errors.Add("the retrigger did not settle the crescent into its orbit");
+            }
+            else _errors.Add("the crescent had already settled before the retrigger could be tested");
+            await WaitFrames(20);
+            await Capture("01_orbiting");
+
+            // ---- (3) the orbit keeps cutting what stands in it ----
+            int cutsAtSettle = hm.Cuts;
+            await WaitFrames(70);
+            int cutsNow = GodotObject.IsInstanceValid(hm) ? hm.Cuts : cutsAtSettle;
+            _warnings.Add($"HM orbit: cuts {cutsAtSettle} -> {cutsNow}");
+            if (cutsNow <= cutsAtSettle) _errors.Add("the orbiting scythe cut nothing while foes stood in it");
+            foreach (var h in HarvestMoon.All.ToArray()) if (GodotObject.IsInstanceValid(h)) h.QueueFree();
+            g.ClearEnemies(); await WaitFrames(10);
+
+            // ---- (4) BEAUTY: the blade against open sky, where its layering can actually be judged ----
+            // Clear the level-up FIRST: the cuts above are enough to level her, and the card panel drew straight over
+            // the previous attempt at this shot.
+            g.DebugClearLevelUp();
+            await WaitFrames(10);
+            var sky = p.GlobalPosition + Vector3.Up * 60f;
+            p.GlobalPosition = sky;
+            await WaitFrames(20);
+            // BELOW the camera, so the shot looks DOWN onto the blade's face. Photographing a flat spinning disc from
+            // its own height only ever produces a line, which is how three earlier passes "proved" it looked thin.
+            var at = sky + fwd * 5f - Vector3.Up * 2.2f;
+            var pretty = new HarvestMoon { Src = p, Dir = fwd, Dmg = 1f, MaxDist = 400f, Area = 6f, Linger = 9f };
+            g.AddChild(pretty); pretty.GlobalPosition = at;
+            await WaitFrames(6);
+            if (GodotObject.IsInstanceValid(pretty)) p.LookAtForTest(pretty.GlobalPosition);
+            await WaitFrames(2);
+            await Capture("02_blade_beauty");
+            foreach (var h in HarvestMoon.All.ToArray()) if (GodotObject.IsInstanceValid(h)) h.QueueFree();
+            await WaitFrames(6);
+
+            // ---- (5) THE SETTLED STORM, FROM OUTSIDE ----
+            // Every previous look at the orbit phase was taken from the MIDDLE of it, because the retrigger puts her
+            // there — and from inside, a zone this size is just a wall of blade. That says nothing about whether the
+            // storm is the right shape or the right SIZE. MaxDist ~0 makes it settle on the spot; the camera stands
+            // well back so the whole thing is in frame at once.
+            var far = sky + fwd * 22f;
+            var storm = new HarvestMoon { Src = p, Dir = fwd, Dmg = 1f, MaxDist = 0.05f, Area = 6f, Linger = 9f };
+            g.AddChild(storm); storm.GlobalPosition = far;
+            await WaitFrames(14);
+            if (GodotObject.IsInstanceValid(storm)) p.LookAtForTest(storm.GlobalPosition);
+            await WaitFrames(2);
+            _warnings.Add($"HM storm framing: {far.DistanceTo(p.GlobalPosition):0.0}u from the camera, orbiting={(GodotObject.IsInstanceValid(storm) && storm.Orbiting)}");
+            await Capture("03_storm_outside");
+            foreach (var h in HarvestMoon.All.ToArray()) if (GodotObject.IsInstanceValid(h)) h.QueueFree();
+            await WaitFrames(10);
+        }
+
+        // THE TWO REPLACEMENT DOOM MODS. Pincushion replaced Turncoat, Dust Devil replaced Fray. Both are brand-new
+        // entities, so both are asserted on effects out in the world AND photographed against open sky — a compile
+        // says nothing about whether pins actually come down or a whirl actually stands.
+        private async Task DoomModsScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            if (p.WitchIndex != 6) { _errors.Add($"expected Forsaken (6), got witch {p.WitchIndex}"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.GodMode = true;
+            await WaitFrames(40);
+            g.DebugClearLevelUp();
+            await WaitFrames(20);
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+
+            // ---- (1) PINCUSHION: the pierce ramp is the mechanic, so it has to escalate with a crowd ----
+            var at = p.GlobalPosition + fwd * 10f;
+            for (int i = 0; i < 6; i++)
+            {
+                var e = g.SpawnEnemyForTest("brute", at + new Vector3(Mathf.Cos(i * 1.05f) * 3.2f, 0f, Mathf.Sin(i * 1.05f) * 3.2f));
+                if (e != null) e.Root(60f);
+            }
+            await WaitFrames(25);
+            p.LookAtForTest(at + Vector3.Up * 0.8f);
+            await WaitFrames(4);
+            var pf = new PinFall { Src = p, Radius = 7f, DoomEach = 6f, HitDmg = 4f, Pins = 10 };
+            g.AddChild(pf); pf.GlobalPosition = new Vector3(at.X, 0.02f, at.Z);
+            await WaitFrames(14);
+            await Capture("00_pins_falling");        // mid-volley: pins must be in the AIR, not all landed
+            await WaitFrames(90);
+            _warnings.Add($"PINS: {pf.Landed} landed, {pf.Pierced} pierces, {pf.Crits} crit");
+            if (pf.Landed == 0) _errors.Add("no pin ever landed");
+            if (pf.Pierced == 0) _errors.Add("the volley landed in a packed circle and pierced nothing");
+            await Capture("01_pins_landed");
+            g.ClearEnemies(); await WaitFrames(10);
+
+            // ---- (2) DUST DEVIL: it must bank Doom across the circle and fling only what enters the eye ----
+            var at2 = p.GlobalPosition + fwd * 10f;
+            var mid = g.SpawnEnemyForTest("swarmer", at2);                                   // in the eye
+            var rim = g.SpawnEnemyForTest("brute", at2 + fwd.Rotated(Vector3.Up, 1.57f) * 6.5f);  // in the circle, outside the eye
+            var far = g.SpawnEnemyForTest("brute", at2 + fwd.Rotated(Vector3.Up, 1.57f) * 16f);   // well outside
+            if (rim != null) rim.Root(60f);
+            if (far != null) far.Root(60f);
+            await WaitFrames(25);
+            var dd = new DustDevil { Src = p, Radius = 8f, DoomRate = 4f, Dur = 6f };
+            g.AddChild(dd); dd.GlobalPosition = new Vector3(at2.X, 0.02f, at2.Z);
+            await WaitFrames(6);
+            p.LookAtForTest(at2 + Vector3.Up * 1.2f);
+            await WaitFrames(30);
+            await Capture("02_dust_devil");
+            await WaitFrames(120);
+            float dRim = rim != null && GodotObject.IsInstanceValid(rim) ? rim.DoomShownBank : 0f;
+            float dFar = far != null && GodotObject.IsInstanceValid(far) ? far.DoomShownBank : 0f;
+            _warnings.Add($"DUST DEVIL: banked {dd.Banked:0.0} total, {dd.Flung} flung | in-circle foe {dRim:0.0}, outside foe {dFar:0.0}");
+            if (dd.Banked <= 0.01f) _errors.Add("the dust devil stood in a crowd and banked no Doom");
+            if (dFar > 0.01f) _errors.Add($"a foe {16f:0}u away banked {dFar:0.0} — the circle is not bounding it");
+            foreach (var d in DustDevil.All.ToArray()) if (GodotObject.IsInstanceValid(d)) d.QueueFree();
+            g.ClearEnemies(); await WaitFrames(10);
+
+            // ---- (3) BEAUTY: both against open sky, where a silhouette either reads or it does not ----
+            var sky = p.GlobalPosition + Vector3.Up * 60f;
+            p.GlobalPosition = sky;
+            await WaitFrames(20);
+            var bAt = sky + fwd * 12f;
+            p.LookAtForTest(bAt);
+            var dd2 = new DustDevil { Src = p, Radius = 8f, DoomRate = 1f, Dur = 8f };
+            g.AddChild(dd2); dd2.GlobalPosition = bAt - Vector3.Up * 2.5f;
+            var pf2 = new PinFall { Src = p, Radius = 7f, DoomEach = 1f, HitDmg = 1f, Pins = 10 };
+            g.AddChild(pf2); pf2.GlobalPosition = bAt - Vector3.Up * 2.5f;
+            await WaitFrames(16);
+            await Capture("03_beauty_sky");
+            foreach (var d in DustDevil.All.ToArray()) if (GodotObject.IsInstanceValid(d)) d.QueueFree();
+            foreach (var f in PinFall.All.ToArray()) if (GodotObject.IsInstanceValid(f)) f.QueueFree();
+            await WaitFrames(10);
+        }
+
         // FAE HIDDEN ROUTES. The last three of the ten witches. Ringmistress hangs off her ring's EXPIRY, which
         // nothing else in the game keys on, and Fatespinner casts abilities she does not own — both are the kind of
         // thing that can silently do nothing, so both are asserted on effects out in the world.
@@ -4550,11 +4972,13 @@ namespace Grove.Dev.Ai
 
             // ---- (3) SINGULARITY: a marked foe collapses on death ----
             p.Singularity = true;
-            var doomed = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 12f);
+            // SMALLER FOES on purpose: a brute is tall and wide enough to stand directly in front of the collapse and hide
+            // the whole effect, which is exactly what the first captures of this leg photographed.
+            var doomed = g.SpawnEnemyForTest("swarmer", p.GlobalPosition + fwd * 12f);
             var pulled = new System.Collections.Generic.List<Enemy>();
             for (int i = 0; i < 4; i++)
             {
-                var e = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 12f + fwd.Rotated(Vector3.Up, i * 1.57f) * 6f);
+                var e = g.SpawnEnemyForTest("swarmer", p.GlobalPosition + fwd * 12f + fwd.Rotated(Vector3.Up, i * 1.57f) * 6f);
                 if (e != null) pulled.Add(e);
             }
             await WaitFrames(30);
@@ -4582,6 +5006,36 @@ namespace Grove.Dev.Ai
             }
             p.Singularity = false;
             g.ClearEnemies(); await WaitFrames(10);
+
+            // ---- (4) SPELLBLADE BEAUTY SHOT — the blade in PROFILE, against sky ----
+            // The legs above photograph the sword end-on, because it aims at its target and the camera is behind it:
+            // a sword pointing away from you is a cross, and its shape and surface cannot be judged from that. With no
+            // foe in range ArcaneSword.Nearest() returns null and the blade just spins in place, which is exactly the
+            // turntable this needs. Up in the air so the warm grove floor stops competing with a violet weapon.
+            var skyA = p.GlobalPosition + Vector3.Up * 60f;
+            p.GlobalPosition = skyA;
+            await WaitFrames(20);
+            var fwdA = -p.GlobalTransform.Basis.Z; fwdA.Y = 0f; fwdA = fwdA.Normalized();
+            var swordAt = skyA + fwdA * 5f;   // close enough to judge; at 7u the blade was ~60px, at 3.4u it overflowed the frame
+            p.LookAtForTest(swordAt);
+            // DETERMINISTIC TURNTABLE. ArcaneSword hunts the nearest foe within 70u and leaves at 62u/s, so the first
+            // two attempts at this shot photographed empty sky: any straggler anywhere in the grove pulled it out of
+            // frame before the capture. Clearing the field is what makes Nearest() return null, which is what makes it
+            // hover and spin in place instead of flying.
+            g.ClearEnemies();
+            await WaitFrames(8);
+            var sw = new ArcaneSword { Src = p, Dmg = 1f, MarkDur = 1f, Radius = 1f };
+            g.AddChild(sw); sw.GlobalPosition = swordAt;
+            sw.Rotation = new Vector3(0f, Mathf.Pi * 0.5f, 0f);   // broadside to the camera: a SWORD, not a cross
+            await WaitFrames(8);
+            // RE-AIM IMMEDIATELY BEFORE THE SHUTTER. She is stood on nothing 60u up and falls the whole time, so an
+            // aim taken at spawn has drifted by the time the frame is grabbed — which is how the last attempt caught
+            // the blade half out of the top of the screen.
+            if (GodotObject.IsInstanceValid(sw)) p.LookAtForTest(sw.GlobalPosition);
+            await WaitFrames(2);
+            await Capture("06_sword_profile");
+            if (GodotObject.IsInstanceValid(sw)) sw.QueueFree();
+            await WaitFrames(10);
         }
 
         // GALE HIDDEN ROUTES. Two of the three were literal near-copies of visible keystones (Skydancer vs

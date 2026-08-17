@@ -1,4 +1,4 @@
-using Godot;
+﻿using Godot;
 using System.Collections.Generic;
 
 // Phase-2 networking foundation: LAN host/join (no password), and live position sync so
@@ -1585,6 +1585,22 @@ public partial class Net : Node
             case 67: Game.I.SpawnEmberMeteorGhost(o, a, b > 0.1f ? b : 1.7f); break;                                     // Ember meteor ghost (a=radius, b=fall time; host owns damage)
             case 68: Game.I.SpawnEmberBurst(o, Mathf.Max(3f, a), false); Game.I.VfxRing(o, c, Mathf.Max(4f, a * 1.3f), 0.5f); break;   // Meteor Descent launch/impact (a=radius)
             case 69: Game.I.SpawnEmberBurst(o, Mathf.Max(4f, a), false); Game.I.VfxRing(o, c, a * 1.2f, 0.5f); break;    // Wildfire Rush activation tell
+            // ---- the DOOM kit's three placed entities. VISUAL-ONLY copies (Remote = true): the caster's machine owns
+            // every application, and Enemy.Hurt / AddDoom already route a client's to the host. Without these an ally
+            // watches foes rot with nothing on screen causing it. ----
+            case 85: { var dorb = new DoomOrb { Remote = true, Dir = dir, AreaMul = Mathf.Max(0.1f, a), Life = Mathf.Max(1f, b) };
+                       Game.I.AddChild(dorb); dorb.GlobalPosition = o; break; }                                          // Cortège orb (a=area, b=life)
+            case 86: { var pfall = new PinFall { Remote = true, Radius = Mathf.Max(1f, a), Pins = Mathf.Clamp((int)b, 1, 24) };
+                       Game.I.AddChild(pfall); pfall.GlobalPosition = o; break; }                                        // Pincushion volley (a=radius, b=pins)
+            // (HARVEST MOON) 88 = the crescent launching, 89 = its retrigger/settle. Visual-only on peers that did
+            // not cast it; the caster's machine owns every cut.
+            case 88: { var hmv = new HarvestMoon { Remote = true, Dir = dir, MaxDist = Mathf.Max(1f, a), Area = Mathf.Max(1f, b) };
+                       Game.I.AddChild(hmv); hmv.GlobalPosition = o; break; }
+            case 89: { foreach (var h in HarvestMoon.All.ToArray())
+                           if (h != null && GodotObject.IsInstanceValid(h) && h.Remote) { h.GlobalPosition = o; h.Retrigger(); }
+                       break; }
+            case 87: { var dd = new DustDevil { Remote = true, Radius = Mathf.Max(1f, a), Dur = Mathf.Max(0.5f, b) };
+                       Game.I.AddChild(dd); dd.GlobalPosition = o; break; }                                              // Dust Devil (a=radius, b=duration)
             case 70: Game.I.SpawnEmberBurst(o, Mathf.Max(3f, a), false); break;                                         // Phoenix aura pulse / activation / rebirth (a=radius)
             case 72: { var fw = new FireWall { Remote = true, Center = o, Radius = a, Dur = b }; Game.I.AddChild(fw); fw.GlobalPosition = o; break; }   // Ring of Fire ghost (a=radius, b=dur)
             case 73: { var fb = new Fireball { Remote = true, Dir = dir, Speed = a, BlastRadius = b }; Game.I.AddChild(fb); fb.GlobalPosition = o; break; }   // Fireball ghost (a=speed, b=blastR)
@@ -2364,8 +2380,10 @@ public partial class Net : Node
                 Rpc(nameof(NetState), gp.X, gp.Y, gp.Z, p.Rotation.Y, p.Floating);
                 // (MP DAMAGE PROFILE) ~4Hz, clients only. The host resolves every status tick, detonation and shatter,
                 // so it needs the CASTER's element/curse/Doom/frost numbers — without this it substitutes its own witch's.
-                // Cheap enough to send unconditionally: 20 floats every quarter second, and card pickups are the only
-                // thing that changes it, so there is no value in dirty-tracking a packet this small.
+                // Cheap enough to send unconditionally: CasterProfile.Slots floats every quarter second (21 legacy +
+                // one per element = 32 today), and card pickups are the only thing that changes it, so there is no
+                // value in dirty-tracking a packet this small. Length is not fixed — see CasterProfile.Unpack, which
+                // reads whatever the sender had, so peers on different builds interoperate.
                 if (!IsHost && ++_profTick >= 5)
                 {
                     _profTick = 0;
@@ -2412,7 +2430,7 @@ public partial class Net : Node
                     float hpf = p.S.MaxHp > 0 ? Mathf.Clamp(p.Hp / p.S.MaxHp, 0f, 1f) : 0f;
                     float mnf = p.S.ManaMax > 0 ? Mathf.Clamp(p.Mana / p.S.ManaMax, 0f, 1f) : 0f;
                     float shf = p.MaxShield > 0.5f ? Mathf.Clamp(p.Shield / p.MaxShield, 0f, 1f) : 0f;
-                    int packed = p.ArmorPacked | (p.StunStateNet << 8) | ((Game.I != null && Game.I.MenuImmune) ? (1 << 10) : 0) | (p.SpecterActive ? (1 << 11) : 0);   // bit 10 = in a menu → bubble+meditation; bit 11 = Specter → violet projection
+                    int packed = p.ArmorPacked | (p.StunStateNet << 8) | ((Game.I != null && Game.I.MenuImmune) ? (1 << 10) : 0) | (p.SpecterActive ? (1 << 11) : 0) | (p.Phasing ? (1 << 12) : 0);   // bit 10 = in a menu → bubble+meditation; bit 11 = Specter → violet projection; bit 12 = Phase Walker → arcane energy outline
                     Rpc(nameof(NetVitals), hpf, mnf, shf, p.BlessedT, p.BloodStacks, packed, p.WitchIndex, p.BarkFrac, p.EclipseActive01, p.StormActive ? 1f : 0f, p.S.Luck);
                 }
             }
