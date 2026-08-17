@@ -405,9 +405,15 @@ public static class Perks
         ("Ironbark ★","+12% resistance, +80 health", p=>{Res(p,0.12f); HP(p,80f);}),                                                   // K4
     };
     private static HiddenRoute[] VerdantRoutes() => new[]{
-        new HiddenRoute { Name="Grovekeeper", Desc="+2 tree-ents, +50% ent damage, grow faster", Req=VerA, Apply=p=>{Ents(p,2); p.MinionDmgMul+=0.5f; Grow(p,1);} },
-        new HiddenRoute { Name="Ancient Warden", Desc="+80 HP, +12% resist, +12% area, +10% range", Req=VerCD, Apply=p=>{HP(p,80f); Res(p,0.12f); Area(p,0.12f); Rng(p,0.1f);} },
-        new HiddenRoute { Name="Worldtree", Desc="+3 ents, +50% ent dmg, +60% poison, +60 HP", Req=VerAB, Apply=p=>{Ents(p,3); p.MinionDmgMul+=0.5f; p.PoisonMul+=0.6f; HP(p,60f);} },
+        // MECHANICS, NOT STAT BUNDLES — same rule as Lunar/Divine/Crimson. Every one of these was previously a near
+        // copy of a VISIBLE keystone in the same tree (Grovekeeper vs Elder Grove ★ was +2 ents / +ent damage / grow
+        // faster in both), so the hardest content in the tree paid out a node you can see from the start.
+        new HiddenRoute { Name="Grovekeeper", Desc="ents rise plated in thorns that burst",
+            Req=VerA, Apply=p=>{p.Grovekeeper=true; Ents(p,1); p.MinionDmgMul+=0.2f;} },
+        new HiddenRoute { Name="Ancient Warden", Desc="your grove takes a share of every blow",
+            Req=VerCD, Apply=p=>{p.AncientWarden=true; HP(p,40f); Res(p,0.06f);} },
+        new HiddenRoute { Name="Worldtree", Desc="ents envenom; 1 in 3 snipes needles",
+            Req=VerAB, Apply=p=>{p.Worldtree=true; p.PoisonMul+=0.25f; Ents(p,1);} },
     };
 
     // ===== GALE (4) — A duelist · B gusts · C flight (dash/jump) · D stormguard =====
@@ -432,9 +438,14 @@ public static class Perks
         ("Eye of Calm ★","+12% resist, +60 HP, +50% shield", p=>{Res(p,0.12f); HP(p,60f); Shd(p,0.1f);}),                               // K4
     };
     private static HiddenRoute[] GaleRoutes() => new[]{
-        new HiddenRoute { Name="Duelist", Desc="+10% crit, +25% crit dmg, +2 pierce, +8% dmg", Req=GalA, Apply=p=>{Crit(p,0.1f); CritD(p,0.25f); Prc(p,2); A(p,0.08f);} },
-        new HiddenRoute { Name="Skydancer", Desc="+2 dash charges, +2.5 distance, +25% jump", Req=GalC, Apply=p=>{p.S.DashCharges+=2; Dash(p,2.5f); Jmp(p,0.25f); HP(p,40f);} },
-        new HiddenRoute { Name="Storm Sovereign", Desc="+70% gust power, +18% dmg, +12% crit", Req=GalBC, Apply=p=>{Gust(p,0.7f); A(p,0.18f); Crit(p,0.12f); Area(p,0.12f);} },
+        // Skydancer was ALMOST EXACTLY Windwalker ★ two rows above it (+2 dash / +distance / +jump); Storm Sovereign
+        // was Tempest Lord ★ with a damage rider. Both are mechanics now.
+        new HiddenRoute { Name="Duelist", Desc="every hit you land in the air crits",
+            Req=GalA, Apply=p=>{p.Duelist=true; CritD(p,0.2f);} },
+        new HiddenRoute { Name="Skydancer", Desc="dash straight through foes, cutting them",
+            Req=GalC, Apply=p=>{p.Skydancer=true; p.S.DashCharges++; Dash(p,1.5f);} },
+        new HiddenRoute { Name="Storm Sovereign", Desc="full slams launch foes — and you after",
+            Req=GalBC, Apply=p=>{p.StormSovereign=true; Gust(p,0.3f); A(p,0.08f);} },
     };
 
     // ===== FROST (5) — A the snipe (range/charge) · B rime (freeze) · C shatter · D rimeguard =====
@@ -459,9 +470,13 @@ public static class Perks
         ("Cold Sovereign ★","+12% resist, +55 HP, +50% shield", p=>{Res(p,0.12f); HP(p,55f); Shd(p,0.1f);}),                            // K4
     };
     private static HiddenRoute[] FrostRoutes() => new[]{
-        new HiddenRoute { Name="Frozen Sniper", Desc="+20% range, +0.6 charge, +0.5 power, +25% crit", Req=FroA, Apply=p=>{Rng(p,0.2f); Chg(p,0.6f); Pow(p,0.5f); CritD(p,0.25f);} },
-        new HiddenRoute { Name="Frost Fortress", Desc="+40% shatter, +1.5 freeze seed, +60 HP", Req=FroCD, Apply=p=>{p.ShatterPowerMul+=0.4f; p.ShatterFreezeStacks+=1.5f; HP(p,60f); Res(p,0.12f);} },
-        new HiddenRoute { Name="Absolute Zero", Desc="freeze near-instantly, +1.5s frozen, +50% shatter", Req=FroBC, Apply=p=>{Thaw(p,0.6f); p.FrostDurBonus+=1.5f; p.ShatterPowerMul+=0.5f; p.FreezeRate+=0.6f; HP(p,40f);} },
+        // Frost Fortress was Grand Shatter ★ plus HP; Absolute Zero was Zero Point ★ plus a shatter rider. Mechanics now.
+        new HiddenRoute { Name="Frozen Sniper", Desc="the further the spear flies, the harder",
+            Req=FroA, Apply=p=>{p.FrozenSniper=true; Rng(p,0.1f); Chg(p,0.3f);} },
+        new HiddenRoute { Name="Frost Fortress", Desc="shatters plate you in rime that bites back",
+            Req=FroCD, Apply=p=>{p.FrostFortress=true; HP(p,40f); Res(p,0.06f);} },
+        new HiddenRoute { Name="Absolute Zero", Desc="bank intercepts: freeze a shot in mid-air",
+            Req=FroBC, Apply=p=>{p.AbsoluteZero=true; p.ShatterFreezeStacks+=0.5f; p.FrostDurBonus+=0.5f;} },
     };
 
     // ===== FORSAKEN (6) — A the Doom · B the spread · C the focus · D wraith =====
@@ -489,9 +504,13 @@ public static class Perks
         ("Revenant King ★","+12% resist, +60 HP, +50% shield", p=>{Res(p,0.12f); HP(p,60f); Shd(p,0.1f);}),                             // K4
     };
     private static HiddenRoute[] ForsakenRoutes() => new[]{
-        new HiddenRoute { Name="Hexer", Desc="+20% to doomed, +35% Doom power, +buildup", Req=ForA, Apply=p=>{p.CurseBonusMul+=0.2f; p.DoomPower+=0.35f; p.CurseRate+=0.5f;} },
-        new HiddenRoute { Name="Soul Eater", Desc="+15% beam siphon, +10% lifesteal, +60 HP", Req=ForCD, Apply=p=>{Beam(p,0.15f); Life(p,0.1f); HP(p,60f); Res(p,0.12f);} },
-        new HiddenRoute { Name="Doom Herald", Desc="+4 blast seeds, +25% to doomed, +1.5 reach", Req=ForBA, Apply=p=>{Links(p,4); p.CurseBonusMul+=0.25f; p.DoomSpreadRadius+=1.5f; Beam(p,0.15f); HP(p,40f);} },
+        // MECHANICS, not stat bundles — Soul Eater was ~Soul Glutton ★ and Doom Herald ~Coven's Grip ★.
+        new HiddenRoute { Name="Hexer", Desc="the doomed pass their bank on as they die",
+            Req=ForA, Apply=p=>{p.Hexer=true; p.CurseBonusMul+=0.12f; p.CurseRate+=0.3f;} },
+        new HiddenRoute { Name="Soul Eater", Desc="your beam raises what it kills as a wraith",
+            Req=ForCD, Apply=p=>{p.SoulEater=true; Beam(p,0.08f); HP(p,40f);} },
+        new HiddenRoute { Name="Doom Herald", Desc="your presence banks Doom on all around you",
+            Req=ForBA, Apply=p=>{p.DoomHerald=true; p.DoomPower+=0.15f; Links(p,1);} },
     };
 
     // ===== EMBER (7) — A burn · B Living Bomb · C reach & meteor · D cinder =====
@@ -516,9 +535,13 @@ public static class Perks
         ("Living Pyre ★","+12% resist, +60 HP, +50% shield", p=>{Res(p,0.12f); HP(p,60f); Shd(p,0.1f);}),                                // K4
     };
     private static HiddenRoute[] EmberRoutes() => new[]{
-        new HiddenRoute { Name="Firestarter", Desc="+60% burn damage, +10% crit, +25% crit dmg", Req=EmbA, Apply=p=>{p.EmberBurnMul+=0.6f; Crit(p,0.1f); CritD(p,0.25f);} },
-        new HiddenRoute { Name="Skyfire", Desc="+40% flame reach, +0.6 power, +12% range", Req=EmbC, Apply=p=>{p.FlameReachMul+=0.4f; Pow(p,0.6f); Rng(p,0.12f); HP(p,40f);} },
-        new HiddenRoute { Name="Cataclysm", Desc="+50% burn, +50% Living Bomb, +25% reach", Req=EmbAB, Apply=p=>{p.EmberBurnMul+=0.5f; p.LivingBombMul+=0.5f; p.FlameReachMul+=0.25f; HP(p,40f);} },
+        // Firestarter was ~Conflagration ★ and Skyfire ~Falling Sky ★. Mechanics now.
+        new HiddenRoute { Name="Firestarter", Desc="fire spreads from the burning to the near",
+            Req=EmbA, Apply=p=>{p.Firestarter=true; p.EmberBurnMul+=0.2f;} },
+        new HiddenRoute { Name="Skyfire", Desc="your meteor is chased by a rain of strikes",
+            Req=EmbC, Apply=p=>{p.Skyfire=true; p.FlameReachMul+=0.15f; Rng(p,0.08f);} },
+        new HiddenRoute { Name="Cataclysm", Desc="every 75 Combo: a hunting fire tornado",
+            Req=EmbAB, Apply=p=>{p.Cataclysm=true; p.LivingBombMul+=0.2f;} },
     };
 
     // ===== ARCANE (8) — A the barrage · B sigils (marks) · C the blink · D ward =====
@@ -544,9 +567,13 @@ public static class Perks
         ("Warpguard ★","+12% resist, +60 HP, +0.04 mana per crit", p=>{Res(p,0.12f); HP(p,60f); p.ArcaneCritManaBonus+=0.04f;}),               // K4
     };
     private static HiddenRoute[] ArcaneRoutes() => new[]{
-        new HiddenRoute { Name="Spellblade", Desc="+12% crit, +30% crit dmg, +25% proj speed", Req=ArcA, Apply=p=>{Crit(p,0.12f); CritD(p,0.3f); Prj(p,0.25f); p.ArcaneCritManaBonus+=0.03f;} },
-        new HiddenRoute { Name="Phase Walker", Desc="+3 dash distance, +1 charge, +1 mana", Req=ArcC, Apply=p=>{Dash(p,3f); p.S.DashCharges++; DashCut(p,0.8f); Mana(p,1f); Res(p,0.12f);} },
-        new HiddenRoute { Name="Singularity", Desc="+25% arcane dmg, +12% crit, +50% crit dmg", Req=ArcAB, Apply=p=>{p.ArcanePowerMul+=0.25f; Crit(p,0.12f); CritD(p,0.5f); p.ArcaneCritManaBonus+=0.04f;} },
+        // Phase Walker was ~Blinkmaster ★. Mechanics now.
+        new HiddenRoute { Name="Spellblade", Desc="every 25 Combo: a sword hurls itself",
+            Req=ArcA, Apply=p=>{p.Spellblade=true; Crit(p,0.06f); p.ArcanePowerMul+=0.08f;} },
+        new HiddenRoute { Name="Phase Walker", Desc="dashing phases you out until you attack",
+            Req=ArcC, Apply=p=>{p.PhaseWalker=true; Dash(p,1.2f); p.S.DashCharges++;} },
+        new HiddenRoute { Name="Singularity", Desc="marked foes collapse when they die",
+            Req=ArcAB, Apply=p=>{p.Singularity=true; p.ArcanePowerMul+=0.12f; p.ArcaneMarkDur+=0.8f;} },
     };
 
     // ===== fallback generic (unused now that all 9 are themed) =====
@@ -579,12 +606,15 @@ public static class Perks
         ("Thornward ★","+12% resist, +60 HP, +50% shield", p=>{Res(p,0.12f); HP(p,60f); Shd(p,0.1f);}),               // K4
     };
     private static HiddenRoute[] FaeRoutes() => new[]{
-        new HiddenRoute { Name="Ringmistress", Desc="+2 guardians, +10% area, +20% guardian damage",
-            Req=FaeA, Apply=p=>{Gd(p,2); Area(p,0.1f); Pow(p,0.6f);} },
-        new HiddenRoute { Name="Fatespinner", Desc="+8% wild chance, +30% wild damage, sooner",
-            Req=FaeB, Apply=p=>{WildC(p,0.08f); WildPow(p,0.3f); WildIcd(p,0.9f);} },
-        new HiddenRoute { Name="Thornrunner", Desc="+0.6 speed, +1.5 dash, +10% resist, +40 health",
-            Req=FaeCD, Apply=p=>{Sp(p,0.6f); Dash(p,1.5f); Res(p,0.1f); HP(p,40f);} },
+        // MECHANICS, not stat bundles. Ringmistress was a BYTE-FOR-BYTE copy of the visible Court Eternal ★ keystone
+        // (Gd 2 / Area 0.1 / Pow 0.6, identical), Fatespinner was Wyrdmother ★ within a couple of points, and
+        // Thornrunner was Windrunner ★ blended with Thornward ★. The worst duplication in the whole tree.
+        new HiddenRoute { Name="Ringmistress", Desc="an ending revel looses its guardians outward",
+            Req=FaeA, Apply=p=>{p.Ringmistress=true; Gd(p,1); Pow(p,0.2f);} },
+        new HiddenRoute { Name="Fatespinner", Desc="every 60 Combo: a random finisher, random level",
+            Req=FaeB, Apply=p=>{p.Fatespinner=true; WildC(p,0.04f); WildPow(p,0.1f);} },
+        new HiddenRoute { Name="Thornrunner", Desc="dash 50% further, trailing briars that slow",
+            Req=FaeCD, Apply=p=>{p.Thornrunner=true; Sp(p,0.3f); HP(p,30f);} },
     };
 
     private static (string n, string d, System.Action<Player> a)[] GenericDefs(int w)

@@ -60,6 +60,12 @@ an additive ring with `DamageTypes.Col(Holy)`** — it is a pale near-white and 
 sibling. **An X fired directly away from the camera cannot read as an X** (it foreshortens to a dot at the
 crosshair) — the blades face the caster and the X travels. `Rotation.z` rotates about GLOBAL Z, not the travel axis.
 
+**Combo-gated routes charge like MINORS** (superseded the original rule). They accumulate combo *gain* via
+`Player.RouteCharge` and zero on firing, exactly as `TickMinors` does. Keying on the live `Combo` counter crossing a
+multiple — which is what shipped first — quietly required 50 hits in ONE UNBROKEN chain, because `Combo` resets to 0
+when the window lapses. Nothing else presented as a cantrip behaves that way. Assert it by charging partway, BREAKING
+the chain, and proving the banked progress survives.
+
 **Harness.** A scenario that KILLS things opens the level-up screen, which takes the game out of `GameState.Playing`
 and stops `Player.Combat` entirely — call `Game.DebugClearLevelUp()` before any input-driven section that follows
 kills, and again before a capture. A red VFX cannot be judged from behind Crimson (robe + aura + crit numbers are all
@@ -90,8 +96,8 @@ to fire. Route descriptions must be ≤ ~50 chars for the perk panel, and WRAP i
   `1 → 0`. ORB `frac 0.64` at combo 32; crossing 50 fires the orb.
 - `divine_routes` → passed. Archon's ring renders gold + terrain-conforming on Divine, fully absent once cleared.
   SUNMOTE `frac 0.60` at combo 18; crossing 30 fires the great mote.
-- `perk_audit` → all six route-description clip warnings cleared. **Still fails on 5 dead Forsaken perks**
-  (`Farhex`, `Anathema`, `Sympathy`, `Grim Chorus`, `Deep Hex`) — confirmed dead at HEAD, untouched by this work.
+- `perk_audit` → all six route-description clip warnings cleared. (The 5 "dead Forsaken perks" once reported here
+  were a HARNESS blind spot, not a tree bug — see `hidden-routes-verdant-gale-frost.md` §5. Audit is clean now.)
 - Inspected by eye: aura idle/occupied/flare, the pip row at 4K, the LASH/ORB/BLADES chips, `HIDDEN PATHS`, both
   bleed pips side by side, the lashing X from the side, and the Archon ring on/off.
 
@@ -108,7 +114,7 @@ to fire. Route descriptions must be ≤ ~50 chars for the perk panel, and WRAP i
    foreshortens). A screen-facing flash near the reticle would fix it if it matters.
 6. **Archon's ring also requires `Interventions > 0`** — my addition, not asked for. Showing a reach she cannot use
    would be a lie, but it is worth confirming.
-7. **5 dead perks in Forsaken's tree** (pre-existing) — real bug, unowned.
+7. ~~5 dead perks in Forsaken's tree~~ — RESOLVED: a harness blind spot, not a tree bug. `perk_audit` reports 0 dead.
 
 ## 7. Briefly-rejected approaches
 

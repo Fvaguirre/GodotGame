@@ -1,4 +1,4 @@
-using Godot;
+﻿using Godot;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -39,6 +39,13 @@ namespace Grove.Dev.Ai
             { "nerf_shrine", 0 },       // NERFER: single random shrine, escalating soul toll, and the Summoning's stand-in-the-circle countdown gate
             { "divine_routes", 1 },     // DIVINE: Archon's 15u reach ring judged on HER (not on Crimson, whose blood aura sat on top of it) + the Sun Cleric chip
             { "lunar_routes", 0 },      // LUNAR: Silver Reaper's live-blade count (real crescents in the air, then the recall), and Lunar Colossus's 50-Combo orb + its route chip
+            { "verdant_routes", 3 },    // VERDANT: Grovekeeper's rolled thorn plating (1-3, bursts), Ancient Warden's damage share + tether, Worldtree's full poison + needler ents
+            { "gale_routes", 4 },       // GALE: Duelist's airborne auto-crit + its ALOFT chip, Skydancer's pass-through dash cut, Storm Sovereign's launch + jump reset
+            { "frost_routes", 5 },      // FROST: Frozen Sniper's distance scaling, Frost Fortress's rime plating, Absolute Zero's 10u intercept → frozen shot → area freeze
+            { "fae_routes", 9 },        // FAE: Ringmistress's outward volley on revel end, Fatespinner's 60-combo random finisher, Thornrunner's longer dash + briar trail
+            { "forsaken_routes", 6 },   // FORSAKEN: Hexer's Doom inheritance on death, Soul Eater's wraith, Doom Herald's passive aura
+            { "ember_routes", 7 },      // EMBER: Firestarter's spread, Skyfire's meteor rain, Cataclysm's 75-combo hunting firenado
+            { "arcane_routes", 8 },     // ARCANE: Spellblade's 25-combo sword + mark, Phase Walker's immunity/cancel, Singularity's collapse
             { "blood_dump", 2 },        // CRIMSON: the reworked Blood-Stack dump — a tap must NOT drain the bank, a full hold cashes ALL of it, the HUD previews the spend, and overflow at cap mends instead of voiding
             { "crimson_rite", 0 },      // NERFER Sacrifice: blood sigils → pentagram draws over the boss → horde cut down + spawn silence
             { "hollow_man", 1 },        // THE HOLLOW MOON: authored GLB + every attack's wind-up clip/gesture/hand-glow + the 20%-HP charge
@@ -176,6 +183,13 @@ namespace Grove.Dev.Ai
                 case "nerf_shrine": await NerfShrineScenario(); break;
                 case "divine_routes": await DivineRoutesScenario(); break;
                 case "lunar_routes": await LunarRoutesScenario(); break;
+                case "verdant_routes": await VerdantRoutesScenario(); break;
+                case "fae_routes": await FaeRoutesScenario(); break;
+                case "forsaken_routes": await ForsakenRoutesScenario(); break;
+                case "ember_routes": await EmberRoutesScenario(); break;
+                case "arcane_routes": await ArcaneRoutesScenario(); break;
+                case "gale_routes": await GaleRoutesScenario(); break;
+                case "frost_routes": await FrostRoutesScenario(); break;
                 case "blood_dump": await BloodDumpScenario(); break;
                 case "crimson_rite": await CrimsonRiteScenario(); break;
                 case "hollow_man": await HollowMoonScenario(); break;
@@ -899,6 +913,11 @@ namespace Grove.Dev.Ai
                 Add(p.FreezeRate); Add(p.FrostDurBonus); Add(p.FreezeThreshMul); Add(p.ShatterPowerMul); Add(p.ShatterFreezeStacks);
                 Add(p.MaxLinks); Add(p.CurseRate); Add(p.CurseShareFrac); Add(p.CurseSpreadRange);
                 Add(p.CurseBonusMul); Add(p.CurseStackCap); Add(p.CurseBeamLifesteal);
+                // (DOOM) The three knobs her rework introduced were never added here, so every perk whose ONLY effect
+                // was one of them audited as "changed NOTHING — dead perk": Farhex, Anathema, Sympathy, Grim Chorus
+                // and Deep Hex. All five are live in game — DoomPower feeds her beam, cloud, minors, mods, finishers
+                // and ult, and the other two reach the enemy through CasterProfile. The audit was blind, not the tree.
+                Add(p.DoomPower); Add(p.DoomSpreadRadius); Add(p.DoomSplashBonus); Add(p.DoomFocus); Add(p.DoomRate);
                 Add(p.EmberBurnMul); Add(p.FlameReachMul); Add(p.LivingBombMul);
                 Add(p.ArcanePowerMul); Add(p.ArcaneCritManaBonus); Add(p.ArcaneMarkDur);
                 // (FAE) her ring cap and both Wild Magic knobs — a tree column and a card ladder BOTH feed these, so
@@ -1155,9 +1174,14 @@ namespace Grove.Dev.Ai
                     if (c == null || c.Hidden || !c.Affinity || string.IsNullOrEmpty(c.Title)) continue;
                     titles.Add(c.Title);
                     if (c.Rarity == Rarity.Common || c.Rarity == Rarity.Uncommon) lowTitles.Add(c.Title);
-                    // rarity only changes the NUMBERS in a desc, so strip digits: what's left identifies the effect
+                    // Rarity only changes the NUMBERS in a desc, so strip digits: what's left identifies the effect.
+                    // 's' goes too. Several cards pluralise off their own number — "+1 max fae guardian" against
+                    // "+2 max fae guardians" — so stripping digits alone left two shapes for one card and reported
+                    // Court of Wings, Sanguine Vessel and Guiding Light as title collisions that do not exist.
+                    // Dropping every 's' mangles all shapes identically, which is harmless when they are only ever
+                    // compared with each other.
                     var shape = new System.Text.StringBuilder();
-                    foreach (char ch in c.Desc ?? "") if (!char.IsDigit(ch) && ch != '.') shape.Append(ch);
+                    foreach (char ch in c.Desc ?? "") if (!char.IsDigit(ch) && ch != '.' && ch != 's' && ch != 'S') shape.Append(ch);
                     if (!byTitle.TryGetValue(c.Title, out var shapes)) byTitle[c.Title] = shapes = new HashSet<string>();
                     shapes.Add(shape.ToString());
                 }
@@ -1181,6 +1205,87 @@ namespace Grove.Dev.Ai
             }
             g.ChangeWitch(0);
             await WaitFrames(5);
+
+            // ---- CANTRIPS: one fixed rarity each, and the gold shrine actually stocks them ----
+            // The audit above only inspects AFFINITY cards, so cantrips were never covered by it at all — which is
+            // how they went so long registered at every rarity with identical effect.
+            {
+                var seen = new Dictionary<string, HashSet<Rarity>>();
+                foreach (var c in UpgradePool.DebugPool())
+                {
+                    if (c == null || c.Hidden || string.IsNullOrEmpty(c.Desc) || !c.Desc.StartsWith("CANTRIP")) continue;
+                    if (!seen.TryGetValue(c.Title, out var rs)) seen[c.Title] = rs = new HashSet<Rarity>();
+                    rs.Add(c.Rarity);
+                }
+                int nC = 0, nU = 0, nR = 0, nE = 0, nL = 0;
+                foreach (MinorType mt in System.Enum.GetValues(typeof(MinorType)))
+                {
+                    string title = MinorMeta.Name(mt);
+                    var want = MinorMeta.Tier(mt);
+                    if (!seen.TryGetValue(title, out var rs)) { _errors.Add($"cantrip '{title}' never appears in the card pool"); continue; }
+                    if (rs.Count != 1) _errors.Add($"cantrip '{title}' appears at {rs.Count} rarities — a cantrip's tier IS its power budget, so it must be exactly one");
+                    else if (!rs.Contains(want)) _errors.Add($"cantrip '{title}' rolls at the wrong rarity (wanted {want})");
+                    switch (want)
+                    {
+                        case Rarity.Common: nC++; break; case Rarity.Uncommon: nU++; break;
+                        case Rarity.Rare: nR++; break;   case Rarity.Epic: nE++; break; default: nL++; break;
+                    }
+                }
+                _warnings.Add($"CANTRIP tiers: {nC} Common · {nU} Uncommon · {nR} Rare · {nE} Epic · {nL} Legendary (of {seen.Count} found)");
+                if (seen.Count != 18) _errors.Add($"expected 18 cantrips in the pool, found {seen.Count}");
+                if (nL > 0) _errors.Add($"{nL} cantrip(s) sit at Legendary — that tier is reserved for the witch route cantrips");
+                if (nC + nU < 12) _errors.Add($"only {nC + nU} cantrips are Common/Uncommon — the bulk of them should be low-rarity");
+
+                // the gold (Fortune, kind 2) effigy must now stock cantrips rather than its old two-card theme
+                var rng = new RandomNumberGenerator(); rng.Randomize();
+                int cantripOffers = 0, offers = 0;
+                for (int i = 0; i < 40; i++)
+                    foreach (var c in UpgradePool.RollEffigy(p, rng, 2, 3))
+                    { offers++; if (c != null && (c.Desc ?? "").StartsWith("CANTRIP")) cantripOffers++; }
+                _warnings.Add($"GOLD effigy: {cantripOffers} of {offers} offers across 40 rolls were cantrips");
+                if (offers == 0) _errors.Add("the gold effigy produced no offers at all");
+                else if (cantripOffers == 0) _errors.Add("the gold effigy never offered a cantrip — its theme set is not picking them up");
+            }
+
+            // ---- CROSS-WITCH ELEMENT GATES ----
+            // A stat that only one witch's tree could write is now reachable by anyone who CARRIES that element.
+            // Asserted in both directions on a witch who is not its owner: hidden with no source, offered with one.
+            {
+                // RETRY THE SWAP. A single ChangeWitch(0) after the ten-witch loop above does not take — the run left
+                // her as the Fae witch, and "a bare Lunar witch already owns Fae" was this test lying about its own
+                // setup rather than a broken gate. Insist on the swap before asserting anything.
+                for (int i = 0; i < 12 && p.WitchIndex != 0; i++) { g.ChangeWitch(0); await WaitFrames(6); }
+                if (p.WitchIndex != 0) { _errors.Add($"could not swap to Lunar for the cross-witch check (stuck on witch {p.WitchIndex})"); }
+                p.Fin.Clear(); p.Mods.Clear();
+                await WaitFrames(2);
+
+                int FaeCards() { int n = 0; foreach (var c in UpgradePool.DebugPool()) if (c != null && !c.Hidden && (c.Title == "Wyrdtangle" || c.Title == "Ill Fortune")) n++; return n; }
+                int CurseCards() { int n = 0; foreach (var c in UpgradePool.DebugPool()) if (c != null && !c.Hidden && c.Title == "Deepening Dread") n++; return n; }
+
+                string finList = ""; foreach (var f in p.Fin) finList += $"{f.Type}({FinMeta.DType(f.Type)}) ";
+                string minList = ""; foreach (var n in p.Minors) minList += $"{n.Type}({MinorMeta.DType(n.Type)}) ";
+                _warnings.Add($"CROSS-WITCH baseline: witch={p.WitchIndex} WitchDamage={p.WitchDamage} fin=[{finList}] mods={p.Mods.Count} minors=[{minList}]");
+                bool fae0 = p.OwnsElement(DamageType.Fae), curse0 = p.OwnsElement(DamageType.Curse), wields0 = p.WieldsFae;
+                int faeOff0 = FaeCards(), curseOff0 = CurseCards();
+
+                p.Fin.Add(new FinisherSlot { Type = FinType.WispRoad, Rarity = Rarity.Rare, Every = 6 });   // a fae ability, equippable by any witch
+                p.Mods.Add(new Modifier { Type = ModType.Turncoat, Rarity = Rarity.Rare, Mag = 1f });        // a curse ability
+                await WaitFrames(2);
+                bool fae1 = p.OwnsElement(DamageType.Fae), curse1 = p.OwnsElement(DamageType.Curse), wields1 = p.WieldsFae;
+                int faeOff1 = FaeCards(), curseOff1 = CurseCards();
+
+                _warnings.Add($"CROSS-WITCH on Lunar — fae owned {fae0}->{fae1} (wields {wields0}->{wields1}), cards {faeOff0}->{faeOff1} | curse owned {curse0}->{curse1}, cards {curseOff0}->{curseOff1}");
+                if (fae0 || curse0) _errors.Add("a bare Lunar witch already 'owns' Fae or Curse — the gate is not gating");
+                if (faeOff0 != 0 || curseOff0 != 0) _errors.Add("cross-witch cards were offered to a witch carrying no source for them");
+                if (!fae1) _errors.Add("equipping a Fae finisher did not make her own the Fae element");
+                if (!wields1) _errors.Add("she owns a Fae ability but WieldsFae is false — Wild Magic still cannot fire for her");
+                if (!curse1) _errors.Add("equipping a Curse mod did not make her own the Curse element");
+                if (faeOff1 == 0) _errors.Add("owning a Fae ability offered her no Wild Magic card");
+                if (curseOff1 == 0) _errors.Add("owning a Curse ability offered her no Doom Power card");
+                p.Fin.Clear(); p.Mods.Clear();
+                await WaitFrames(2);
+            }
+
             await Capture("00_pool");
         }
 
@@ -3862,6 +3967,875 @@ namespace Grove.Dev.Ai
             g.ClearEnemies(); await WaitFrames(10);
         }
 
+        // VERDANT HIDDEN ROUTES. All three were stat bundles that near-duplicated a visible keystone; they are
+        // mechanics now, and each one lives on the GROVE rather than on her, which is what makes it worth asserting:
+        // the plating is per-ent and rolled, the damage share needs a live ent in reach, and the needler is a spawn
+        // mix. None of that is observable from her own stat block.
+        private async Task VerdantRoutesScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            if (p.WitchIndex != 3) { _errors.Add($"expected Verdant (3), got witch {p.WitchIndex}"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.GodMode = true;
+            await WaitFrames(40);
+            g.DebugClearLevelUp();
+            // STAY IN FIRST PERSON. Every tell this scenario judges is world-space and sits on the ENTS � in tp3 the
+            // witch is a large translucent green body parked directly between the camera and the grove, and two
+            // reframings could not get the thorn barbs into a countable state past her. FP has no body to occlude.
+            await WaitFrames(20);
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+
+            // ---- (1) GROVEKEEPER: every ent rises plated, 1-3, rolled ----
+            p.Grovekeeper = true;
+            foreach (var t in p.Ents.ToArray()) if (t != null && GodotObject.IsInstanceValid(t)) t.QueueFree();
+            p.Ents.Clear();
+            await WaitFrames(10);
+            for (int i = 0; i < 6; i++) { p.DebugSummonEnt(); await WaitFrames(3); }
+            await WaitFrames(30);
+            int plated = 0, bad = 0, lo = 99, hi = 0;
+            foreach (var t in p.Ents.ToArray())
+            {
+                if (t == null || !GodotObject.IsInstanceValid(t)) continue;
+                if (t.ThornArmor >= 1 && t.ThornArmor <= 3) plated++; else bad++;
+                lo = Mathf.Min(lo, t.ThornArmor); hi = Mathf.Max(hi, t.ThornArmor);
+            }
+            _warnings.Add($"GROVEKEEPER: {plated} ents plated in 1-3 ({bad} outside the range), roll spread {lo}..{hi}");
+            if (plated == 0) _errors.Add("Grovekeeper is on but no ent came up plated");
+            if (bad > 0) _errors.Add($"{bad} ents rolled thorn plating outside 1-3");
+            // LINE THEM UP TO THE SIDE. In tp3 the camera sits behind the witch, and she is a large translucent green
+            // figure � a capture aimed "at an ent" put her body squarely between the lens and the thing being judged,
+            // so the barbs could not be counted at all. Three ents abreast, offset off her shoulder, is judgeable.
+            var right3 = fwd.Rotated(Vector3.Up, Mathf.Pi * 0.5f);
+            var stash0 = p.GlobalPosition + fwd * 300f;
+            var row = new System.Collections.Generic.List<Thornling>();
+            foreach (var t in p.Ents.ToArray()) if (t != null && GodotObject.IsInstanceValid(t)) row.Add(t);
+            for (int i = 0; i < row.Count; i++)
+                row[i].GlobalPosition = i < 3 ? p.GlobalPosition + fwd * 5f + right3 * ((i - 1) * 2.2f) : stash0;
+            await WaitFrames(8);
+            p.LookAtForTest(p.GlobalPosition + fwd * 5f + Vector3.Up * 1.9f);
+            await WaitFrames(8);
+            string rowPlate = ""; for (int i = 0; i < Mathf.Min(3, row.Count); i++) rowPlate += row[i].ThornArmor + " ";
+            _warnings.Add($"GROVEKEEPER row on camera (left?right): {rowPlate}");
+            await Capture("00_ent_thorn_pips");
+
+            // a plated ent must EAT a hit outright — HP untouched, one charge spent, and the burst hurts what is near
+            var victim = p.Ents.Count > 0 ? p.Ents[0] : null;
+            if (victim != null && GodotObject.IsInstanceValid(victim))
+            {
+                // ISOLATE THE VICTIM. The witness foe has to survive long enough to be measured, and eight other
+                // plated ents will happily beat it to death first � an earlier run read the burst against a corpse
+                // (`foe hp -8.4 -> -8.4`) and called the route broken. Park the rest of the grove far away.
+                var stash = p.GlobalPosition + fwd * 300f;
+                foreach (var t in p.Ents.ToArray())
+                    if (t != null && GodotObject.IsInstanceValid(t) && t != victim) t.GlobalPosition = stash;
+                victim.GlobalPosition = p.GlobalPosition + fwd * 6f;
+                await WaitFrames(10);
+                // The witness stands OUTSIDE the ent's melee contact reach (~3.9u) but well inside the thorn burst, so
+                // the two cannot trade blows while the measurement is being set up � the foe was otherwise spending
+                // the ent's plating for us and the assertion read `charges 0->0`.
+                var foe = g.SpawnEnemyForTest("brute", victim.GlobalPosition + fwd * 4.2f);
+                await WaitFrames(12);
+                if (foe != null) foe.Root(60f);
+                float fhp0 = foe != null ? foe.Hp : 0f;
+                if (foe == null || foe.Dead || fhp0 <= 0f) _errors.Add("the thorn-burst witness foe died before it could be measured");
+                victim.ThornArmor = 2;   // pin the plating: the ROLL is asserted above, this measures what BREAKING one does
+                int plate0 = victim.ThornArmor; float ehp0 = victim.Hp;
+                victim.Hurt(victim.MaxHp * 0.5f);
+                await WaitFrames(4);
+                _warnings.Add($"GROVEKEEPER plate: charges {plate0}->{victim.ThornArmor}, ent hp {ehp0:0.0}->{victim.Hp:0.0}, foe hp {fhp0:0.0}->{(foe != null ? foe.Hp : 0f):0.0}");
+                if (victim.ThornArmor != plate0 - 1) _errors.Add("a plated ent taking a hit did not spend exactly one thorn charge");
+                if (victim.Hp < ehp0 - 0.01f) _errors.Add("the thorn charge did not absorb the hit — the ent lost HP through its plating");
+                if (foe != null && foe.Hp >= fhp0 - 0.01f) _errors.Add("the thorn charge broke without bursting (nearby foe took nothing)");
+                await Capture("01_thorn_burst");
+                g.ClearEnemies(); await WaitFrames(10);
+            }
+            p.Grovekeeper = false;
+
+            // ---- (2) ANCIENT WARDEN: the grove eats its cut, and NEVER makes her worse off ----
+            p.AncientWarden = true;
+            var near = p.Ents.Count > 0 ? p.Ents[0] : null;
+            if (near != null && GodotObject.IsInstanceValid(near))
+            {
+                near.ThornArmor = 0;   // plating would eat the share instead of taking it as damage
+                near.GlobalPosition = p.GlobalPosition + fwd * 3f;
+                await WaitFrames(6);
+                float ehp0 = near.Hp;
+                float left = p.EntShare(100f);
+                await WaitFrames(3);
+                float taken = ehp0 - near.Hp;
+                _warnings.Add($"ANCIENT WARDEN: 100 dmg -> she takes {left:0.0}, ent takes {taken:0.0} (share {Player.WardenShare:0.00})");
+                if (Mathf.Abs(left - 70f) > 0.5f) _errors.Add($"the warden share left {left:0.0} of a 100 blow, expected 70");
+                if (Mathf.Abs(taken - 30f) > 0.5f) _errors.Add($"the ent absorbed {taken:0.0} of a 100 blow, expected 30");
+                await Capture("02_warden_tether");
+            }
+            else _errors.Add("no ent survived to test the Ancient Warden share");
+            // …and with the whole grove out of reach she takes the FULL blow rather than a reduced one
+            foreach (var t in p.Ents.ToArray()) if (t != null && GodotObject.IsInstanceValid(t)) t.GlobalPosition = p.GlobalPosition + fwd * 400f;
+            await WaitFrames(6);
+            float alone = p.EntShare(100f);
+            _warnings.Add($"ANCIENT WARDEN with no ent in reach: she takes {alone:0.0} of 100");
+            if (Mathf.Abs(alone - 100f) > 0.01f) _errors.Add($"with no ent in reach the warden share still altered the blow ({alone:0.0} of 100)");
+            p.AncientWarden = false;
+
+            // ---- (3) WORLDTREE: one ent in three is a needler, and it shoots from range ----
+            foreach (var t in p.Ents.ToArray()) if (t != null && GodotObject.IsInstanceValid(t)) t.QueueFree();
+            p.Ents.Clear(); p.EntsSpawned = 0;
+            p.Worldtree = true;
+            await WaitFrames(10);
+            for (int i = 0; i < 9; i++) { p.DebugSummonEnt(); await WaitFrames(3); }
+            await WaitFrames(25);
+            int needlers = 0, total = 0;
+            foreach (var t in p.Ents.ToArray()) { if (t == null || !GodotObject.IsInstanceValid(t)) continue; total++; if (t.Needler) needlers++; }
+            _warnings.Add($"WORLDTREE: {needlers} needlers of {total} ents (1 in 3 expected)");
+            if (needlers == 0) _errors.Add("Worldtree is on but no ent spawned as a needler");
+            if (needlers == total && total > 1) _errors.Add("EVERY ent spawned as a needler — the 1-in-3 mix is broken");
+
+            // a needler must actually reach out and hit something it is standing well away from
+            var nd = p.Ents.Find(t => t != null && GodotObject.IsInstanceValid(t) && t.Needler);
+            if (nd != null)
+            {
+                var mark = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 26f);
+                await WaitFrames(15);
+                if (mark != null)
+                {
+                    mark.Root(60f);   // hold it still so the shot is the only thing that can change its HP
+                    nd.GlobalPosition = mark.GlobalPosition - fwd * 16f;   // inside NeedleRange, far outside melee Reach
+                    float sep = nd.GlobalPosition.DistanceTo(mark.GlobalPosition);
+                    float h0 = mark.Hp;
+                    await WaitFrames(150);
+                    float sepEnd = nd.GlobalPosition.DistanceTo(mark.GlobalPosition);
+                    _warnings.Add($"NEEDLER: standoff {sep:0.0}u -> {sepEnd:0.0}u, foe hp {h0:0.0} -> {mark.Hp:0.0}, poisoned={mark.IsPoisoned}");
+                    int nearMark = 0; foreach (var t in p.Ents.ToArray()) if (t != null && GodotObject.IsInstanceValid(t) && t.GlobalPosition.DistanceTo(mark.GlobalPosition) < 6f) nearMark++;
+                    _warnings.Add($"NEEDLER geom: isNeedler={nd.Needler}, witch->mark {p.GlobalPosition.DistanceTo(mark.GlobalPosition):0.0}u, witch->needler {p.GlobalPosition.DistanceTo(nd.GlobalPosition):0.0}u, markMoved={(mark.GlobalPosition - (p.GlobalPosition + fwd * 26f)).Length():0.0}u, ents={p.CountEnts()}, entsWithin6uOfMark={nearMark}, standoff={Thornling.NeedleStandoff:0}, dbgCombat={nd.DbgCombat}, dbgHerd={nd.DbgHerd}, dbgGoalFromTgt={nd.DbgGoalFromTgt:0.0}u");
+                    if (mark.Hp >= h0 - 0.01f) _errors.Add("a needler ent never damaged a foe it had a clear line to");
+                    if (sepEnd < 5f) _errors.Add($"the needler closed to {sepEnd:0.0}u — it is walking into melee instead of holding its firing line");
+                    p.LookAtForTest(nd.GlobalPosition + Vector3.Up * 1.4f);
+                    await WaitFrames(6);
+                    await Capture("03_needler");
+                }
+            }
+            p.Worldtree = false;
+            g.ClearEnemies(); await WaitFrames(10);
+        }
+
+        // FAE HIDDEN ROUTES. The last three of the ten witches. Ringmistress hangs off her ring's EXPIRY, which
+        // nothing else in the game keys on, and Fatespinner casts abilities she does not own — both are the kind of
+        // thing that can silently do nothing, so both are asserted on effects out in the world.
+        private async Task FaeRoutesScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            if (p.WitchIndex != 9) { _errors.Add($"expected Fae (9), got witch {p.WitchIndex}"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.GodMode = true;
+            await WaitFrames(40);
+            g.DebugClearLevelUp();
+            await WaitFrames(20);
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+
+            // ---- (1) RINGMISTRESS: an ending revel looses its guardians outward ----
+            p.Ringmistress = true;
+            // A RING of foes, all well outside the orbit but inside the 28u loose. Placed all round her because the
+            // volley is RADIAL — a line of targets in one direction would only prove one lane fired.
+            var ring = new System.Collections.Generic.List<Enemy>();
+            for (int i = 0; i < 6; i++)
+            {
+                var e = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd.Rotated(Vector3.Up, i * 1.047f) * 13f);
+                if (e != null) { e.Root(60f); ring.Add(e); }
+            }
+            await WaitFrames(30);
+            p.DevFirePrimary(1f);   // a FULL charge: summon the whole ring
+            await WaitFrames(10);
+            int orbs = p.FaeGuardianCount;
+            int loosed0 = p.GuardiansLoosed;
+            float rh0 = 0f; foreach (var e in ring) rh0 += e.Hp;
+            await Capture("00_ring_up");
+            _warnings.Add($"RINGMISTRESS: ring summoned {orbs} guardians (dur {p.FaeGuardianDur:0.0}s, loose {Player.RingLoose:0}u)");
+            if (orbs <= 0) _errors.Add("the charged summon produced no guardians — nothing can be loosed");
+            // wait out the whole revel, then a moment for the volley to fly
+            int waited = 0;
+            while (p.FaeGuardianCount > 0 && waited < 900) { await WaitFrames(10); waited += 10; }
+            await Capture("01_ring_looses");
+            await WaitFrames(60);
+            float rh1 = 0f; int hurt = 0;
+            for (int i = 0; i < ring.Count; i++)
+            {
+                if (ring[i] == null || !GodotObject.IsInstanceValid(ring[i])) { hurt++; continue; }
+                rh1 += ring[i].Hp;
+            }
+            _warnings.Add($"RINGMISTRESS volley: loosed {loosed0} -> {p.GuardiansLoosed} over {waited} frames, ring hp {rh0:0.0} -> {rh1:0.0}");
+            if (p.GuardiansLoosed <= loosed0) _errors.Add("the revel ended and loosed no guardians");
+            if (rh1 >= rh0 - 0.01f) _errors.Add("the volley flew but struck nothing in its path");
+            p.Ringmistress = false;
+            g.ClearEnemies(); await WaitFrames(15);
+
+            // ---- (2) FATESPINNER: every 60 combo, a whole finisher at a rolled level ----
+            p.Fatespinner = true;
+            p.Combo = 0; p.DebugResetComboRoutes();
+            var witness = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 7f);
+            await WaitFrames(25);
+            if (witness != null) witness.Root(60f);
+            int spun0 = p.FatesSpun;
+            p.DebugAddCombo(Player.FateEvery - 20);
+            await WaitFrames(4);
+            bool early = p.FatesSpun > spun0;
+            var meters = new System.Collections.Generic.List<(string name, float frac, DamageType col, int count)>();
+            p.RouteMeters(meters);
+            float fateFrac = -1f; foreach (var m in meters) if (m.name == "FATE") fateFrac = m.frac;
+            await Capture("02_fate_chip");
+            float wh0 = witness != null ? witness.Hp : 0f;
+            p.DebugAddCombo(30);
+            await WaitFrames(30);
+            await Capture("03_fate_spun");
+            _warnings.Add($"FATESPINNER: chip={fateFrac:0.00} early={early} spun {spun0} -> {p.FatesSpun} at level {p.LastFateLevel}");
+            if (fateFrac < 0f) _errors.Add("the FATE chip did not appear with Fatespinner unlocked");
+            if (early) _errors.Add($"fate spun short of its {Player.FateEvery} threshold");
+            if (p.FatesSpun <= spun0) _errors.Add($"{Player.FateEvery} combo gain spun no finisher");
+            if (p.LastFateLevel < 0 || p.LastFateLevel > 4) _errors.Add($"fate rolled an out-of-range level ({p.LastFateLevel})");
+            // …and the level distribution must be top-heavy-rare rather than uniform
+            // ROLL WITHOUT CASTING. Driving 300 real spins buried the arena in finishers — fields, wisp roads, novas
+            // — which is a property of the TEST, not of a route that fires once per 60 Combo. The level table is a
+            // pure function; sample it directly.
+            int[] hist = new int[5];
+            for (int i = 0; i < 300; i++) { int L = p.DebugRollFateLevel(); if (L >= 0 && L < 5) hist[L]++; }
+            _warnings.Add($"FATE levels over 300 spins: L0={hist[0]} L1={hist[1]} L2={hist[2]} L3={hist[3]} L4={hist[4]} (luck {p.S.Luck:0.00})");
+            if (hist[0] <= hist[4]) _errors.Add("the fate level table is not top-heavy-rare — level 4 came up at least as often as level 0");
+            p.Fatespinner = false;
+            g.ClearEnemies(); await WaitFrames(15);
+
+            // ---- (3) THORNRUNNER: a longer dash that lays briars ----
+            // CLEAR THE LEVEL-UP FIRST. The two sections above kill things, and the level-up screen takes the game
+            // out of GameState.Playing — which stops Player.Combat entirely, so the dash's own movement never runs.
+            // An earlier run read "travelled 0.5u" and "laid no briars" on completely working code.
+            g.DebugClearLevelUp();
+            await WaitFrames(10);
+            p.Thornrunner = true;
+            float reach = p.DashReach;
+            var walker = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 5f);
+            await WaitFrames(25);
+            int briars0 = p.BriarsLaid;
+            var from = p.GlobalPosition;
+            // DebugDash, not the input. The real gate refuses to dash while she is wading, and these arenas are laced
+            // with shallow water — an earlier run had her simply walk 2.9u and the route looked broken. Gale's
+            // scenario already covers the input path; what this asserts is what the dash DOES.
+            p.DashStock = Mathf.Max(p.DashStock, 2);
+            g.DebugClearLevelUp();   // again, immediately before the dash — XP from the section above can re-open it
+            Input.ActionPress("move_forward"); await WaitFrames(4);
+            g.DebugClearLevelUp();
+            p.DebugDash();
+            await WaitFrames(24);
+            Input.ActionRelease("move_forward");
+            float travelled = new Vector2(p.GlobalPosition.X - from.X, p.GlobalPosition.Z - from.Z).Length();
+            // LOOK BACK DOWN THE TRAIL. The briars are laid BEHIND her, so a capture facing her travel direction
+            // frames whatever she dashed into — the first attempt photographed a tree trunk.
+            p.LookAtForTest(from + Vector3.Up * 0.4f);
+            await WaitFrames(8);
+            await Capture("04_briar_trail");
+            _warnings.Add($"THORNRUNNER: DashReach={reach:0.00}x, travelled {travelled:0.0}u (base dash {p.S.DashDist:0.0}), briars {briars0} -> {p.BriarsLaid}");
+            if (Mathf.Abs(reach - 1.5f) > 0.01f) _errors.Add($"Thornrunner's dash multiplier is {reach:0.00}, expected 1.50");
+            // Separate "the dash never ran" from "the route is broken". They are indistinguishable downstream, and
+            // conflating them had this section blaming Thornrunner for a level-up screen freezing Player.Combat.
+            bool dashRan = travelled > p.S.DashDist * 0.5f;
+            if (!dashRan) _errors.Add($"the dash never ran (travelled {travelled:0.0}u) — the briar assertions below prove nothing");
+            else if (p.BriarsLaid <= briars0) _errors.Add("the dash laid no briars");
+            // THE BITE — the actual point of the route. A FRESH foe is spawned in the trail rather than reusing the
+            // one from the top of the section: that one can already be dead, and the whole check then skipped in
+            // silence, leaving "prick and slow" completely unasserted while the scenario still reported passed.
+            // Placed on the MEASURED path (its midpoint), not at a guessed offset from the start — the dash direction
+            // comes from InputDir and the start point drifts while she walks into it, so `from + fwd * 2` is not
+            // reliably on the trail at all.
+            var trailMid = from.Lerp(p.GlobalPosition, 0.5f);
+            var pricked = g.SpawnEnemyForTest("brute", trailMid);
+            if (pricked == null) { _errors.Add("could not spawn a foe to stand in the briar trail"); }
+            else
+            {
+                // FORCE the position: SpawnEnemyForTest adjusts where it puts a foe, and a witness that lands a few
+                // metres off the line silently proves nothing — this test failed and passed at random until it was
+                // pinned to the actual trail.
+                pricked.GlobalPosition = trailMid;
+                pricked.Root(60f);
+                // A FRESHLY SPAWNED FOE IS BRIEFLY INVULNERABLE, and every briar tick lands inside that window if the
+                // measurement starts immediately — the check then reads "took no damage" against working briars.
+                await WaitFrames(40);
+                pricked.GlobalPosition = trailMid;   // re-pin: it drifts while the spawn grace runs
+                float wh = pricked.Hp;
+                await WaitFrames(100);
+                // The briars can KILL it outright, which frees the node — reading GlobalPosition afterwards threw an
+                // ObjectDisposedException and took the whole scenario down. Treat "gone" as the strongest possible pass.
+                bool alive = GodotObject.IsInstanceValid(pricked) && !pricked.Dead;
+                float wh1 = alive ? pricked.Hp : 0f;
+                _warnings.Add($"BRIAR bite: foe hp {wh:0.0} -> {(alive ? $"{wh1:0.0}" : "dead")}, path {travelled:0.0}u");
+                if (dashRan && alive && wh1 >= wh - 0.01f) _errors.Add("a foe standing in the briar trail took no damage");
+                await Capture("05_briar_bite");
+            }
+            p.Thornrunner = false;
+            g.ClearEnemies(); await WaitFrames(10);
+        }
+
+        // FORSAKEN HIDDEN ROUTES. All three act on things OTHER than her stat block — a bank changing hands on a
+        // corpse, a raised ghost, and a ring that banks Doom without her doing anything — so none of it is visible
+        // from her own numbers and all of it needs the world simulated.
+        private async Task ForsakenRoutesScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            if (p.WitchIndex != 6) { _errors.Add($"expected Forsaken (6), got witch {p.WitchIndex}"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.GodMode = true;
+            await WaitFrames(40);
+            g.DebugClearLevelUp();
+            await WaitFrames(20);
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+
+            // ---- (1) HEXER: a doomed foe's bank outlives it ----
+            p.Hexer = true;
+            var host = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 10f);
+            var heir = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 13f);
+            await WaitFrames(25);
+            if (host != null && heir != null)
+            {
+                host.Root(60f); heir.Root(60f);
+                host.AddDoom(40f, g.LocalPeer);
+                await WaitFrames(6);
+                bool heirBefore = heir.Doomed;
+                float bank = host.DoomShownBank;
+                host.Hurt(host.MaxHp * 5f, DamageType.Curse, false);   // kill it outright
+                await WaitFrames(10);
+                _warnings.Add($"HEXER: host banked {bank:0.0}, heir doomed before={heirBefore} after={heir.Doomed} (bank {heir.DoomShownBank:0.0})");
+                if (heirBefore) _errors.Add("the heir was already doomed — the Hexer assertion proves nothing");
+                if (!heir.Doomed) _errors.Add("a doomed foe died and passed its bank to nobody");
+                await Capture("00_hexer_inherit");
+            }
+            else _errors.Add("could not stand up the Hexer pair");
+            p.Hexer = false;
+            g.ClearEnemies(); await WaitFrames(12);
+
+            // ---- (2) SOUL EATER: the beam raises what it kills ----
+            p.SoulEater = true;
+            // A SHADE, and NOT pre-damaged. Softening the target first was killing it outright during setup — the
+            // wraith was raised before the measurement even started, which read as the route never firing. Let the
+            // beam do the whole job on something frail enough to die inside the window.
+            var meal = g.SpawnEnemyForTest("shade", p.GlobalPosition + fwd * 9f);
+            var bystander = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 13f);
+            await WaitFrames(25);
+            if (meal != null && bystander != null)
+            {
+                meal.Root(60f); bystander.Root(60f);
+                p.LookAtForTest(meal.GlobalPosition + Vector3.Up * 1.0f);
+                await WaitFrames(6);
+                p.WraithsRaised = 0;   // exact, not a diff — the teardown above can raise wraiths of its own
+                int raised0 = p.WraithsRaised;
+                float bh0 = bystander.Hp;
+                Input.ActionPress("cast");
+                await WaitFrames(120);
+                Input.ActionRelease("cast");
+                await WaitFrames(4);
+                // NOTE the trigger is "a Doomed foe of hers died", not "her beam landed the last hit" — her beam's
+                // direct tick is tiny by design and the Doom bank is what kills, so the latter almost never happens.
+                _warnings.Add($"SOUL EATER: wraiths {raised0} -> {p.WraithsRaised} (meal dead={meal == null || !GodotObject.IsInstanceValid(meal) || meal.Dead})");
+                await Capture("01_wraith");
+                if (p.WraithsRaised <= raised0) _errors.Add("her beam killed a Doomed foe and raised no wraith");
+                await WaitFrames(150);   // let it fly to the bystander and burst
+                float bh1 = GodotObject.IsInstanceValid(bystander) ? bystander.Hp : 0f;
+                _warnings.Add($"SOUL EATER burst: bystander hp {bh0:0.0} -> {bh1:0.0} (wraith burst = {Player.WraithHpFrac * 100f:0}% of the host's max HP)");
+                if (bh1 >= bh0 - 0.01f) _errors.Add("the wraith never reached a foe or never detonated");
+                await Capture("02_wraith_burst");
+            }
+            p.SoulEater = false;
+            g.ClearEnemies(); await WaitFrames(12);
+
+            // ---- (3) DOOM HERALD: standing near her IS the curse ----
+            p.DoomHerald = true;
+            var near = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 4f);
+            var far = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 40f);
+            await WaitFrames(25);
+            if (near != null && far != null)
+            {
+                near.Root(60f); far.Root(60f);
+                await WaitFrames(90);   // ~1.5s of aura ticks
+                _warnings.Add($"DOOM HERALD: inside {Player.HeraldAura:0}u doomed={near.Doomed} (bank {near.DoomShownBank:0.0}) | outside doomed={far.Doomed} (bank {far.DoomShownBank:0.0})");
+                if (!near.Doomed) _errors.Add("a foe standing inside the herald aura banked no Doom");
+                if (far.Doomed) _errors.Add("a foe 40u away banked Doom — the aura has no radius");
+                p.LookAtForTest(p.GlobalPosition + fwd * 10f - Vector3.Up * 5f);
+                await WaitFrames(6);
+                await Capture("03_herald_aura");
+            }
+            p.DoomHerald = false;
+            await WaitFrames(60);
+            await Capture("04_herald_ring_gone");
+            g.ClearEnemies(); await WaitFrames(10);
+        }
+
+        // EMBER HIDDEN ROUTES. Two of the three were near-copies of visible keystones. Cataclysm spawns a whole new
+        // entity that MOVES, so it is asserted on what it did (burned, flung, travelled) rather than on existing.
+        private async Task EmberRoutesScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            if (p.WitchIndex != 7) { _errors.Add($"expected Ember (7), got witch {p.WitchIndex}"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.GodMode = true;
+            await WaitFrames(40);
+            g.DebugClearLevelUp();
+            await WaitFrames(20);
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+
+            // ---- (1) FIRESTARTER: fire jumps from the burning to the near ----
+            p.Firestarter = true;
+            var lit = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 12f);
+            var touching = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 12f + fwd.Rotated(Vector3.Up, 1.57f) * 2.5f);
+            var apart = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 12f + fwd.Rotated(Vector3.Up, 1.57f) * 30f);
+            await WaitFrames(25);
+            if (lit != null && touching != null && apart != null)
+            {
+                lit.Root(60f); touching.Root(60f); apart.Root(60f);
+                lit.AddBurn(4f, 2f, 20f, 0f, (int)g.LocalPeer);
+                await WaitFrames(4);
+                bool t0 = touching.Burning, a0 = apart.Burning;
+                await WaitFrames(70);
+                _warnings.Add($"FIRESTARTER: source burning={lit.Burning} | neighbour {t0} -> {touching.Burning} | 30u away {a0} -> {apart.Burning}");
+                if (!touching.Burning) _errors.Add("fire did not spread to a foe standing beside a burning one");
+                if (apart.Burning) _errors.Add("fire spread to a foe 30u away — the spread has no radius");
+                await Capture("00_fire_spread");
+            }
+            p.Firestarter = false;
+            g.ClearEnemies(); await WaitFrames(12);
+
+            // ---- (2) SKYFIRE: the meteor is chased by a rain ----
+            // Measured as TOTAL damage across a ring of foes: the extra strikes land across the aimed circle, so the
+            // route has to hurt a spread-out ring meaningfully harder than the single rock does.
+            async Task<float> RingDamage(string tag)
+            {
+                var ring = new System.Collections.Generic.List<Enemy>();
+                for (int i = 0; i < 6; i++)
+                {
+                    var e = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 14f + fwd.Rotated(Vector3.Up, i * 1.05f) * 4.5f);
+                    if (e != null) { e.Root(60f); ring.Add(e); }
+                }
+                await WaitFrames(25);
+                p.LookAtForTest(p.GlobalPosition + fwd * 14f - Vector3.Up * 2f);
+                await WaitFrames(6);
+                float h0 = 0f; foreach (var e in ring) h0 += e.Hp;
+                p.Mana = p.S.ManaMax;
+                Input.ActionPress("charge"); await WaitFrames(150); Input.ActionRelease("charge");
+                await WaitFrames(200);   // the staggered rain lands well after the main rock
+                float h1 = 0f; foreach (var e in ring) if (e != null && GodotObject.IsInstanceValid(e)) h1 += e.Hp;
+                await Capture(tag);
+                g.ClearEnemies(); await WaitFrames(15);
+                return h0 - h1;
+            }
+            p.Skyfire = false;
+            float plain = await RingDamage("01_meteor_plain");
+            p.Skyfire = true;
+            float rain = await RingDamage("02_meteor_rain");
+            _warnings.Add($"SKYFIRE: ring damage plain={plain:0.0} with rain={rain:0.0}");
+            if (rain <= plain + 0.01f) _errors.Add($"Skyfire's rain added no damage across the ring ({plain:0.0} -> {rain:0.0})");
+            p.Skyfire = false;
+
+            // ---- (3) CATACLYSM: the 75-combo firenado ----
+            p.Cataclysm = true;
+            p.Combo = 0; p.DebugResetComboRoutes();
+            var crowd = new System.Collections.Generic.List<Enemy>();
+            for (int i = 0; i < 5; i++)
+            {
+                var e = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 11f + fwd.Rotated(Vector3.Up, i * 1.25f) * 2.2f);
+                if (e != null) crowd.Add(e);
+            }
+            await WaitFrames(25);
+            p.LookAtForTest(p.GlobalPosition + fwd * 11f + Vector3.Up * 0.5f);
+            await WaitFrames(6);
+            int called0 = p.TornadoesCalled;
+            float ch0 = 0f; foreach (var e in crowd) ch0 += e.Hp;
+            p.DebugAddCombo(Player.TornadoEvery - 20);
+            await WaitFrames(4);
+            bool early = p.TornadoesCalled > called0;
+            var meters = new System.Collections.Generic.List<(string name, float frac, DamageType col, int count)>();
+            p.RouteMeters(meters);
+            float nadoFrac = -1f; foreach (var m in meters) if (m.name == "FIRENADO") nadoFrac = m.frac;
+            await Capture("03_firenado_chip");
+            p.DebugAddCombo(30);
+            await WaitFrames(30);
+            // SAMPLE THE BURN WHILE THEY ARE STILL ALIVE. The funnel cleared a five-brute crowd outright inside two
+            // seconds, so counting burning foes after it finished counted corpses: `burning=0` on a working tornado.
+            int burning = 0, aliveMid = 0;
+            foreach (var e in crowd) if (e != null && GodotObject.IsInstanceValid(e) && !e.Dead) { aliveMid++; if (e.Burning) burning++; }
+            await Capture("04_firenado");
+            await WaitFrames(120);
+            float ch1 = 0f;
+            foreach (var e in crowd) if (e != null && GodotObject.IsInstanceValid(e)) ch1 += e.Hp;
+            _warnings.Add($"CATACLYSM: chip={nadoFrac:0.00} early={early} called {called0} -> {p.TornadoesCalled}, crowd hp {ch0:0.0} -> {ch1:0.0}, burning {burning}/{aliveMid} alive mid-storm");
+            if (nadoFrac < 0f) _errors.Add("the FIRENADO chip did not appear with Cataclysm unlocked");
+            if (early) _errors.Add($"the firenado fired short of its {Player.TornadoEvery} threshold");
+            if (p.TornadoesCalled <= called0) _errors.Add($"{Player.TornadoEvery} combo gain called no firenado");
+            if (ch1 >= ch0 - 0.01f) _errors.Add("the firenado did no damage to the crowd it was standing in");
+            if (aliveMid > 0 && burning == 0) _errors.Add("the firenado applied no burn to the foes still standing in it");
+            p.Cataclysm = false;
+            g.ClearEnemies(); await WaitFrames(10);
+        }
+
+        // ARCANE HIDDEN ROUTES. Phase Walker is the one worth the harness: "immune to everything until she attacks"
+        // is a claim with two halves, and the CANCEL half is the one that silently fails.
+        private async Task ArcaneRoutesScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            if (p.WitchIndex != 8) { _errors.Add($"expected Arcane (8), got witch {p.WitchIndex}"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.GodMode = true;
+            await WaitFrames(40);
+            g.DebugClearLevelUp();
+            await WaitFrames(20);
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+
+            // ---- (1) SPELLBLADE: the 25-combo sword ----
+            p.Spellblade = true;
+            p.Combo = 0; p.DebugResetComboRoutes();
+            var mark = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 10f);
+            await WaitFrames(25);
+            if (mark != null)
+            {
+                mark.Root(60f);
+                int thrown0 = p.SwordsThrown; float mh0 = mark.Hp; bool marked0 = mark.ArcaneMarked;
+                p.DebugAddCombo(Player.SwordEvery - 10);
+                await WaitFrames(4);
+                bool early = p.SwordsThrown > thrown0;
+                var meters = new System.Collections.Generic.List<(string name, float frac, DamageType col, int count)>();
+                p.RouteMeters(meters);
+                float swFrac = -1f; foreach (var m in meters) if (m.name == "SWORD") swFrac = m.frac;
+                await Capture("00_sword_chip");
+                p.DebugAddCombo(15);
+                await WaitFrames(8);
+                await Capture("01_sword_windup");
+                await WaitFrames(70);
+                _warnings.Add($"SPELLBLADE: chip={swFrac:0.00} early={early} thrown {thrown0} -> {p.SwordsThrown}, foe hp {mh0:0.0} -> {mark.Hp:0.0}, marked {marked0} -> {mark.ArcaneMarked}");
+                if (swFrac < 0f) _errors.Add("the SWORD chip did not appear with Spellblade unlocked");
+                if (early) _errors.Add($"the sword fired short of its {Player.SwordEvery} threshold");
+                if (p.SwordsThrown <= thrown0) _errors.Add($"{Player.SwordEvery} combo gain threw no sword");
+                if (mark.Hp >= mh0 - 0.01f) _errors.Add("the sword never struck its target");
+                if (!mark.ArcaneMarked) _errors.Add("the sword struck but left no mark");
+                await Capture("02_sword_hit");
+            }
+            p.Spellblade = false;
+            g.ClearEnemies(); await WaitFrames(12);
+
+            // ---- (2) PHASE WALKER: untouchable after a dash, until SHE attacks ----
+            p.PhaseWalker = true;
+            p.GodMode = false;   // GodMode would swallow the damage test whole
+            var hitter = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 5f);
+            await WaitFrames(25);
+            p.DashStock = Mathf.Max(p.DashStock, 2);
+            Input.ActionPress("dash"); await WaitFrames(2); Input.ActionRelease("dash");
+            await WaitFrames(6);
+            bool phasing = p.Phasing;
+            _warnings.Add($"PHASE WALKER: after dash phasing={phasing} t={p.PhaseT:0.00}/{p.PhaseMax:0.00} immune={p.FullyImmune}");
+            if (!phasing) _errors.Add("dashing did not start a phasewalk");
+            if (!p.FullyImmune) _errors.Add("she is phased but not registering as immune");
+            var chips = new System.Collections.Generic.List<(string name, float frac, DamageType col, int count)>();
+            p.RouteMeters(chips);
+            float phFrac = -1f; foreach (var m in chips) if (m.name == "PHASE") phFrac = m.frac;
+            if (phFrac <= 0f) _errors.Add("the PHASE chip did not read while she was phased");
+            await Capture("03_phasing");
+            // damage, stun and snare must ALL bounce
+            float hp0 = p.Hp; float stun0 = p.StunT;
+            p.Hurt(40f, hitter != null ? hitter.GlobalPosition : (Vector3?)null);
+            p.Stun(2f); p.SnareMe(2f);
+            await WaitFrames(4);
+            _warnings.Add($"PHASE WALKER immunity: hp {hp0:0.0} -> {p.Hp:0.0}, stun {stun0:0.00} -> {p.StunT:0.00}");
+            if (p.Hp < hp0 - 0.01f) _errors.Add("she took damage while phased");
+            if (p.StunT > stun0 + 0.01f) _errors.Add("she was stunned while phased");
+            // …and attacking ends it
+            Input.ActionPress("cast"); await WaitFrames(3); Input.ActionRelease("cast");
+            await WaitFrames(4);
+            _warnings.Add($"PHASE WALKER cancel: after a primary press phasing={p.Phasing} (t={p.PhaseT:0.00})");
+            if (p.Phasing) _errors.Add("attacking did not cancel the phasewalk");
+            p.GodMode = true;
+            p.PhaseWalker = false; p.EndPhase();
+            g.ClearEnemies(); await WaitFrames(12);
+
+            // ---- (3) SINGULARITY: a marked foe collapses on death ----
+            p.Singularity = true;
+            var doomed = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 12f);
+            var pulled = new System.Collections.Generic.List<Enemy>();
+            for (int i = 0; i < 4; i++)
+            {
+                var e = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 12f + fwd.Rotated(Vector3.Up, i * 1.57f) * 6f);
+                if (e != null) pulled.Add(e);
+            }
+            await WaitFrames(30);
+            if (doomed != null && pulled.Count > 0)
+            {
+                var origin = doomed.GlobalPosition;
+                float d0 = 0f; foreach (var e in pulled) d0 += e.GlobalPosition.DistanceTo(origin);
+                d0 /= pulled.Count;
+                float ph0 = 0f; foreach (var e in pulled) ph0 += e.Hp;
+                int formed0 = p.SingularitiesFormed;
+                doomed.SetArcaneMark(true, g.LocalPeer);
+                await WaitFrames(4);
+                doomed.Hurt(doomed.MaxHp * 5f, DamageType.Arcane, false);
+                await WaitFrames(20);
+                await Capture("04_singularity");
+                await WaitFrames(90);
+                float d1 = 0f; int alive = 0; float ph1 = 0f;
+                foreach (var e in pulled) if (e != null && GodotObject.IsInstanceValid(e)) { d1 += e.GlobalPosition.DistanceTo(origin); ph1 += e.Hp; alive++; }
+                d1 /= Mathf.Max(1, alive);
+                _warnings.Add($"SINGULARITY: formed {formed0} -> {p.SingularitiesFormed}, mean distance {d0:0.0} -> {d1:0.0}u ({alive} alive), pack hp {ph0:0.0} -> {ph1:0.0}");
+                if (p.SingularitiesFormed <= formed0) _errors.Add("a marked foe died and formed no singularity");
+                if (alive > 0 && d1 >= d0 - 0.3f) _errors.Add($"the singularity dragged nobody inward (mean {d0:0.0} -> {d1:0.0}u)");
+                if (ph1 >= ph0 - 0.01f) _errors.Add("the singularity imploded without damaging the pack it gathered");
+                await Capture("05_singularity_after");
+            }
+            p.Singularity = false;
+            g.ClearEnemies(); await WaitFrames(10);
+        }
+
+        // GALE HIDDEN ROUTES. Two of the three were literal near-copies of visible keystones (Skydancer vs
+        // Windwalker ★). All three now key off her ALTITUDE and her DASH, so every assertion here has to actually get
+        // her off the ground rather than reading a stat.
+        private async Task GaleRoutesScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            if (p.WitchIndex != 4) { _errors.Add($"expected Gale (4), got witch {p.WitchIndex}"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.GodMode = true;
+            await WaitFrames(40);
+            g.DebugClearLevelUp();
+            p.ToggleThirdPersonPlay();
+            await WaitFrames(20);
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+
+            // ---- (1) DUELIST: on the ground her crit is her crit; in the air every roll is a crit ----
+            p.Duelist = true;
+            p.S.CritChance = 0f;   // so ANY crit observed can only have come from the route
+            await WaitFrames(20);
+            int groundCrits = 0;
+            for (int i = 0; i < 200; i++) if (p.RollCritPublic()) groundCrits++;
+            bool wasAir = p.Airborne;
+            var chips = new System.Collections.Generic.List<(string name, float frac, DamageType col, int count)>();
+            p.RouteMeters(chips);
+            float aloftGround = -1f; foreach (var m in chips) if (m.name == "ALOFT") aloftGround = m.frac;
+            await Capture("00_aloft_chip_grounded");
+            // GET HER OFF THE GROUND BY POSITION. A scripted "jump" press did not take (she read air=False for the
+            // whole window), and what this assertion is about is ALTITUDE — driving it through the jump input would
+            // test two things at once and blame this route whenever the other one broke.
+            p.GlobalPosition += Vector3.Up * 7f;
+            await WaitFrames(3);
+            int airCrits = 0;
+            for (int i = 0; i < 200; i++) if (p.RollCritPublic()) airCrits++;
+            chips.Clear(); p.RouteMeters(chips);
+            float aloftAir = -1f; foreach (var m in chips) if (m.name == "ALOFT") aloftAir = m.frac;
+            _warnings.Add($"DUELIST: grounded(air={wasAir}) crits {groundCrits}/200 chip={aloftGround:0.00} | airborne(air={p.Airborne}) crits {airCrits}/200 chip={aloftAir:0.00}");
+            await Capture("01_aloft_chip_airborne");
+            if (aloftGround < 0f) _errors.Add("the ALOFT chip did not appear with Duelist unlocked");
+            if (!p.Airborne) _errors.Add("could not get her airborne — the Duelist assertions below are meaningless");
+            else
+            {
+                if (airCrits != 200) _errors.Add($"airborne hits are not all crits ({airCrits}/200)");
+                if (groundCrits != 0) _errors.Add($"grounded hits crit at 0% crit chance ({groundCrits}/200) — the route is leaking onto the ground");
+                if (aloftAir < 0.99f) _errors.Add("the ALOFT chip did not light while she was airborne");
+            }
+            await WaitFrames(70);   // land
+            p.Duelist = false;
+
+            // ---- (2) SKYDANCER: the dash cuts everything it passes through, once each ----
+            p.Skydancer = true;
+            var line = new System.Collections.Generic.List<Enemy>();
+            for (int i = 0; i < 3; i++)
+            {
+                var e = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * (4f + i * 3f));
+                if (e != null) { e.Root(60f); line.Add(e); }   // hold them still: only the dash may move their HP
+            }
+            await WaitFrames(25);
+            var hp0 = new System.Collections.Generic.List<float>(); foreach (var e in line) hp0.Add(e.Hp);
+            p.LookAtForTest(p.GlobalPosition + fwd * 20f + Vector3.Up * 1.2f);
+            await WaitFrames(4);
+            p.DashStock = Mathf.Max(p.DashStock, 2);
+            Input.ActionPress("move_forward"); await WaitFrames(4);
+            Input.ActionPress("dash"); await WaitFrames(2); Input.ActionRelease("dash");
+            await WaitFrames(30);
+            Input.ActionRelease("move_forward");
+            int cut = 0; string tally = "";
+            for (int i = 0; i < line.Count; i++)
+            {
+                if (line[i] == null || !GodotObject.IsInstanceValid(line[i])) { cut++; tally += "dead "; continue; }
+                if (line[i].Hp < hp0[i] - 0.01f) cut++;
+                tally += $"{hp0[i]:0.0}->{line[i].Hp:0.0} ";
+            }
+            _warnings.Add($"SKYDANCER: {cut}/{line.Count} foes cut by one dash [{tally}]");
+            if (cut == 0) _errors.Add("a Skydancer dash through a line of foes cut none of them");
+            await Capture("02_skydancer_cut");
+            p.Skydancer = false;
+            g.ClearEnemies(); await WaitFrames(15);
+
+            // ---- (3) STORM SOVEREIGN: a full slam throws them UP and gives her the jumps to follow ----
+            p.StormSovereign = true;
+            g.DebugClearLevelUp();
+            var pack = new System.Collections.Generic.List<Enemy>();
+            for (int i = 0; i < 4; i++)
+            {
+                var e = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd.Rotated(Vector3.Up, i * 1.57f) * 4f);
+                if (e != null) pack.Add(e);
+            }
+            await WaitFrames(30);
+            float y0 = 0f; foreach (var e in pack) y0 += e.GlobalPosition.Y;
+            y0 /= Mathf.Max(1, pack.Count);
+            p.Mana = p.S.ManaMax;
+            Input.ActionPress("charge"); await WaitFrames(140); Input.ActionRelease("charge");   // hold to a FULL charge
+            await WaitFrames(10);
+            float y1 = 0f; int alive = 0;
+            foreach (var e in pack) if (e != null && GodotObject.IsInstanceValid(e)) { y1 += e.GlobalPosition.Y; alive++; }
+            y1 /= Mathf.Max(1, alive);
+            _warnings.Add($"STORM SOVEREIGN: pack mean Y {y0:0.00} -> {y1:0.00} ({alive} alive), her airborne={p.Airborne}");
+            await Capture("03_storm_launch");
+            if (alive > 0 && y1 <= y0 + 0.4f) _errors.Add($"the full slam did not launch the pack skyward (mean Y {y0:0.00} -> {y1:0.00})");
+            p.StormSovereign = false;
+            g.ClearEnemies(); await WaitFrames(10);
+        }
+
+        // FROST HIDDEN ROUTES. Absolute Zero is the one worth the harness: it is a three-step chain (bank a charge →
+        // a shot freezes in mid-air within 10u → frost damage shatters it into an area freeze) and every step can
+        // fail silently. The 10u gate is asserted in BOTH directions — a route that quietly ate charges on shots
+        // across the map would look identical in play until she needed one.
+        private async Task FrostRoutesScenario()
+        {
+            var g = Game.I; var p = g?.Player; if (p == null) { _errors.Add("no Player"); return; }
+            if (p.WitchIndex != 5) { _errors.Add($"expected Frost (5), got witch {p.WitchIndex}"); return; }
+            g.NoSpawn = true; g.ClearEnemies();
+            p.GodMode = true;
+            await WaitFrames(40);
+            g.DebugClearLevelUp();
+            // FIRST PERSON, for the same reason as verdant_routes: the frozen shot hangs in the air in front of her
+            // and in tp3 her own body (plus her ambient snow) sits between the lens and it.
+            await WaitFrames(20);
+            var fwd = -p.GlobalTransform.Basis.Z; fwd.Y = 0f; fwd = fwd.Normalized();
+
+            // ---- (1) FROZEN SNIPER: the same spear must hit harder from further away ----
+            p.FrozenSniper = true;
+            p.S.CritChance = 0f;   // crit variance would swamp a distance comparison
+            async Task<float> SpearAt(float dist)
+            {
+                var e = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * dist);
+                if (e == null) return -1f;
+                e.Root(60f);
+                await WaitFrames(20);
+                p.LookAtForTest(e.GlobalPosition + Vector3.Up * 1.0f);
+                await WaitFrames(6);
+                float h0 = e.Hp;
+                p.Mana = p.S.ManaMax;
+                Input.ActionPress("charge"); await WaitFrames(140); Input.ActionRelease("charge");
+                await WaitFrames(90);   // let it fly the whole way
+                float dealt = h0 - (GodotObject.IsInstanceValid(e) ? e.Hp : 0f);
+                g.ClearEnemies(); await WaitFrames(12);
+                return dealt;
+            }
+            float nearDmg = await SpearAt(6f);
+            float farDmg  = await SpearAt(34f);
+            _warnings.Add($"FROZEN SNIPER: spear at 6u dealt {nearDmg:0.0}, at 34u dealt {farDmg:0.0} (+{Player.SniperPerMetre * 100f:0.0}%/m, cap +{Player.SniperMaxBonus * 100f:0}%)");
+            if (nearDmg <= 0f || farDmg <= 0f) _errors.Add("a spear failed to land at all — the distance comparison is meaningless");
+            else if (farDmg <= nearDmg * 1.15f) _errors.Add($"the far spear was not meaningfully harder ({nearDmg:0.0} -> {farDmg:0.0})");
+            p.FrozenSniper = false;
+
+            // ---- (2) FROST FORTRESS: a shatter plates her in RIME ----
+            p.FrostFortress = true;
+            while (p.ArmorCount > 0) p.Armor.RemoveAt(p.Armor.Count - 1);
+            var ice = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 8f);
+            await WaitFrames(20);
+            if (ice != null)
+            {
+                ice.AddFreeze(ice.FreezeThreshold * 1.2f, 1f, 3f);
+                await WaitFrames(10);
+                int armor0 = p.ArmorCount, rime0 = p.RimeCount;
+                ice.ShatterInstant(g.LocalPeer);
+                await WaitFrames(10);
+                _warnings.Add($"FROST FORTRESS: armor {armor0}->{p.ArmorCount}, rime {rime0}->{p.RimeCount} (frozen={ice != null && GodotObject.IsInstanceValid(ice) && ice.Frozen})");
+                if (p.RimeCount <= rime0) _errors.Add("shattering a frozen foe granted no rime charge");
+                await Capture("00_rime_armor");
+            }
+            g.ClearEnemies(); await WaitFrames(12);
+
+            // the rime plate must BITE when it breaks: a foe pressing her gets frozen buildup, not just a pop
+            var presser = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 2.5f);
+            await WaitFrames(20);
+            if (presser != null && p.RimeCount > 0)
+            {
+                presser.Root(60f);
+                float ph0 = presser.Hp; float pf0 = presser.FreezeStacks;
+                p.GodMode = false;
+                p.Hurt(10f, presser.GlobalPosition);
+                await WaitFrames(8);
+                p.GodMode = true;
+                // BOTH halves are asserted separately. An earlier version passed on the damage clause alone and hid
+                // the fact that the freeze reads 0.00 afterwards — "the rime bites back" IS the freeze, so a burst
+                // that only deals damage is the route half-working, not working.
+                bool froze = presser.Frozen || presser.FreezeStacks > pf0 + 0.001f;
+                _warnings.Add($"RIME BURST: foe hp {ph0:0.0}->{presser.Hp:0.0}, freeze {pf0:0.00}->{presser.FreezeStacks:0.00}, frozen={presser.Frozen}, threshold={presser.FreezeThreshold:0.00}");
+                if (presser.Hp >= ph0 - 0.01f) _errors.Add("the rime plate broke without dealing its burst damage");
+                if (!froze) _errors.Add("the rime plate broke without seeding any freeze on the attacker");
+                await Capture("01_rime_burst");
+            }
+            p.FrostFortress = false;
+            g.ClearEnemies(); await WaitFrames(12);
+
+            // ---- (3) ABSOLUTE ZERO: bank -> intercept inside 10u -> shatter -> area freeze ----
+            p.AbsoluteZero = true;
+            p.Combo = 0; p.DebugResetComboRoutes(); p.ZeroCharges = 0;
+            p.DebugAddCombo(Player.ZeroEvery + 4);
+            await WaitFrames(4);
+            var chips = new System.Collections.Generic.List<(string name, float frac, DamageType col, int count)>();
+            p.RouteMeters(chips);
+            int chipCount = -99; foreach (var m in chips) if (m.name == "INTERCEPT") chipCount = m.count;
+            _warnings.Add($"ABSOLUTE ZERO: {Player.ZeroEvery} combo gain banked {p.ZeroCharges} charge(s), chip reports {chipCount}");
+            if (p.ZeroCharges < 1) _errors.Add($"{Player.ZeroEvery} combo gain banked no intercept charge");
+            if (chipCount != p.ZeroCharges) _errors.Add($"the INTERCEPT chip reports {chipCount} but she has {p.ZeroCharges}");
+            await Capture("02_intercept_chip");
+
+            // a shot from WELL outside the reach must be ignored — the charge is not spent on it
+            int held = p.ZeroCharges;
+            SpawnTestBoltAt(p, p.GlobalPosition + fwd * 34f, -fwd);
+            await WaitFrames(12);
+            _warnings.Add($"ABSOLUTE ZERO far shot (34u): charges {held} -> {p.ZeroCharges}, frozen shots={FrozenShot.All.Count}");
+            if (p.ZeroCharges < held) _errors.Add("a shot 34u away spent an intercept charge — the 10u reach gate is not holding");
+            foreach (var b in EnemyBolt.All.ToArray()) if (b != null && GodotObject.IsInstanceValid(b)) b.QueueFree();
+            await WaitFrames(6);
+
+            // ...and one inside the reach freezes in mid-air
+            held = p.ZeroCharges;
+            SpawnTestBoltAt(p, p.GlobalPosition + fwd * 7f, -fwd);
+            await WaitFrames(12);
+            int frozenShots = FrozenShot.All.Count;
+            _warnings.Add($"ABSOLUTE ZERO near shot (7u): charges {held} -> {p.ZeroCharges}, frozen shots={frozenShots}, live bolts={EnemyBolt.All.Count}");
+            if (frozenShots < 1) _errors.Add("a threatening shot inside 10u was not frozen");
+            if (p.ZeroCharges >= held) _errors.Add("the intercept fired without spending a charge");
+            p.LookAtForTest(p.GlobalPosition + fwd * 7f + Vector3.Up * 1.0f);
+            await WaitFrames(6);
+            await Capture("03_frozen_shot");
+
+            // frost damage shatters it, and everything in the area freezes solid
+            var caught = new System.Collections.Generic.List<Enemy>();
+            for (int i = 0; i < 3; i++)
+            {
+                var e = g.SpawnEnemyForTest("brute", p.GlobalPosition + fwd * 7f + fwd.Rotated(Vector3.Up, 1.9f + i) * 3f);
+                if (e != null) caught.Add(e);
+            }
+            await WaitFrames(25);
+            int frozenBefore = 0; foreach (var e in caught) if (e != null && GodotObject.IsInstanceValid(e) && e.Frozen) frozenBefore++;
+            bool broke = FrozenShot.FrostTouch(p.GlobalPosition + fwd * 7f, 2f);
+            await WaitFrames(10);
+            int frozenAfter = 0; foreach (var e in caught) if (e != null && GodotObject.IsInstanceValid(e) && e.Frozen) frozenAfter++;
+            _warnings.Add($"ABSOLUTE ZERO shatter: touched={broke}, foes frozen {frozenBefore} -> {frozenAfter} of {caught.Count}, frozen shots left={FrozenShot.All.Count}");
+            await Capture("04_area_freeze");
+            if (!broke) _errors.Add("frost damage on the frozen shot did not shatter it");
+            if (frozenAfter <= frozenBefore) _errors.Add("the frozen shot shattered but froze nothing in its area");
+            p.AbsoluteZero = false;
+            g.ClearEnemies(); await WaitFrames(10);
+        }
+
+        // A stand-in for an enemy caster's shot, aimed at her. Real casters have their own wind-ups and ranges; the
+        // intercept only cares that a live EnemyBolt is heading her way, so this fires one directly and keeps the
+        // assertions about the ROUTE rather than about whichever foe happened to be in range.
+        private void SpawnTestBoltAt(Player p, Vector3 at, Vector3 dir)
+        {
+            var g = Game.I; if (g == null) return;
+            var b = new EnemyBolt { Vel = dir.Normalized() * 12f, Dmg = 5f, Radius = 0.5f, Life = 6f };
+            g.AddChild(b);
+            b.GlobalPosition = at + Vector3.Up * 1.2f;
+        }
+
         // LUNAR HIDDEN ROUTES. Everything here was previously only ever exercised from the CRIMSON scenario, where
         // `LiveCrescents` could not do anything but return 0 — Crimson has no crescents. This runs it on the witch
         // that actually throws them.
@@ -4240,7 +5214,7 @@ namespace Grove.Dev.Ai
             await WaitFrames(30);
             while (p.ArmorCount > 0) p.Armor.RemoveAt(p.Armor.Count - 1);   // empty the pool so the grant is visible
             p.BloodStacks = p.MaxBloodStacks - 1;                            // one short of the brim
-            int armorBefore = p.ArmorCount; int brim0 = p.BrimCount;
+            int armorBefore = p.ArmorCount; int brim0 = p.BrimCount; int grants0 = p.ArmorGrants;
             float ringHp0 = 0f; foreach (var en in ring) if (en != null && GodotObject.IsInstanceValid(en)) ringHp0 += en.Hp;
             // Set the combo IMMEDIATELY before each capture: it decays on its own timer, and an earlier version set
             // it several frames (and a 0.26s PNG write) ahead of the shot, so the chip photographed empty and looked
@@ -4254,9 +5228,11 @@ namespace Grove.Dev.Ai
             await WaitFrames(3);
             float ringHp1 = 0f; foreach (var en in ring) if (en != null && GodotObject.IsInstanceValid(en)) ringHp1 += en.Hp;
             await Capture("12_brim_fires");
-            _warnings.Add($"BRIM: stacks={p.BloodStacks}/{p.MaxBloodStacks} armor {armorBefore} -> {p.ArmorCount} ringHp {ringHp0:0.0} -> {ringHp1:0.0}");
+            _warnings.Add($"BRIM: stacks={p.BloodStacks}/{p.MaxBloodStacks} armor {armorBefore} -> {p.ArmorCount} (grants +{p.ArmorGrants - grants0}) ringHp {ringHp0:0.0} -> {ringHp1:0.0}");
             if (p.BrimCount != brim0 + 1) _errors.Add($"brimming fired {p.BrimCount - brim0} times, expected exactly 1");
-            if (p.ArmorCount <= armorBefore) _errors.Add("brimming granted no armor charge");
+            // Counted as a GRANT, not as a pool level — the surrounding rank breaks her charges, and across the two
+            // PNG writes between the brim and this read a brute would routinely pop the very charge being asserted.
+            if (p.ArmorGrants <= grants0) _errors.Add("brimming granted no armor charge");
             if (ringHp1 >= ringHp0 - 0.01f) _errors.Add("brimming fired no Tide — the surrounding rank took no damage");
             if (p.BloodStacks < p.MaxBloodStacks) _errors.Add($"brimming SPENT the bank ({p.BloodStacks}/{p.MaxBloodStacks}) — it must leave it full");
 
@@ -4333,15 +5309,23 @@ namespace Grove.Dev.Ai
             // so it read as a miss as a failure to fire.
             p.LookAtForTest(mark.GlobalPosition + Vector3.Up * 1.2f);
             await WaitFrames(4);
+            // THE CANTRIP CONTRACT. This route charges the way a minor does (accumulate combo gain, fire at the
+            // threshold, zero) — NOT off the live Combo counter. That distinction is the whole point of the test:
+            // the counter resets to 0 whenever the combo window lapses, so keying on it silently demanded 50 hits in
+            // one unbroken chain, which no actual cantrip in the game requires. So: charge partway, BREAK the chain,
+            // and the banked progress must survive and still pay out.
             p.Combo = 0; p.DebugResetComboRoutes();
             float mh0 = mark.Hp;
-            p.DebugAddCombo(49);   await WaitFrames(3);
+            p.DebugAddCombo(30);   await WaitFrames(3);
             bool firedEarly = mark.Hp < mh0 - 0.01f;
-            p.DebugAddCombo(3);    await WaitFrames(3);   // crosses 50 by jumping over it
-            bool firedOnCross = mark.Hp < mh0 - 0.01f;
-            _warnings.Add($"LASHING milestone: fired at 49={firedEarly}, fired after crossing 50={firedOnCross} (combo={p.Combo})");
-            if (firedEarly) _errors.Add("the lashing fired before 50 combo");
-            if (!firedOnCross) _errors.Add("the lashing did not fire when the combo CROSSED 50");
+            p.Combo = 0;           await WaitFrames(3);   // the chain BREAKS — progress toward the lashing must not
+            bool firedOnBreak = mark.Hp < mh0 - 0.01f;
+            p.DebugAddCombo(30);   await WaitFrames(3);   // ...and the second half still gets there
+            bool firedOnFill = mark.Hp < mh0 - 0.01f;
+            _warnings.Add($"LASHING charge: fired at 30={firedEarly}, fired on chain break={firedOnBreak}, fired at 60 across a break={firedOnFill} (combo={p.Combo})");
+            if (firedEarly) _errors.Add("the lashing fired at 30 combo gain, short of its 50 threshold");
+            if (firedOnBreak) _errors.Add("the lashing fired merely because the combo chain broke");
+            if (!firedOnFill) _errors.Add("banked lashing charge was LOST when the combo chain broke (it must accumulate like a minor)");
             p.CrimsonGod = false;
             g.ClearEnemies(); await WaitFrames(20);
 

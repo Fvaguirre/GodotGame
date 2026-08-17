@@ -504,7 +504,22 @@ public static class UpgradePool
     {
         string body = MinorMeta.Desc(t);
         if (t == MinorType.Clot && !Bw()) body = "periodic tiny blood burst; mends a little";   // non-Crimson heals instead of banking
-        return new UpgradeCard { Rarity = r, Title = MinorMeta.Name(t), Desc = $"MINOR · stacks \u00b7 auto every {MinorMeta.Every(t)} Combos \u2014 {body}", Apply = p => p.AddMinor(t) };
+        return new UpgradeCard { Rarity = r, Title = MinorMeta.Name(t), Desc = $"CANTRIP · stacks\u00b7 auto every {MinorMeta.Every(t)} Combos \u2014 {body}", Apply = p => p.AddMinor(t) };
+    }
+    // ONE DEF PER CANTRIP, each pinned to the single rarity MinorMeta.Tier assigns it.
+    //
+    // This replaced two defs that each picked a RANDOM cantrip out of 18 at build time. That shape made per-cantrip
+    // rarity impossible — there was no per-cantrip card to hang a tier on — and it carried a second bug: the two
+    // slots drew independently, so one pick screen could offer the same cantrip twice.
+    private static List<UpgradeDef> MinorDefs()
+    {
+        var l = new List<UpgradeDef>();
+        foreach (MinorType mt in System.Enum.GetValues(typeof(MinorType)))
+        {
+            var t = mt;   // capture per iteration — a shared loop variable hands every def the LAST cantrip
+            l.Add(Def(new[] { MinorMeta.Tier(t) }, (r, m) => MinorCard(r, t)));
+        }
+        return l;
     }
     private static UpgradeCard AttuneCard(Rarity r, int slot, string t, string d) => new UpgradeCard { Rarity = r, Title = t, Desc = d, AttuneSlot = slot };
     private static UpgradeDef Def(Rarity[] rars, Func<Rarity, float, UpgradeCard> make) => new UpgradeDef { Rars = rars, Make = make };
@@ -681,6 +696,19 @@ public static class UpgradePool
             Def(RareP,      (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.DivineWitch || pl.Interventions>=4) return new UpgradeCard { Rarity=r, Hidden=true }; int gi=r switch{Rarity.Rare=>1,Rarity.Epic=>2,_=>3}; return WitchCard(r,"Guiding Light",$"+{gi} Divine Intervention{(gi>1?"s":"")} (extra cheat-deaths)", p=>p.Interventions=Mathf.Min(4,p.Interventions+gi)); }),
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.DivineWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Martyr's Resolve",$"+{Mathf.RoundToInt(17*m)}% damage while your health is below 40% — the light burns hottest in extremis", p=>p.SitLowHp+=0.17f*m); }),
             Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.DivineWitch) return new UpgradeCard { Rarity=r, Hidden=true }; return WitchCard(r,"Seraph's Grace",$"every kill mends you for {Mathf.RoundToInt(3*m)}% of your max health", p=>p.KillHeal+=0.03f*m); }),
+            // ---- CROSS-WITCH ELEMENT CARDS ------------------------------------------------------------------
+            // These are gated on OWNING the element rather than on being its witch, so investing in a mechanic
+            // through gear opens its scaling to anyone. Before this, every one of these stats was written only by
+            // one witch's perk tree, so a Lunar witch carrying Hex Wisp banked Doom at a permanent 1.0x forever.
+            //
+            // The gate is deliberately narrow: only stats with a REAL cross-witch consumer are exposed here. A card
+            // for a stat nothing outside its own witch can feed would be a dead pick wearing an unlock.
+            Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.OwnsElement(DamageType.Curse)) return new UpgradeCard { Rarity=r, Hidden=true };
+                return Card(r,"Deepening Dread",$"+{Mathf.RoundToInt(18*m)}% Doom power — everything you bank hits harder (your curse magic answers)", p=>p.DoomPower+=0.18f*m); }),
+            Def(UncRareEpic,(r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.OwnsElement(DamageType.Fae)) return new UpgradeCard { Rarity=r, Hidden=true };
+                return Card(r,"Wyrdtangle",$"+{Mathf.RoundToInt(5*m)}% Wild Magic chance — your fae magic answers", p=>p.WildMagicBonus+=0.05f*m); }),
+            Def(RareP,      (r,m)=>{ var pl=Game.I?.Player; if (pl==null || !pl.OwnsElement(DamageType.Fae)) return new UpgradeCard { Rarity=r, Hidden=true };
+                return Card(r,"Ill Fortune",$"+{Mathf.RoundToInt(14*m)}% Wild Magic damage — the curses you weave bite deeper", p=>p.WildMagicPower+=0.14f*m); }),
             // (removed: Primary/Secondary Attunement + the Mystic vendor — re-typing a witch's attacks muddied her identity.
             //  Cursebrand (AttuneSlot 2) is unrelated and stays — it only adds a 2nd curse-bonus type.)
             // ---- right-click charge modifiers (2 slots, 4 max) ----
@@ -753,10 +781,14 @@ public static class UpgradePool
             Def(AllR,       (r,m)=>CapCard(r,s=>s.SpellArea,StatCap.SpellArea,s=>0.04f*m,"Widening Hex",  $"+{Mathf.RoundToInt(4*m)}% spell area",             p=>p.S.SpellArea = StatCap.SpellArea.Add(p.S.SpellArea, 0.04f*m))),
             Def(AllR,       (r,m)=>CapCard(r,s=>s.SpellDur,StatCap.SpellDur,s=>0.05f*m,"Lingering Weave",$"+{Mathf.RoundToInt(5*m)}% spell duration",         p=>p.S.SpellDur  = StatCap.SpellDur.Add(p.S.SpellDur, 0.05f*m))),
             Def(AllR,       (r,m)=>Card(r,"Black Cat",     $"+{Mathf.RoundToInt(3*m)}% luck — rarer cards AND better chest odds (more gold/armor/lodestones, fewer ambushes)", p=>p.S.Luck += 0.03f*m)),
-            // ---- minor passive auto-finishers (no slot, stack infinitely) ----
-            Def(AllR,       (r,m)=>MinorCard(r, (MinorType)(int)(GD.Randi() % 18))),
-            Def(AllR,       (r,m)=>MinorCard(r, (MinorType)(int)(GD.Randi() % 18))),
+            // ---- cantrips (minor passive auto-finishers) are appended below, one def PER CANTRIP ----
         };
+        _defs.AddRange(MinorDefs());     // (CANTRIPS) 18 discrete defs, each pinned to its own rarity
+        // (EFFIGY) THE GOLD SHRINE IS THE CANTRIP SHRINE. Fortune's theme held exactly two cards — "Keen Eye" and
+        // "Black Cat" — so a pick-3 there could only ever be those two at different rarities, the thinnest shrine in
+        // the game. Every cantrip joins the theme, and because RollEffigy rolls a RARITY first and then filters, the
+        // fixed tiers do the rest: a Common roll can only surface a Common cantrip.
+        foreach (MinorType mt in System.Enum.GetValues(typeof(MinorType))) ThemeChance.Add(MinorMeta.Name(mt));
         _defs.AddRange(WitchLadder());   // (NEW) per-witch Common/Uncommon/Rare affinity cards for the Coven effigy
     }
 

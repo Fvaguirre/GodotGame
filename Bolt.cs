@@ -20,6 +20,12 @@ public partial class Bolt : Node3D
     public Color Tint = Palette.Lunar;
     public int Pierce = 0;
     public bool FrostSpear = false, FrostSpearFull = false;   // (NEW) frost witch icicle spear: seeds freeze; full charge shatters frozen
+    // (FROZEN SNIPER) how far this shot has actually flown, and how much extra damage each metre is worth. Measured
+    // rather than derived from Life, which the range cards already stretch — a range build would otherwise read as a
+    // "shorter" shot at the same real distance. 0 = the route is off and nothing scales.
+    public float Flown = 0f;
+    public float DmgPerMetre = 0f, DmgFlownCap = 0f;
+    public float FlownMul => DmgPerMetre <= 0f ? 1f : 1f + Mathf.Min(Flown * DmgPerMetre, DmgFlownCap);
     public float FreezeOnHit = 0f;
     public bool Normal = true;
     public bool Charged = false;
@@ -403,6 +409,17 @@ public partial class Bolt : Node3D
         }
 
         GlobalPosition += Vel * dt;
+        if (DmgPerMetre > 0f)
+        {
+            Flown += Vel.Length() * dt;   // (FROZEN SNIPER) real distance covered
+            // The tell: the spear visibly WINDS UP as it flies, so the bonus is legible before the damage number
+            // lands. Capped at the same point the damage is, so what you see is what it is worth.
+            float k = Mathf.Min(Flown * DmgPerMetre, DmgFlownCap) / Mathf.Max(0.01f, DmgFlownCap);
+            Scale = Vector3.One * (1f + k * 0.55f);
+        }
+        // (ABSOLUTE ZERO) any frost projectile passing a frozen shot breaks it. Checked along the flight path rather
+        // than only on an enemy hit, because the ice hangs in open air where there is usually nothing to hit.
+        if (DType == DamageType.Frost && FrozenShot.All.Count > 0) FrozenShot.FrostTouch(GlobalPosition, Radius + 0.6f);
         Game.I.SmashNear(GlobalPosition, Radius + 0.8f);   // player bolts shatter pumpkins they pass through (NEW)
         if (GD.Randf() < 0.25f) { Game.I.GlowFlowersNear(GlobalPosition, Radius + 1.5f); Game.I.WaterTouch(GlobalPosition, 0f); }   // light flowers + ripple water beneath the spell (throttled) (NEW)
         Life -= dt;
@@ -446,7 +463,7 @@ public partial class Bolt : Node3D
                 if (hitE)
                 {
                     _hit.Add(e.GetInstanceId());
-                    bool bcrit = Crit; float bdmg = Dmg;
+                    bool bcrit = Crit; float bdmg = Dmg * FlownMul;   // (FROZEN SNIPER) the further it flew, the harder it bites
                     if (!bcrit && Src != null && e.IsCritZone(GlobalPosition)) { bdmg *= Src.CritMult(); bcrit = true; }   // (NEW) head / shoulder-goblin hits always crit THE HOLLOW MOON
                     if (bcrit) e.CritHitReact(GlobalPosition);   // boss/goblin yelp (crit ping is played centrally in Hurt)
                     if (FrostSpear && FrostSpearFull && e.Frozen) { e.ShatterInstant(); Game.I.MyStats.Highlight++; }   // (NEW) full-charge / Glacial Impaler shatters a frozen foe (+ Frost highlight)

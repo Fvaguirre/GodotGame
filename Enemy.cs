@@ -1069,6 +1069,10 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
     private float _remoteDoomBank = 0f, _remoteDoomT = 0f;
     private bool _remoteDoomLethal = false, _remotePuppeted = false;
     public bool Doomed => Remote ? _remoteDoomBank > 0.01f : DoomBank > 0.01f;
+    // (SOUL EATER) did this foe EVER carry her Doom? `Doomed` is useless at the moment of death: a foe killed by its
+    // own detonation has already had its bank zeroed by the time Die() runs, so gating a death effect on the live
+    // bank misses the single most common way a Forsaken kill happens. Set on application, never cleared.
+    public bool WasDoomed = false;
     public float DoomShownBank => Remote ? _remoteDoomBank : DoomBank;
     public float DoomShownT => Remote ? _remoteDoomT : DoomT;
     public bool DoomShownLethal => Remote ? _remoteDoomLethal : DoomBank >= Hp - DoomFloorHp();
@@ -1281,6 +1285,9 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
     private float _strafe = 1f, _strafeT = 0f;
 
     private Creature _creature;
+    // (SOUL EATER) which silhouette this foe was built with, so `Wraith` can raise a translucent copy of the exact
+    // body that died rather than a generic ghost. Set in _Ready alongside the mesh.
+    public CreatureKind BodyKind = CreatureKind.Goblin;
     private float _catchMul = 1f;   // distant enemies speed up to re-engage
     private StandardMaterial3D _mat;
     private float _flash = 0f, _baseEnergy;
@@ -1769,6 +1776,7 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
         else if (_type == "snake") kind = CreatureKind.Snake;           // (NEW jungle) slithering serpent
         else if (_type == "pigmy" || _type == "pigmydart") kind = CreatureKind.Pigmy;   // (NEW jungle) pigmy fodder
         else kind = CreatureKind.Goblin;   // shade / wisp / goblin-loot
+        BodyKind = kind;   // (SOUL EATER) remembered so a wraith raised off this corpse wears the SAME silhouette
 
         // two-tone palettes: orcs green->brown, goblins green->yellow, the rest neon for the synth look
         Color bodyC, limbC, accentC;
@@ -4973,6 +4981,7 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
         if (Remote) { Game.I.NetMgr?.ReportStatus(NetId, 10, amt, 0f, 0f); return; }   // clients route to the host, which owns the bank
         if (Dead || Invuln) return;                                                    // untouchable windows swallow it, like every other damage source
         DoomBank += amt;
+        WasDoomed = true;                                    // (SOUL EATER) remembered past the detonation that clears the bank
         DoomT = DoomFuse;                                    // every application refreshes the fuse — she is the one who decides when it ends
         // resolve the owner FIRST, because the profile stamped below has to be theirs
         if (owner != 0) _doomOwner = owner;
@@ -5151,6 +5160,10 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
         Game.I.SpawnFrostShatter(GlobalPosition, Radius);
         Game.I.Sfx?.IceShatter(GlobalPosition);
         Game.I.NetMgr?.BroadcastVfx(49, GlobalPosition, Vector3.Zero, Radius, 0f, DamageTypes.Col(DamageType.Frost));
+        // (FROST FORTRESS) every shatter she causes plates her in rime. `pw` is deliberately the LOCAL player — an
+        // armor charge can only ever be banked on this machine's own witch, the same reasoning the combo credit uses.
+        // AddArmor no-ops at the cap, so a shatter-heavy fight tops her up rather than running away with it.
+        if (pw != null && pw.FrostWitch) pw.GrantRimeArmor();
         float area = 7.5f * prof.SpellArea;   // bigger shatter burst radius; still scales with the CASTER's AoE cards
         float shard = real * 0.3f;                               // modest AoE splash — Frost's strength is the single-target snipe (Forsaken keeps the AoE crown)
         bool cascade = prof.ShatterCascade;
@@ -5339,6 +5352,46 @@ public partial class Enemy : Node3D, Grove.Dev.Ai.IAiObservable
                 if (d < 9f && d < bd) { bd = d; best = e; }
             }
             if (best != null) { best.Mark(2.5f, MarkAmp, MarkJumps - 1); best.Hurt(MaxHp * 0.18f, DamageType.Curse, false); }
+        }
+        // (SOUL EATER) A DOOMED FOE THAT DIES LEAVES ITS GHOST. Hooked on death rather than on her beam landing the
+        // killing blow: the beam's direct tick is deliberately tiny ("the BANK is her damage"), so the Doom she
+        // planted is almost always what actually finishes the target — gating on the tick made the route fire
+        // essentially never, which is exactly what the harness caught. Read BEFORE the Hexer block below, which
+        // empties the bank when it hands it on.
+        {
+            var se = Game.I?.Player;
+            if (se != null && se.SoulEater && se.ForsakenWitch && !Remote && !IsBoss && WasDoomed)
+                se.RaiseWraith(GlobalPosition, BodyKind, Radius, MaxHp);
+        }
+        // (HEXER) THE DOOMED NEVER REST. A foe that dies still carrying a bank hands what is left to the nearest
+        // UN-doomed foe, so the Doom walks the pack instead of being buried with its host. Deliberately targets only
+        // the un-doomed: piling it onto someone already banked would just refresh a fuse and read as nothing, and it
+        // is what makes the hex travel outward rather than pooling on one victim. Generation is carried so the
+        // existing DoomMaxGen ceiling still bounds the chain — this must not become a perpetual motion machine.
+        {
+            var hx = Game.I?.Player;
+            if (hx != null && hx.Hexer && hx.ForsakenWitch && !Remote && DoomBank > 0.01f && _doomGen < DoomMaxGen)
+            {
+                Enemy heir = null; float hd = 18f * hx.S.SpellRange;
+                foreach (var e in Game.I.Enemies.ToArray())
+                {
+                    if (e == null || e == this || e.Dead || !GodotObject.IsInstanceValid(e) || e.Doomed) continue;
+                    float d = GlobalPosition.DistanceTo(e.GlobalPosition);
+                    if (d < hd) { hd = d; heir = e; }
+                }
+                if (heir != null)
+                {
+                    heir.AddDoom(DoomBank, _doomOwner != 0 ? _doomOwner : Game.I.LocalPeer, _doomGen + 1);
+                    Game.I.CurseTether(GlobalPosition + Vector3.Up * 1.0f, heir.GlobalPosition + Vector3.Up * 1.0f);
+                    DoomBank = 0f;   // it MOVED — leaving it would let the corpse's own fuse pay out a second time
+                }
+            }
+        }
+        // (SINGULARITY) an ARCANE-MARKED foe collapses on death. Gated on the mark, not on the kill, so it is the
+        // pay-off for her sigil column rather than a free nova on every corpse.
+        {
+            var aw = Game.I?.Player;
+            if (aw != null && aw.Singularity && aw.ArcaneWitch && !Remote && ArcaneMarked) aw.FormSingularity(GlobalPosition);
         }
         if (MarkT > 0 && _markDoom > 0f)   // (OVERHAUL) Doombrand: a marked foe detonates on death
         {

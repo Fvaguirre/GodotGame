@@ -37,6 +37,19 @@ public partial class Thornling : Node3D
         if (atk) _atkAnim = 0.32f;
     }
 
+    // (GROVEKEEPER) thorn plating, rolled 1-3 once at spawn by Player.SummonEnt and never refreshed. Each charge eats
+    // one incoming hit outright and bursts — the same contract as the witch's own thorn armor charge, scaled to an ent.
+    public int ThornArmor = 0;
+    // (WORLDTREE) one ent in three is a needler: it holds at range and snipes her poison needles instead of closing.
+    public bool Needler = false;
+    public const float NeedleRange = 22f;    // how far a needler will shoot...
+    public const float NeedleStandoff = 12f; // ...and the distance it tries to hold from its target
+    // (HARNESS) last frame's steering decision, so a scenario can tell "it never held its line" apart from "it held a
+    // line computed from the wrong radius" — the two look identical from the outside.
+    public bool DbgCombat; public int DbgHerd; public float DbgGoalFromTgt = -1f;
+    private Node3D _pips;                    // the floating thorn-charge markers (only ever built when plated)
+    private int _pipsShown = -1;
+
     // --- ally-unit stats: ents are now real units that take damage, heal, and can die ---
     public float Hp = 0f, MaxHp = 0f;        // owner-sim; scaled to a fraction of the witch's HP on spawn
     public float GhostHpFrac = 1f;           // ghosts render their bar from this synced fraction
@@ -201,14 +214,32 @@ public partial class Thornling : Node3D
         }
 
         // a persistent floating nameplate so allies (and you) can spot ents in a crowd
+        // (WORLDTREE) …and it NAMES the needler. A route that changes what a third of your grove does has to be
+        // readable at a glance in a crowd of twenty; the barbs below carry it at distance, the plate up close.
         var plate = new Label3D {
-            Text = "Ent",
+            Text = Needler ? "Needler" : "Ent",
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             Modulate = new Color(0.62f, 1f, 0.62f),
             OutlineModulate = new Color(0, 0, 0, 0.92f), OutlineSize = 8, FontSize = 30, PixelSize = 0.0058f,
             NoDepthTest = true, RenderPriority = 9, Position = new Vector3(0, 2.75f, 0)
         };
         AddChild(plate);
+
+        // (WORLDTREE) a needler wears its ammunition: a fan of long thorns across its back. This is the silhouette
+        // read — at twenty ents in a brawl the nameplate is unreadable but the spines are not.
+        if (Needler)
+        {
+            var quiver = new Node3D { Position = new Vector3(0, 1.15f, -0.28f) };
+            _body.AddChild(quiver);
+            var nmat = SpikeMat();
+            for (int i = 0; i < 4; i++)
+            {
+                var n = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.05f, 0.85f), MaterialOverride = nmat };
+                n.Position = new Vector3((i - 1.5f) * 0.13f, 0.18f, 0f);
+                n.RotationDegrees = new Vector3(-22f, 0f, (i - 1.5f) * 13f);
+                quiver.AddChild(n);
+            }
+        }
 
         // Barkskin thorn shell (matches the player/avatar version, scaled to the ent). Hidden until the owner barks.
         _thorns = new MeshInstance3D { Mesh = Vis.Sphere(0.85f, 1.7f) };
@@ -223,8 +254,7 @@ public partial class Thornling : Node3D
             CullMode = BaseMaterial3D.CullModeEnum.Disabled
         };
         _thorns.MaterialOverride = _mThornShell;
-        var spikeMat = _mSpike ??= Vis.Painterly(new Color(0.22f, 0.55f, 0.26f), 0.75f, 0.12f, 0.10f, 0.03f, 0.07f,
-                                                 emission: new Color(0.30f, 0.80f, 0.35f), emissionEnergy: 0.8f);
+        var spikeMat = SpikeMat();
         int spikes = 11;
         for (int i = 0; i < spikes; i++)
         {
@@ -297,9 +327,30 @@ public partial class Thornling : Node3D
         float r = inner + spread * Mathf.Sqrt((Mathf.Abs(Slot) % herd + 0.5f) / herd);
         return center + new Vector3(Mathf.Cos(ga) * r, 0f, Mathf.Sin(ga) * r);
     }
+    // (WORLDTREE) where a needler wants to stand: on the bearing it ALREADY holds from the foe, corrected to the
+    // standoff radius.
+    //
+    // It deliberately does NOT use FormationGoal. That picks a fixed golden-angle slot on a disc around the target,
+    // which for a shooter is actively wrong: the slot can sit diametrically opposite, and the straight walk to it
+    // goes THROUGH the foe. Measured — a needler placed 16u out crossed to 4.5u, arriving inside melee range of the
+    // thing it was supposed to be sniping, while its goal radius read a perfectly correct 13.4u. Backing straight
+    // off its own line can never cross the target; the separation pass below still keeps several needlers apart.
+    private Vector3 FiringGoal(Vector3 tgt)
+    {
+        Vector3 away = GlobalPosition - tgt; away.Y = 0f;
+        if (away.LengthSquared() < 0.01f) away = -_body.GlobalTransform.Basis.Z;   // standing on top of it: back off the way it faces
+        away.Y = 0f;
+        if (away.LengthSquared() < 0.01f) away = Vector3.Forward;
+        return tgt + away.Normalized() * NeedleStandoff;
+    }
     private float _moveAmt = 0f, _targetMove = 0f, _motePhase = 0f, _blink = 2f, _blinkPhase = 0f, _leafT = 3f;
 
     public void SetThorns(bool on) { if (_thorns != null && _thorns.Visible != on) _thorns.Visible = on; }
+
+    // shared spike material — _Ready builds it for the Barkskin shell, but the thorn pips can be asked for first on a
+    // ghost copy, so this owns the null case rather than assuming an ordering.
+    private static Material SpikeMat() => _mSpike ??= Vis.Painterly(new Color(0.22f, 0.55f, 0.26f), 0.75f, 0.12f, 0.10f, 0.03f, 0.07f,
+                                                                    emission: new Color(0.30f, 0.80f, 0.35f), emissionEnergy: 0.8f);
 
     // (NEW) Grafted Element: give the ent a themed adornment on its head for the chosen damage type. Nature = the default
     // look (no adornment). Rebuilt each call; rides the body so it turns with the ent.
@@ -360,6 +411,9 @@ public partial class Thornling : Node3D
         }
         if (_atkAnim > 0f) _atkAnim -= dt;
         if (AtkPulse > 0f) AtkPulse -= dt;
+        // (GROVEKEEPER) the plating readout, for owner and ghost alike. UpdatePips early-outs unless the COUNT moved.
+        UpdatePips();
+        if (_pips != null && GodotObject.IsInstanceValid(_pips)) _pips.Rotation = new Vector3(0, _pips.Rotation.Y + dt * 1.4f, 0);
 
         if (Ghost)   // network copy: follow synced transform, play lunge from synced attacks
         {
@@ -390,8 +444,12 @@ public partial class Thornling : Node3D
         // that reads as a pack; at twenty they interpenetrate into a single mass. Slots now spread by the GOLDEN
         // ANGLE over a DISC — even area coverage with no spokes, and no two slots ever line up — and the disc grows
         // with the herd, so summoning more opens the formation up instead of packing it tighter.
-        if (combat) goal = FormationGoal(_tgt.GlobalPosition, _tgt.Radius + Reach * 0.55f, herd);
+        // (WORLDTREE) a needler holds a firing line instead of closing: same formation maths, a much bigger inner
+        // radius. Without this it walks into melee range of a target it is meant to be shooting from cover.
+        if (combat) goal = Needler ? FiringGoal(_tgt.GlobalPosition) : FormationGoal(_tgt.GlobalPosition, _tgt.Radius + Reach * 0.55f, herd);
         else        goal = FormationGoal(Caster.GlobalPosition, 1.8f, herd);
+        DbgCombat = combat; DbgHerd = herd;
+        DbgGoalFromTgt = combat ? new Vector2(goal.X - _tgt.GlobalPosition.X, goal.Z - _tgt.GlobalPosition.Z).Length() : -1f;
 
         if (_slowT > 0f) _slowT -= dt;
         if (_blessT > 0f) _blessT -= dt;   // (FIX) bless no longer direct-heals — it only amplifies healing RECEIVED (see Heal below)
@@ -449,16 +507,28 @@ public partial class Thornling : Node3D
         _targetMove = dist > stop ? 1f : 0f;
         AnimateBody(dt);
 
-        if (combat && tgtDist <= Reach + _tgt.Radius && _atkCd <= 0f)
+        if (combat && tgtDist <= (Needler ? NeedleRange : Reach) + _tgt.Radius && _atkCd <= 0f)
         {
             _atkCd = Mathf.Clamp(0.8f * (Caster.S.FireCd / 0.28f), 0.4f, 1.1f) * (_windBoonT > 0f ? 0.7f : 1f);   // attack speed tracks the witch's cast rate; Eyewall hastens it (NEW)
             _atkAnim = 0.32f; AtkPulse = 0.2f;                 // lunge (synced to allies)
             if (_ent != null && GodotObject.IsInstanceValid(_ent)) _ent.Strike();   // procedural chop, alternating arms
-            float dmg = Caster.MinionStrike(Caster.MinionDamage(), out bool crit);
-            Game.HurtCredit(_tgt, dmg, DamageType.Nature, Caster, true, crit); _tgt.HitFrom(GlobalPosition);
-            _tgt.Root(0.5f);                                   // entangle on hit
-            _tgt.Poison(Caster.PoisonDps() * 0.5f, 3f);          // a touch of poison too
-            Caster.ComboFromSource();
+            if (Needler)
+            {
+                // The needle carries the damage and the poison; it does NOT root, which is melee's job — a ranged
+                // pin from twenty units away would do the crowd control her whole B column is supposed to buy.
+                var muzzle = GlobalPosition + Vector3.Up * 1.5f;
+                Caster.EntNeedle(muzzle, (_tgt.GlobalPosition + Vector3.Up * 0.9f) - muzzle);
+                Game.I.Sfx?.Cast(DamageType.Nature);
+            }
+            else
+            {
+                float dmg = Caster.MinionStrike(Caster.MinionDamage(), out bool crit);
+                Game.HurtCredit(_tgt, dmg, DamageType.Nature, Caster, true, crit); _tgt.HitFrom(GlobalPosition);
+                _tgt.Root(0.5f);                                   // entangle on hit
+                // (WORLDTREE) the grove stops being a watered-down poison source: her ents apply the SAME dose she does.
+                _tgt.Poison(Caster.PoisonDps() * (Caster.Worldtree ? 1f : 0.5f), 3f);
+                Caster.ComboFromSource();
+            }
             // NO RING ON A SINGLE CHOP. VfxRing is the AOE-ring effect — what a boss stomp, the pentagram and the
             // unicorn use to say "this hit an AREA" — so firing it for one ent's one-target swing was both the wrong
             // vocabulary and, at a full grove of ~20 ents on a 0.4-1.1s cadence, dozens of green puffs a second
@@ -672,8 +742,58 @@ public partial class Thornling : Node3D
     {
         if (Ghost || _dead || MaxHp <= 0f || dmg <= 0f) return;
         if (Caster != null && GodotObject.IsInstanceValid(Caster) && Caster.BarkActive) return;   // Barkskin shields the whole grove
+        // (GROVEKEEPER) a thorn charge eats the whole hit and bursts, exactly like the witch's own. Checked BEFORE the
+        // HP subtraction so a plated ent cannot be one-shot through its plating.
+        if (ThornArmor > 0) { ThornArmor--; ThornBurst(); return; }
         Hp -= dmg; _hurtPunch = 0.15f;
         if (Hp <= 0f) Die();
+    }
+
+    // (GROVEKEEPER) the plating breaking: a nature burst around the ent that scales with her ent-damage and area
+    // cards, plus a brief root — the payoff for standing your grove in front of the pack.
+    private void ThornBurst()
+    {
+        _hurtPunch = 0.15f;
+        if (Game.I == null || Caster == null || !GodotObject.IsInstanceValid(Caster)) return;
+        float dmg = Caster.MinionBurst() * 0.45f;
+        float rad = 4.5f * Caster.S.SpellArea;
+        var col = DamageTypes.Col(DamageType.Nature);
+        foreach (var e in Game.I.Enemies.ToArray())
+        {
+            if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) continue;
+            if (new Vector2(e.GlobalPosition.X - GlobalPosition.X, e.GlobalPosition.Z - GlobalPosition.Z).Length() >= rad + e.Radius) continue;
+            Game.HurtCredit(e, dmg, DamageType.Nature, Caster, true); e.HitFrom(GlobalPosition);
+            e.Root(0.8f); e.Poison(Caster.PoisonDps() * (Caster.Worldtree ? 1f : 0.5f), 3f);
+        }
+        Game.I.DamageWorld(GlobalPosition, rad, dmg);
+        Game.I.VfxRing(GlobalPosition, col, rad, 0.35f);
+        Game.I.NetMgr?.BroadcastVfx(6, GlobalPosition, Vector3.Zero, rad, 0f, col);
+        Game.I.Sfx?.Impact(DamageType.Nature);
+    }
+
+    // (GROVEKEEPER) the tell: one green barb per remaining charge, orbiting the ent's canopy. Rebuilt only when the
+    // COUNT changes — this runs on up to twenty ents, so a per-frame rebuild is not affordable. Nothing is built at
+    // all on an unplated ent, which is what keeps the route's UI absent until the route is on.
+    private void UpdatePips()
+    {
+        if (_pipsShown == ThornArmor) return;
+        _pipsShown = ThornArmor;
+        if (_pips != null && GodotObject.IsInstanceValid(_pips)) { _pips.QueueFree(); _pips = null; }
+        if (ThornArmor <= 0) return;
+        var mat = SpikeMat();
+        // Sat at y=2.05 on a 0.45 ring and read as loose cones hovering ABOVE the ent rather than as armour on it —
+        // detached from the body, and stacked into the band the HP bar (2.4) and nameplate (2.75) already occupy.
+        // Lower, tighter, and TILTED OUTWARD so they bristle off the canopy the way the Barkskin shell's spikes do.
+        _pips = new Node3D { Position = new Vector3(0, 1.62f, 0) };
+        AddChild(_pips);
+        for (int i = 0; i < ThornArmor; i++)
+        {
+            float a = i / (float)ThornArmor * Mathf.Tau;
+            var barb = new MeshInstance3D { Mesh = Vis.Cylinder(0f, 0.08f, 0.36f), MaterialOverride = mat };
+            barb.Position = new Vector3(Mathf.Cos(a) * 0.34f, 0f, Mathf.Sin(a) * 0.34f);
+            barb.RotationDegrees = new Vector3(Mathf.Sin(a) * 38f, 0f, -Mathf.Cos(a) * 38f);   // lean away from the trunk
+            _pips.AddChild(barb);
+        }
     }
     public void Heal(float amt)
     {

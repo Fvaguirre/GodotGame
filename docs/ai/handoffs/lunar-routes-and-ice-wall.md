@@ -66,9 +66,12 @@ shatter is what drops anyone standing on the wall — no special case needed.
 **Eclipse Warden's permanent nova fires only from a FULL-CHARGE crescent**, where the ult's version fires on any
 Lunar hit. Otherwise the route is strictly better than the ultimate it derives from.
 
-**Lunar Colossus keys on CROSSING a multiple of 50**, not `Combo == 50`: combo jumps 3-5 at a time, so equality would
-never fire. Its field takes duration from `SpellDur`, damage from `Base()`/`LunarBonus`, radius from `SpellArea` — a
-hidden capstone that ignored the player's cards would be a dead end.
+**Lunar Colossus charges like a MINOR** — it accumulates combo *gain* and zeroes on firing (`Player.RouteCharge`,
+mirroring `TickMinors`). It originally keyed on the live `Combo` counter crossing a multiple of 50, which silently
+demanded 50 hits in one UNBROKEN chain (`Combo` resets to 0 the moment the window lapses) — no real cantrip works
+that way, and these routes are drawn in the minor row as cantrips. Its field takes duration from `SpellDur`, damage
+from `Base()`/`LunarBonus`, radius from `SpellArea` — a hidden capstone that ignored the player's cards would be a
+dead end.
 
 **Keyword tooltips were never broken** — the machinery existed. The gap was (a) unregistered mechanics and (b) the
 matcher being case-sensitive by design ("capitalisation is the author's opt-in"), so `fling` in a card was prose.

@@ -219,7 +219,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             float d = e.GlobalPosition.DistanceSquaredTo(GlobalPosition);
             if (d < bd) { bd = d; best = e; }
         }
-        if (best == null) { _colossusMark--; return; }   // nothing to throw at — do not burn the milestone
+        // Nothing to throw at — do not burn the charge. Refunded to one SHORT of the threshold rather than to a full
+        // bar, because RouteCharge's drain loop would otherwise see a full bar again and spin forever.
+        if (best == null) { _orbChg = Mathf.Max(_orbChg, ColossusEvery - 1); return; }
         Vector3 at = best.GlobalPosition;
 
         float dmg = Base() * 2.4f * (1f + LunarBonus) * ComboMul();
@@ -384,7 +386,11 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // rooftop — the transform read as loss of control rather than as power. The blink is where her mobility lives.
     public float EclipseSpeedMul => EclipseOn ? 1.5f : 1f;
     public float EclipseJumpMul => EclipseOn ? 2f : 1f;
-    private bool RollCrit() => GD.Randf() < Mathf.Min(StatCap.CritChance.Limit, S.CritChance + EclipseCrit + OverchargeCrit + (EmberFervorT > 0f ? _emberFervorCrit : 0f));
+    // (GALE DUELIST) fighting from the air is a guaranteed crit. Placed inside RollCrit rather than at each call site
+    // so it covers her whole kit — bolts, slam, minors — the way "every hit in the air" reads. She pays for it by
+    // being off the ground: no slam at her feet, no cover, and every archer in the grove gets a clean line.
+    private bool RollCrit() => (Duelist && GaleWitch && Airborne)
+        || GD.Randf() < Mathf.Min(StatCap.CritChance.Limit, S.CritChance + EclipseCrit + OverchargeCrit + (EmberFervorT > 0f ? _emberFervorCrit : 0f));
     public bool RollCritPublic() => RollCrit();       // (REWORK) so Deep Freeze icicles / Phoenix / Arcane Storm can crit with the caster's crit stat
     public float CritMultPublic() => CritMult();
     public float CritChanceNow => Mathf.Min(StatCap.CritChance.Limit, S.CritChance + EclipseCrit + OverchargeCrit + (EmberFervorT > 0f ? _emberFervorCrit : 0f));   // (REWORK) effective crit chance snapshot for host-simulated field ults (Arcane Storm bolts respect her crit passive)
@@ -608,8 +614,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // lunar tick. A bool rather than a timer would leak across casts; this is cleared the moment the blade dies.
     public bool LastHitWasFullCharge => _fullChargeLiveT > 0f;
     private float _fullChargeLiveT = 0f;
-    public bool LunarColossus = false;       // route AC — every 50 Combo looses a crescent orb that leaves a shadow field
-    private int _colossusMark = 0;           // the last Combo multiple of 50 that already fired
+    public bool LunarColossus = false;       // route AC — every 50 combo looses a crescent orb that leaves a shadow field
+    private int _orbChg = 0;                 // accumulated combo gain toward the next orb (cantrip contract; see RouteCharge)
+    public const int ColossusEvery = 50;
     public float CrescentSizeMul = 1f;       // Lunar: Waxing Crescent
     public float LunarBonus = 0f;            // Lunar: Nightfall's Gift (+Lunar dmg, doubled at night)
     public float UltChargeMul = 1f;          // Lunar: Lunar Eclipse
@@ -623,7 +630,8 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // and both were silently fighting a cap of 2 — a player could buy a charge that could never exist. Ten is well
     // past anything reachable in a run, so the cap stops being a hidden tax on those nodes.
     public const int InterventionCap = 10;
-    private int _sunMark = 0;                // last Combo multiple of 30 already spent
+    private int _moteChg = 0;                // accumulated combo gain toward the next great mote
+    public const int SunMoteEvery = 30;
     public bool MartyrGrace = false;         // Divine: Martyr's Grace
     public bool SanguineFrenzy = false;      // Crimson: Sanguine Frenzy (more dmg the lower your HP)
     public float FrenzyPeak = 0.25f;         // how much it reaches at 0 HP — set by the card's RARITY (was a fixed 25%)
@@ -640,10 +648,104 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     private float _brimCd = 0f;
     // Route B+A (sanguine/butchery). Every 50 Combo she lashes an X of blood down her aim line.
     public bool CrimsonGod = false;
-    private int _lashMark = 0;               // last Combo multiple of 50 already spent
+    private int _lashChg = 0;                // accumulated combo gain toward the next lashing
+    public const int LashEvery = 50;
     // (HARNESS) re-baseline the combo-milestone marks so a scenario can drive the combo to an exact value and prove
     // the CROSSING behaviour rather than inheriting a mark from whatever the run did earlier.
-    public void DebugResetComboRoutes() { _lashMark = 0; _sunMark = 0; _colossusMark = 0; }
+    public void DebugResetComboRoutes() { _lashChg = 0; _moteChg = 0; _orbChg = 0; _zeroChg = 0; _tornadoChg = 0; _swordChg = 0; _fateChg = 0; }
+
+    // ===== VERDANT HIDDEN ROUTES. Mechanics, not stat bundles. =====
+    // Route A (the grove). Every ent she raises comes up already plated: 1-3 thorn charges, rolled once at spawn, each
+    // eating a hit and bursting. The grove stops being made of glass without making any single ent immortal.
+    public bool Grovekeeper = false;
+    // Route C+D (wildgrowth/bark). The grove soaks for her — but only while there IS a grove in reach, so it never
+    // silently does nothing: with no ent nearby she simply takes the hit as before (see EntShare).
+    public bool AncientWarden = false;
+    public const float WardenShare = 0.30f;      // fraction of an incoming blow the nearest ent eats
+    public const float WardenReach = 25f;        // ...and how far away that ent may be (scaled by SpellRange)
+    public float WardenTetherT = 0f;             // >0 briefly after a share, drives the tether flash
+    public Vector3 WardenTetherTo = Vector3.Zero;
+    // Route A+B (grove/blight). Her ents stop being a watered-down poison source, and one in three comes up as a
+    // NEEDLER that snipes her primary's poison needles instead of walking into melee.
+    public bool Worldtree = false;
+    public int EntsSpawned = 0;                  // running count, so every third ent is a needler deterministically
+
+    // ===== GALE HIDDEN ROUTES. =====
+    // Route A (duelist). She already gets +35% slam damage airborne and her Highlight stat is seconds aloft — this
+    // turns "never touch the ground" into the build the column was always pointing at.
+    public bool Duelist = false;
+    // Route C (flight). Her dash stops being an escape and becomes the attack: she passes THROUGH the pack, cutting
+    // everything on the way, and a kill hands the charge straight back.
+    public bool Skydancer = false;
+    // Route B+C (gusts/flight). A full slam throws the pack up and gives her the jumps to follow them.
+    public bool StormSovereign = false;
+
+    // ===== FORSAKEN HIDDEN ROUTES. =====
+    // Route A (the Doom). A doomed foe's bank outlives it: on death it passes to the nearest UN-doomed foe, so the
+    // hex walks the pack. Bounded by the existing DoomMaxGen chain ceiling.
+    public bool Hexer = false;
+    // Route C+D (focus/wraith). Her beam finishing a Doomed foe raises its ghost — the same body, translucent and
+    // curse-lit — which floats to the nearest enemy and bursts for a share of its HOST's max health.
+    public bool SoulEater = false;
+    // Route B+A (spread/doom). A passive ring around her that banks Doom into anything standing in it.
+    public bool DoomHerald = false;
+
+    // ===== EMBER HIDDEN ROUTES. =====
+    // Route A (burn). Fire spreads: a burning foe sets light to whatever lingers beside it.
+    public bool Firestarter = false;
+    // Route C (reach/meteor). Her meteor is followed by a scattered rain across the same ring.
+    public bool Skyfire = false;
+    // Route A+B (burn/Living Bomb). Every 75 combo a fire tornado tears out in front of her and hunts the crowd.
+    public bool Cataclysm = false;
+    private int _tornadoChg = 0;
+    public const int TornadoEvery = 75;
+
+    // ===== ARCANE HIDDEN ROUTES. =====
+    // Route A (the barrage). Every 25 combo an arcane sword forms overhead and hurls itself point-first at the
+    // nearest foe, marking what it hits.
+    public bool Spellblade = false;
+    private int _swordChg = 0;
+    public const int SwordEvery = 25;
+    // Route C (the blink). Dashing drops her out of phase: briefly untouchable and mending, until SHE attacks.
+    public bool PhaseWalker = false;
+    public float PhaseT = 0f;               // remaining phasewalk
+    public float PhaseMax = 0f;             // what it started at, so the HUD can draw a real meter
+    public const float PhaseDur = 5f;       // base seconds, scaled by SpellDur
+    public bool Phasing => PhaseT > 0f;
+    // Route A+B (barrage/sigils). A MARKED foe that dies collapses into a singularity that drags the pack in.
+    public bool Singularity = false;
+
+    // ===== FAE HIDDEN ROUTES. =====
+    // Route A (the ring). A revel that runs out no longer just winks away: every guardian LOOSES itself, flying
+    // straight out along its own radius and striking everything in that lane.
+    public bool Ringmistress = false;
+    public const float RingLoose = 28f;   // base flight distance, scaled by SpellRange (and ProjSpeed, via SpawnBolt)
+    public int GuardiansLoosed = 0;       // (HARNESS) monotonic — the bolts free themselves
+    // Route B (wild magic). Every 60 Combo her Wild Magic overflows into a whole spell finisher, rolled at random,
+    // at a random LEVEL that her Luck biases upward.
+    public bool Fatespinner = false;
+    private int _fateChg = 0;
+    public const int FateEvery = 60;
+    public int FatesSpun = 0;             // (HARNESS)
+    public int LastFateLevel = -1;        // (HARNESS) the level the last spin rolled
+    // Route C+D (chase/thornward). Her dash carries half again as far and drags a briar-trail behind it.
+    public bool Thornrunner = false;
+    public float DashReach => Thornrunner && FaeWitch ? 1.5f : 1f;
+
+    // ===== FROST HIDDEN ROUTES. =====
+    // Route A (the snipe). The spear rewards actual distance instead of point-blank charging.
+    public bool FrozenSniper = false;
+    public const float SniperPerMetre = 0.025f;  // +2.5% per metre flown...
+    public const float SniperMaxBonus = 1.0f;    // ...to +100%
+    // Route C+D (shatter/rimeguard). Every shatter plates her in rime, and the plating bites back when it breaks.
+    public bool FrostFortress = false;
+    // Route B+C (rime/shatter). Every 40 Combo banks an INTERCEPT: the next shot aimed at her freezes in mid-air
+    // within 10u, and any frost damage shatters it into an area freeze.
+    public bool AbsoluteZero = false;
+    public int ZeroCharges = 0;                  // banked intercepts (shown as a cantrip chip)
+    private int _zeroChg = 0;                    // accumulated combo gain toward the next intercept
+    public const int ZeroEvery = 40;
+    public const float ZeroReach = 10f;          // a shot must come this close before the charge is spent
     public void DebugAddCombo(int n) => AddCombo(n, ComboAct.Light);   // (HARNESS) AddCombo/ComboAct are private
     public int BrimCount = 0;   // (HARNESS) unambiguous count of brim events; armor alone is a bad proxy, foes break it
     public float BrimFlash = 0f;   // 1 → 0; drives the Blood meter's eruption so the brim needs no banner
@@ -731,10 +833,308 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         return dur;
     }
 
+    // ===== ARCANE: PHASE WALKER =====
+    // Dashing drops her out of phase. While phased she cannot be touched AT ALL — not damage, not poison fields, not
+    // a boss slam, not the vortex pull, not stun — and she mends gently. It ends when SHE commits to an attack.
+    //
+    // The immunity rides `FullyImmune`, which every incoming-status entry point already checks (damage, Stun, SnareMe,
+    // grabs, pulls). Re-implementing "immune" here would mean finding all of those again and missing one.
+    //
+    // WHAT CANCELS IT is deliberately her ATTACK INPUT, tested in one place, rather than a call inside each of the
+    // dozens of fire paths: the rule is "attacking in any way", and hooking the intent covers finishers, the primary,
+    // the charged release and the ult at once. It explicitly does NOT test damage she happens to be dealing — a DoT
+    // or a field she left running keeps ticking without dropping her out of phase, which is the point.
+    private void UpdatePhaseWalk(float dt)
+    {
+        if (PhaseT <= 0f) return;
+        if (AttackPressed()) { EndPhase(); return; }
+        PhaseT -= dt;
+        Heal(S.MaxHp * 0.012f * dt);   // "very lightly" — ~6% of her pool over a full base phase
+        if (_phaseVfx != null && GodotObject.IsInstanceValid(_phaseVfx))
+            _phaseVfx.Scale = Vector3.One * (1f + 0.05f * Mathf.Sin(Time.GetTicksMsec() * 0.008f));
+        if (PhaseT <= 0f) EndPhase();
+    }
+    private static bool AttackPressed()
+        => Input.IsActionJustPressed("cast") || Input.IsActionJustPressed("charge") || Input.IsActionJustPressed("ult")
+        || Input.IsActionJustPressed("fin1") || Input.IsActionJustPressed("fin2") || Input.IsActionJustPressed("fin3")
+        || Input.IsActionJustPressed("fin4") || Input.IsActionJustPressed("fin5");
+
+    private Node3D _phaseVfx;
+    public void BeginPhase()
+    {
+        if (!PhaseWalker || !ArcaneWitch) return;
+        PhaseMax = PhaseDur * S.SpellDur;   // DURATION cards
+        PhaseT = PhaseMax;
+        if (_phaseVfx == null || !GodotObject.IsInstanceValid(_phaseVfx))
+        {
+            var col = DamageTypes.Col(DamageType.Arcane);
+            _phaseVfx = new Node3D();
+            AddChild(_phaseVfx);
+            // A shell around her that says "not really here": translucent, unlit, double-sided so it reads from
+            // inside in first person too.
+            var m = new StandardMaterial3D {
+                AlbedoColor = new Color(col.R, col.G, col.B, 0.20f),
+                EmissionEnabled = true, Emission = col, EmissionEnergyMultiplier = 1.1f,
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            };
+            var shell = new MeshInstance3D { Mesh = Vis.Sphere(1.25f, 2.9f), MaterialOverride = m, Position = new Vector3(0, 1.3f, 0) };
+            _phaseVfx.AddChild(shell);
+        }
+        _phaseVfx.Visible = true;
+        Game.I?.Sfx?.Cast(DamageType.Arcane);
+    }
+    public void EndPhase()
+    {
+        if (PhaseT <= 0f && _phaseVfx == null) return;
+        PhaseT = 0f;
+        if (_phaseVfx != null && GodotObject.IsInstanceValid(_phaseVfx)) _phaseVfx.Visible = false;
+    }
+
+    // ===== FORSAKEN HIDDEN ROUTES =====
+    public const float WraithHpFrac = 0.20f;   // a wraith's burst, as a share of the MAX HP of the foe it was raised from
+    public const float WraithRadius = 5f;      // ...over this base radius, scaled by her SpellArea
+    public const float HeraldAura = 8f;        // (DOOM HERALD) base radius of the passive Doom aura, scaled by SpellArea
+
+    // (SOUL EATER) raise the ghost of what her beam just ate. Every number is taken from the HOST, not from her, so a
+    // wraith off a brute is worth having and one off a shade is not.
+    public void RaiseWraith(Vector3 at, CreatureKind kind, float bodyR, float hostMaxHp)
+    {
+        if (Game.I == null) return;
+        var w = new Wraith {
+            Src = this,
+            Kind = kind,
+            BodyRadius = Mathf.Max(0.4f, bodyR),
+            Burst = hostMaxHp * WraithHpFrac,   // DAMAGE cards already shaped the host's health curve; this is a share of it
+            Radius = WraithRadius * S.SpellArea,
+        };
+        Game.I.AddChild(w);
+        w.GlobalPosition = at + Vector3.Up * 0.4f;
+        WraithsRaised++;
+    }
+    public int WraithsRaised = 0;   // (HARNESS) monotonic; a wraith can detonate and free itself before a scenario looks
+
+    // (DOOM HERALD) her presence IS the curse: a passive ring around her that banks Doom into everything standing in
+    // it. Ticked on a fixed cadence rather than per frame so the rate does not ride the frame time, and budget-capped
+    // in the sense that it only ever touches foes already inside one radius test.
+    private float _heraldT = 0f;
+    private void UpdateHeraldAura(float dt)
+    {
+        if (!DoomHerald || !ForsakenWitch || Game.I == null || !Game.I.WorldRunning) return;
+        _heraldT -= dt;
+        if (_heraldT > 0f) return;
+        const float tick = 0.25f;
+        _heraldT = tick;
+        float r = HeraldAura * S.SpellArea;
+        // Per-tick bank, built from the same terms her beam uses so every Doom card she owns feeds it.
+        float amt = Base() * DoomRate * CurseRate * DoomPower * 0.55f * tick;
+        foreach (var e in Game.I.Enemies.ToArray())
+        {
+            if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) continue;
+            if (Flat(e, GlobalPosition) > r + e.Radius) continue;
+            e.AddDoom(amt, Game.I.LocalPeer);
+        }
+    }
+
+    // (CATACLYSM) the firenado, in front of her and already hunting. Every stat it has comes off her cards: damage
+    // and burn from Base()/EmberBurnMul/LivingBombMul, radius from SpellArea, how long it lives from SpellDur.
+    public int TornadoesCalled = 0;   // (HARNESS) monotonic — it frees itself after 5s
+    private void FireCataclysmTornado()
+    {
+        if (Game.I == null || !EmberWitch) return;
+        Vector3 fwd = AimDir(); fwd.Y = 0f;
+        fwd = fwd.LengthSquared() > 0.001f ? fwd.Normalized() : -GlobalTransform.Basis.Z;
+        var at = GlobalPosition + fwd * 8f;
+        float gy = Game.I.SurfaceHeight(at, GlobalPosition.Y);
+        var t = new FireTornado {
+            Src = this,
+            Radius = 4.5f * S.SpellArea,
+            Life = 5f * S.SpellDur,
+            Dps = Base() * 1.5f * ComboMul(),
+            BurnPer = Base() * 0.085f * EmberBurnMul,
+            BurnBomb = Base() * 3.2f * LivingBombMul,
+        };
+        Game.I.AddChild(t);
+        t.GlobalPosition = new Vector3(at.X, gy, at.Z);
+        TornadoesCalled++;
+        CamKick(0.5f);
+    }
+
+    // (SPELLBLADE) the blade forms overhead and picks its own victim.
+    public int SwordsThrown = 0;   // (HARNESS) monotonic — the sword frees itself on impact
+    private void FireArcaneSword()
+    {
+        if (Game.I == null || !ArcaneWitch) return;
+        var s = new ArcaneSword {
+            Src = this,
+            Dmg = Base() * 2.6f * ArcanePowerMul * ComboMul(),
+            MarkDur = ArcaneMarkDur,
+            Radius = 2.2f * S.SpellArea,
+        };
+        Game.I.AddChild(s);
+        s.GlobalPosition = GlobalPosition + Vector3.Up * 3.6f;
+        SwordsThrown++;
+    }
+
+    // (SINGULARITY) a MARKED foe dying collapses: everything nearby is dragged to the point and the implosion goes
+    // off. Called from Enemy's death path. Radius/damage/duration all ride her cards.
+    public int SingularitiesFormed = 0;
+    public void FormSingularity(Vector3 at)
+    {
+        if (Game.I == null || !ArcaneWitch) return;
+        var s = new Singularity {
+            Src = this,
+            Radius = 9f * S.SpellArea,
+            Dur = 1.1f * S.SpellDur,
+            Burst = Base() * 3.2f * ArcanePowerMul * ComboMul(),
+        };
+        Game.I.AddChild(s);
+        s.GlobalPosition = new Vector3(at.X, at.Y + 0.6f, at.Z);
+        SingularitiesFormed++;
+    }
+
+    // (FIRESTARTER) FIRE SPREADS. Anything that lingers beside a burning foe catches light. Run on a fixed cadence
+    // from her tick rather than out of the burn DoT, because the DoT has no notion of who owns it or of neighbours.
+    //
+    // BUDGET-CAPPED, deliberately — an uncapped on-fire fan-out over a hundred-foe horde is exactly the cascade the
+    // project's AoE rule exists to prevent. One pass, a hard ceiling on how many sources may spread per tick, and a
+    // ceiling on how many neighbours each source may light.
+    private float _spreadT = 0f;
+    private const int SpreadSources = 10, SpreadPerSource = 3;
+    private void UpdateFireSpread(float dt)
+    {
+        if (!Firestarter || !EmberWitch || Game.I == null || !Game.I.WorldRunning) return;
+        _spreadT -= dt;
+        if (_spreadT > 0f) return;
+        _spreadT = 0.45f;
+        float r = 4.5f * S.SpellArea;
+        float per = Base() * 0.085f * EmberBurnMul, bomb = Base() * 3.2f * LivingBombMul;
+        var foes = Game.I.Enemies.ToArray();
+        int sources = 0;
+        foreach (var src in foes)
+        {
+            if (src == null || src.Dead || !GodotObject.IsInstanceValid(src) || !src.Burning) continue;
+            if (++sources > SpreadSources) break;
+            int lit = 0;
+            foreach (var o in foes)
+            {
+                if (lit >= SpreadPerSource) break;
+                if (o == null || o == src || o.Dead || !GodotObject.IsInstanceValid(o) || o.Burning) continue;
+                if (o.GlobalPosition.DistanceTo(src.GlobalPosition) > r + o.Radius) continue;
+                o.AddBurn(1f, per, bomb, 0f, (int)Game.I.LocalPeer);
+                lit++;
+                // the tell: a lick of flame jumping between the two bodies
+                Game.I.SpawnEmberBurst(o.GlobalPosition + Vector3.Up * 0.8f, 1.1f);
+            }
+        }
+    }
+
+    // (ABSOLUTE ZERO) spend a banked intercept on the first shot that gets close enough to matter. Deliberately NOT
+    // "the nearest bolt": it must be genuinely aimed at her (EnemyBolt.ThreatTo is the same straight-line prediction
+    // the HUD's threat arrows already use) AND inside ZeroReach, so a charge is never burned on a stray shot crossing
+    // the field. That proximity gate is also what makes the mechanic legible — the ice always forms in front of her,
+    // in view, close enough to shoot.
+    private void UpdateZeroIntercept()
+    {
+        if (!AbsoluteZero || !FrostWitch || ZeroCharges <= 0 || Game.I == null) return;
+        for (int i = EnemyBolt.All.Count - 1; i >= 0; i--)
+        {
+            var b = EnemyBolt.All[i];
+            if (b == null || !GodotObject.IsInstanceValid(b)) continue;
+            if (b.GlobalPosition.DistanceTo(GlobalPosition) > ZeroReach) continue;
+            if (!b.ThreatTo(GlobalPosition, out _, out _)) continue;
+            ZeroCharges--;
+            var f = new FrozenShot {
+                Src = this,
+                Life = 10f * S.SpellDur,                 // DURATION cards keep it hanging longer
+                Burst = Base() * 1.6f * ComboMul(),      // DAMAGE cards
+                Radius = 8f * S.SpellArea,               // AREA cards
+                FreezeStacks = 2f + ShatterFreezeStacks,
+            };
+            Game.I.AddChild(f);
+            f.GlobalPosition = b.GlobalPosition;
+            b.QueueFree();                                // the shot is GONE — it must not keep counting as live fire
+            ProcFlash = 0.3f;
+            break;                                        // one charge, one shot, one frame
+        }
+    }
+
+    // (ANCIENT WARDEN) the nearest living ent within reach eats WardenShare of an incoming blow and takes it as real
+    // damage — the grove can be worn down doing this, which is the cost. Returns what is left for her to take.
+    //
+    // With NO ent in reach it returns the blow untouched rather than reducing it, so the route is never a downgrade:
+    // at zero ents she is exactly as durable as she was without it, and every ent she keeps alive is upside. Runs
+    // BEFORE armor/shield/resist so the share is taken off the raw blow, matching how the ent's own HP is scaled.
+    public float EntShare(float dmg)
+    {
+        if (!AncientWarden || !VerdantWitch || dmg <= 0f || BarkActive) return dmg;   // Barkskin already makes the grove untouchable
+        float reach = WardenReach * S.SpellRange;
+        Thornling best = null; float bd = reach * reach;
+        foreach (var t in Ents.ToArray())
+        {
+            if (t == null || !GodotObject.IsInstanceValid(t) || t.Ghost || t.Hp <= 0f) continue;
+            float d = (t.GlobalPosition - GlobalPosition).LengthSquared();
+            if (d < bd) { bd = d; best = t; }
+        }
+        if (best == null) return dmg;
+        float share = dmg * WardenShare;
+        best.Hurt(share);
+        WardenTetherT = 0.35f; WardenTetherTo = best.GlobalPosition + Vector3.Up * 1.2f;
+        WardenTetherVfx(WardenTetherTo);
+        return dmg - share;
+    }
+
+    // (ANCIENT WARDEN) the tell: a bough of green light snaps between her and whichever ent just took the hit. Without
+    // it the route is completely silent — her health bar simply drops less, which reads as nothing at all. Built as a
+    // one-shot world-space beam rather than a child of either body, because both are moving and the tether is a
+    // snapshot of one moment; parenting it would drag the flash around after the fact.
+    private void WardenTetherVfx(Vector3 to)
+    {
+        if (Game.I == null) return;
+        Vector3 from = GlobalPosition + Vector3.Up * 1.1f;
+        Vector3 mid = (from + to) * 0.5f;
+        float len = from.DistanceTo(to);
+        if (len < 0.2f) return;
+        var col = DamageTypes.Col(DamageType.Nature);
+        var mat = Game.ToonEmissive(col, 2.4f, 0f);
+        if (mat is StandardMaterial3D sm) { sm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; sm.AlbedoColor = new Color(col.R, col.G, col.B, 0.8f); }
+        var beam = new MeshInstance3D { Mesh = Vis.Box(new Vector3(0.09f, 0.09f, len)), MaterialOverride = mat };
+        Game.I.AddChild(beam);
+        beam.GlobalPosition = mid;
+        var dir = (to - from).Normalized();
+        if (Mathf.Abs(dir.Dot(Vector3.Up)) < 0.98f) beam.Basis = Basis.LookingAt(dir, Vector3.Up);
+        var tw = beam.CreateTween(); tw.SetParallel(true);
+        tw.TweenProperty(beam, "scale", new Vector3(0.2f, 0.2f, 1f), 0.3f);
+        tw.TweenProperty(beam, "transparency", 1f, 0.32f);
+        tw.SetParallel(false);
+        tw.TweenCallback(Callable.From(() => { if (GodotObject.IsInstanceValid(beam)) beam.QueueFree(); }));
+        Ring(to, col, 1.3f, 0.25f);
+    }
+
+    // (WORLDTREE) a needler ent's shot. Routed through the witch's OWN bolt spawner so it inherits her crit roll,
+    // projectile-speed, range and area cards and so allies see it — a projectile built inside Thornling would inherit
+    // none of that. Damage is MinionDamage (ent-damage cards), poison is the full PoisonDps the route grants.
+    public void EntNeedle(Vector3 from, Vector3 dir)
+    {
+        if (Game.I == null || dir.LengthSquared() < 0.0001f) return;
+        SpawnBolt(from, dir.Normalized() * 48f, MinionDamage(), 0, 0.16f, DamageTypes.Col(DamageType.Nature), DamageType.Nature,
+            normal: true, charged: false, combo: true, full: false, poisonDps: PoisonDps(), life: 1.4f, style: 1);
+    }
     public void DebugSummonEnt() => SummonEnt();   // (HARNESS) fill the grove on demand instead of waiting on the trickle
+    // (HARNESS) start a dash directly. The input path refuses to dash while WADING, and the test arenas are full of
+    // shallow water — a scenario asserting what a dash DOES would otherwise fail on where the witch happened to spawn.
+    public void DebugDash() { if (DashStock <= 0) DashStock = 1; StartDash(); }
     private void SummonEnt()    {
         if (Game.I == null) return;
         var t = new Thornling { Caster = this, Slot = Ents.Count };
+        // (GROVEKEEPER) plating is rolled ONCE, here, and never refreshed — an ent that spends its thorns has spent
+        // them, so the grove is worth keeping alive rather than worth churning. (WORLDTREE) every third ent raised
+        // comes up as a needler; counted on EntsSpawned rather than Slot, which is reused as ents die and would make
+        // the mix drift toward whichever slot happened to be free.
+        if (Grovekeeper) t.ThornArmor = GD.RandRange(1, 3);
+        if (Worldtree && EntsSpawned % 3 == 2) t.Needler = true;
+        EntsSpawned++;
         Game.I.AddChild(t);
         t.GlobalPosition = GlobalPosition + new Vector3((float)GD.RandRange(-2.0, 2.0), 0, (float)GD.RandRange(-2.0, 2.0));
         Ents.Add(t);
@@ -750,19 +1150,32 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     public int BloodStacks = 0;
     // ---- unified ARMOR: one shared pool of damage-negating charges (blood = red, thorn = green).
     // a shared cap means stacking shield sources can't make you untouchable; +1 cards raise it toward the ceiling.
-    public struct ArmorCharge { public bool Thorn; public float Dmg; }   // Dmg = thorn burst damage banked at grant time
+    // A charge's KIND decides what it does on the way out. Blood just pops; thorn bursts in nature damage; rime
+    // (NEW) flash-freezes whatever was pressing her. Was a bare `bool Thorn`, which had no room for a third kind —
+    // `Thorn` survives as a read-only alias so the HUD and the burst path read the same as they always did.
+    public enum ArmorKind { Blood = 0, Thorn = 1, Rime = 2 }
+    public struct ArmorCharge { public ArmorKind Kind; public float Dmg; public bool Thorn => Kind == ArmorKind.Thorn; }   // Dmg = burst damage banked at grant time
     public System.Collections.Generic.List<ArmorCharge> Armor = new();
     public int MaxArmor = 3;
     public const int ArmorCeil = 5;
     public int ArmorCount => Armor.Count;
+    // (HARNESS) monotonic count of charges GRANTED. ArmorCount is a terrible proxy for "did this grant a charge" —
+    // anything hitting her pops one, so a grant that lands and is immediately broken reads as no grant at all. The
+    // brim assertion failed exactly that way, on a genuinely working brim.
+    public int ArmorGrants = 0;
     public int ThornCount { get { int n = 0; foreach (var a in Armor) if (a.Thorn) n++; return n; } }
+    public int RimeCount { get { int n = 0; foreach (var a in Armor) if (a.Kind == ArmorKind.Rime) n++; return n; } }
     public int ArmorPacked => (Armor.Count & 0xF) | ((ThornCount & 0xF) << 4);   // NetVitals: low nibble total, next nibble thorn
     public int StunStateNet => GrabbedBy != 0 ? 2 : (StunT > 0.1f ? 1 : 0);   // (NEW) synced via ArmorPacked bits 8-9 for the ally roster
     public bool HasShieldSource => Ult == UltKind.BloodTsunami || Fin.Exists(f => f.Type == FinType.ThornSkin);
-    public void GrantRandomArmor()   // ONE random armor charge (blood or thorn), respects the cap
+    // ONE random armor charge, respects the cap. RIME joined the roll (NEW) — Frost Fortress introduced the kind, but
+    // a charge type that only one hidden route could ever produce would be invisible to the other nine witches, so the
+    // shield drops and the chest ward-fill can hand it to anyone.
+    public void GrantRandomArmor()
     {
-        bool thorn = GD.Randf() < 0.5f;
-        AddArmor(thorn, thorn ? Base() * 1.6f : 0f);
+        float r = GD.Randf();
+        var kind = r < 0.38f ? ArmorKind.Blood : r < 0.76f ? ArmorKind.Thorn : ArmorKind.Rime;
+        AddArmor(kind, kind == ArmorKind.Thorn ? Base() * 1.6f : kind == ArmorKind.Rime ? Base() * 1.1f : 0f);
     }
     public void FillArmorRandom()    // chest reward: FILL every empty armor slot with random charges (blood/thorn)
     {
@@ -774,11 +1187,16 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             if (Armor.Count == before) break;   // cap/suppression hit — stop
         }
     }
-    public void AddArmor(bool thorn, float dmg = 0f)
+    public void AddArmor(bool thorn, float dmg = 0f) => AddArmor(thorn ? ArmorKind.Thorn : ArmorKind.Blood, dmg);
+    // (FROST FORTRESS) banks one rime plate at her current damage. A method rather than a bare AddArmor call because
+    // Base() is private and the grant site is Enemy.ShatterFreeze, on the other side of the class boundary.
+    public void GrantRimeArmor() { if (FrostFortress) AddArmor(ArmorKind.Rime, Base() * 1.1f); }
+    public void AddArmor(ArmorKind kind, float dmg = 0f)
     {
         if (ShieldSuppress > 0f) return;       // wardbane suppression: no new wards until it wears off
         if (Armor.Count >= MaxArmor) return;   // shared cap — no stacking past it
-        Armor.Add(new ArmorCharge { Thorn = thorn, Dmg = dmg });
+        Armor.Add(new ArmorCharge { Kind = kind, Dmg = dmg });
+        ArmorGrants++;
         ProcFlash = 0.3f;
     }
     // (CEILING) was `public const int MaxBloodStacks = 12` — a compile-time constant, so nothing in the game could
@@ -1106,15 +1524,35 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // which is a resource you decide with rather than a countdown you wait on.
     public void RouteMeters(System.Collections.Generic.List<(string name, float frac, DamageType col, int count)> into)
     {
-        if (SunCleric)     into.Add(("SUNMOTE", (Combo % 30) / 30f, DamageType.Holy,  -1));
-        if (LunarColossus) into.Add(("ORB",     (Combo % 50) / 50f, DamageType.Lunar, -1));
-        if (CrimsonGod)    into.Add(("LASH",    (Combo % 50) / 50f, DamageType.Blood, -1));
+        if (SunCleric)     into.Add(("SUNMOTE", _moteChg / (float)SunMoteEvery,  DamageType.Holy,  -1));
+        if (LunarColossus) into.Add(("ORB",     _orbChg  / (float)ColossusEvery, DamageType.Lunar, -1));
+        if (CrimsonGod)    into.Add(("LASH",    _lashChg / (float)LashEvery,     DamageType.Blood, -1));
+        // Absolute Zero reports BOTH: the fill toward the next intercept, and how many are banked right now — the
+        // bank is the part she plays around, so it prints a number the way Silver Reaper's blade count does.
+        if (AbsoluteZero)  into.Add(("INTERCEPT", _zeroChg / (float)ZeroEvery,   DamageType.Frost, ZeroCharges));
+        if (Cataclysm)     into.Add(("FIRENADO",  _tornadoChg / (float)TornadoEvery, DamageType.Ember,  -1));
+        if (Spellblade)    into.Add(("SWORD",     _swordChg   / (float)SwordEvery,   DamageType.Arcane, -1));
+        if (Fatespinner)   into.Add(("FATE",      _fateChg    / (float)FateEvery,    DamageType.Fae,    -1));
+        // (PHASE WALKER) a live TIMER, not a charge — she needs to know how long she can stay untouchable, and it
+        // ends the moment she attacks, so a countdown is the only honest readout.
+        if (PhaseWalker)   into.Add(("PHASE", PhaseMax > 0f ? Mathf.Clamp(PhaseT / PhaseMax, 0f, 1f) : 0f, DamageType.Arcane, -1));
+        // (DUELIST) not a countdown — a STATE. Her hits crit while she is off the ground and do not while she is on
+        // it, and nothing else on screen says so (a crit number after the fact is not a readout). Full bar = live.
+        if (Duelist)       into.Add(("ALOFT", Airborne ? 1f : 0f, DamageType.Wind, -1));
         // Shown from the moment the path is found, including at zero — the readout has to be there BEFORE it matters
         // or the player never learns it exists. 12 is the recall's own budget cap, so the fill doubles as "how close
         // am I to pulling back a full fan".
         if (SilverReaper) { int lc = LiveCrescents(); into.Add(("BLADES", lc / 12f, DamageType.Lunar, lc)); }
     }
 
+    // One combo-gated hidden route's charge step. Mirrors TickMinors exactly — accumulate, fire at the threshold,
+    // zero. `while` rather than `if` so a huge single gain cannot silently swallow two payloads.
+    private void RouteCharge(bool on, ref int charge, int every, System.Action fire, int gain)
+    {
+        if (!on) return;
+        charge += Mathf.Max(1, gain);
+        while (charge >= every) { charge -= every; fire(); }
+    }
     private void TickMinors(int gain)
     {
         foreach (var m in Minors)
@@ -1760,6 +2198,53 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         _reachMat.SetShaderParameter("fade", _reachLit * breathe);
     }
 
+    // (DOOM HERALD) the aura's own ring. Same machinery as the blood aura and the Archon reach — soft_ring on a
+    // terrain-conforming disc, world-space (never parented to her, ConformDisc bakes height per vertex), rebuilt on
+    // a throttle. Exists ONLY while the route is on, per the route-UI rule.
+    private MeshInstance3D _heraldRing; private ShaderMaterial _heraldMat;
+    private Vector3 _heraldBuiltAt = new Vector3(1e9f, 0f, 0f); private float _heraldBuiltR = -1f;
+    private void UpdateHeraldRing()
+    {
+        bool want = DoomHerald && ForsakenWitch;
+        if (!want)
+        {
+            if (_heraldRing != null && GodotObject.IsInstanceValid(_heraldRing)) _heraldRing.Visible = false;
+            return;
+        }
+        if (_heraldRing == null || !GodotObject.IsInstanceValid(_heraldRing))
+        {
+            _heraldMat = new ShaderMaterial { Shader = GD.Load<Shader>("res://shaders/soft_ring.gdshader") };
+            // A saturated violet rather than DamageTypes.Col(Curse) — same reason the Archon ring is gold: this
+            // shader blends additively and a washed-out tint clips to white.
+            // MUCH quieter than the first build, which drew a thick neon-magenta band that dominated the frame. This
+            // aura is PASSIVE and permanent — it is on screen for the entire run — so it has to be a stain she stands
+            // in, not an effect. Same lesson the blood aura learned when it was called "kinda ugly": deep violet
+            // rather than hot pink, a thin rim rather than a filled disc, and low gain.
+            _heraldMat.SetShaderParameter("tint", new Color(0.40f, 0.10f, 0.68f));
+            _heraldMat.SetShaderParameter("noise_tex", GD.Load<Texture2D>("res://assets/vfx/textures/noise/T_CloudNoise_Tiled.png"));
+            _heraldMat.SetShaderParameter("inner", 0.91f);
+            _heraldMat.SetShaderParameter("outer", 1.00f);
+            _heraldMat.SetShaderParameter("soft", 0.10f);
+            _heraldMat.SetShaderParameter("wobble", 0.05f);
+            _heraldMat.SetShaderParameter("spin", -0.06f);
+            _heraldMat.SetShaderParameter("gain", 0.42f);
+            _heraldMat.SetShaderParameter("fade", 0.4f);
+            _heraldRing = new MeshInstance3D { MaterialOverride = _heraldMat, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+            Game.I.AddChild(_heraldRing);
+            _heraldBuiltAt = new Vector3(1e9f, 0f, 0f);
+        }
+        _heraldRing.Visible = true;
+        float r = HeraldAura * S.SpellArea;
+        var here = GlobalPosition;
+        if (Mathf.Abs(r - _heraldBuiltR) > 0.25f || new Vector2(here.X - _heraldBuiltAt.X, here.Z - _heraldBuiltAt.Z).LengthSquared() > 1.0f)
+        {
+            _heraldRing.Mesh = Game.I.ConformDisc(here, r, 44, 6);
+            _heraldRing.GlobalPosition = here;
+            _heraldBuiltAt = here; _heraldBuiltR = r;
+        }
+        _heraldMat.SetShaderParameter("fade", 0.32f + 0.12f * Mathf.Sin(Time.GetTicksMsec() * 0.0035f));
+    }
+
     private void UpdateAura()
     {
         if (_auraRing == null) return;
@@ -1995,6 +2480,11 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (HealFlash > 0) HealFlash -= dt;
         UpdateAura();
         UpdateArchonReach((float)GetProcessDeltaTime());
+        UpdateZeroIntercept();
+        UpdateHeraldAura(dt); UpdateHeraldRing();
+        UpdateFireSpread(dt);
+        UpdatePhaseWalk(dt);
+        if (WardenTetherT > 0f) WardenTetherT -= dt;
         FlushHealPopup(dt);
         if (Input.IsActionJustPressed("release_mouse")) Input.MouseMode = Input.MouseModeEnum.Visible;
 
@@ -2175,7 +2665,11 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (_fullChargeLiveT > 0f) _fullChargeLiveT -= dt;   // (ECLIPSE WARDEN) the full-charge nova window
         if (SanctuaryT > 0f) SanctuaryT -= dt;               // (BULWARK SAINT) the sanctuary's 2s tail
         if (_fieldManaBid > 0f) { AddMana(_fieldManaBid * dt); _fieldManaBid = 0f; }   // (FAESKIP) see BidFieldMana
-        if (FaeWitch) { _wildClock += dt; PruneWildMagic(dt); UpdateFaeGuardians(dt); }   // (FAE) batch clocks + Wild Magic's per-foe ICD clock + its sweep
+        // (FAE) batch clocks + Wild Magic's per-foe ICD clock + its sweep. The ICD clock has to run for ANY witch who
+        // wields fae magic, or her rolls would share one stale timestamp and the per-enemy cooldown would never open.
+        // The guardian ring stays hers alone — nobody else can summon one.
+        if (WieldsFae) { _wildClock += dt; PruneWildMagic(dt); }
+        if (FaeWitch) UpdateFaeGuardians(dt);
         if (_eclipseBoomCd > 0f) _eclipseBoomCd -= dt;   // (ECLIPSE) shadow-nova throttle
         if (WindZoneT > 0f) WindZoneT -= dt;             // (WIND RUSH) ×3-speed wind-area timer (refreshed by the field while inside)
         if (!EclipseOn && _eclipseWasOn) { _eclipseWasOn = false; _bodyModel?.SetEclipse(false); }   // eclipse ended → restore her colours
@@ -2258,8 +2752,10 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         else if (_dashT > 0f)
         {
             _dashT -= dt;
-            float step = S.DashDist * (Mathf.Min(dt, DashDur) / DashDur);
+            float step = S.DashDist * DashReach * (Mathf.Min(dt, DashDur) / DashDur);   // (THORNRUNNER) +50% reach
             GlobalPosition = ClampPos(GlobalPosition + _dashDir * step);
+            if (Skydancer && GaleWitch) SkydancerCut();   // (SKYDANCER) carve everything she passes through
+            if (Thornrunner && FaeWitch) DropBriar();     // (THORNRUNNER) lay the trail behind her
         }
         else
         {
@@ -2310,6 +2806,24 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // finishers, right-click mods, auto-finishers, fields and Doom detonations alike.
     public float ElementBonus = 0f;
     public float ElementDmgMul(DamageType t) => t == WitchDamage ? 1f + ElementBonus : 1f;
+
+    // (CROSS-WITCH) Does she deal this element AT ALL — through her own kit, or through anything she is carrying?
+    //
+    // This is what lets a stat that used to belong to one witch become available to anyone who has actually invested
+    // in that element. Every ability already knows its own damage type (FinMeta/ModMeta/MinorMeta all expose DType),
+    // so the test is cheap and stays correct automatically as abilities are added.
+    //
+    // Ownership, NOT a live equipped-this-instant check: a gate that flickers would let a card appear and vanish
+    // between rerolls of one pick screen. The stats behind it are self-gating anyway — Wild Magic chance does nothing
+    // when nothing Fae is dealing damage — so swapping the source out makes the stat DORMANT, not wasted.
+    public bool OwnsElement(DamageType d)
+    {
+        if (WitchDamage == d) return true;
+        foreach (var f in Fin) if (FinMeta.DType(f.Type) == d) return true;
+        foreach (var m in Mods) if (ModMeta.DType(m.Type) == d) return true;
+        foreach (var n in Minors) if (MinorMeta.DType(n.Type) == d) return true;
+        return false;
+    }
 
     public DamageType WitchDamage => WitchIndex switch { 9 => DamageType.Fae, 1 => DamageType.Holy, 2 => DamageType.Blood, 3 => DamageType.Nature, 4 => DamageType.Wind, 5 => DamageType.Frost, 6 => DamageType.Curse, 7 => DamageType.Ember, 8 => DamageType.Arcane, _ => DamageType.Lunar };
 
@@ -2404,6 +2918,34 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (DashCdT <= 0) DashCdT = S.DashCd;
         _iframe = Mathf.Max(_iframe, 0.26f);
         if (GaleWitch) _galeGuard = 0.8f;   // Tailwind: brief damage reduction right after dashing (NEW)
+        _skydancerHit.Clear();   // (SKYDANCER) a fresh dash may cut everything again
+        BeginPhase();            // (PHASE WALKER) the dash drops her out of phase
+    }
+
+    // (SKYDANCER) each frame of a dash, cut whatever she is passing through. One hit per foe PER DASH — without the
+    // set she re-hits the same body every frame of the 0.16s slide and deletes it. A kill hands the charge straight
+    // back, so a good line through the pack chains into the next one.
+    private readonly System.Collections.Generic.HashSet<ulong> _skydancerHit = new();
+    private void SkydancerCut()
+    {
+        if (Game.I == null) return;
+        float r = 2.2f * S.SpellArea;
+        float dmg = Base() * 1.1f * ComboMul();
+        var col = DamageTypes.Col(DamageType.Wind);
+        foreach (var e in Game.I.Enemies.ToArray())
+        {
+            if (e == null || e.Dead || !GodotObject.IsInstanceValid(e)) continue;
+            if (Flat(e, GlobalPosition) > r + e.Radius) continue;
+            if (!_skydancerHit.Add(e.GetInstanceId())) continue;
+            bool crit = RollCrit();
+            float d = crit ? dmg * CritMult() : dmg;
+            Game.HurtCredit(e, d, DamageType.Wind, this, true, crit);
+            e.HitFrom(GlobalPosition);
+            e.Knockback(GlobalPosition, 4.5f * GustPower);
+            OnHitDirect(e, e.Dead, d, DamageType.Wind);
+            if (e.Dead && DashStock < S.DashCharges) { DashStock++; ProcFlash = 0.3f; }   // the refund
+            Ring(e.GlobalPosition, col, 1.6f, 0.22f);
+        }
     }
 
     // (DEV) free-fly camera for the collider editor: WASD relative to look, Space/Ctrl up/down, Shift = fast. Mouse-look already
@@ -2515,7 +3057,10 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     // arrows / roots can't slip through the shield or through Divinity.
     public bool InsideFaithShield => Game.I?.Shield != null && GodotObject.IsInstanceValid(Game.I.Shield)
         && new Vector2(GlobalPosition.X - Game.I.Shield.GlobalPosition.X, GlobalPosition.Z - Game.I.Shield.GlobalPosition.Z).Length() < Game.I.Shield.Radius;
-    public bool FullyImmune => Divinity || MenuShielded || InsideFaithShield || BarkActive || _specter || DanceActive;   // (FAE) Dance of the Butterfly: untouchable while she is a streak of light   // (REWORK) Barkskin + Specter = full immunity (CC too, not just damage)
+    // (PHASE WALKER) Phasing joins the same list rather than getting its own damage check — every incoming-status
+    // entry point in the game already consults FullyImmune, so this is what makes "no damage AND no negative effects
+    // from foes" true for poison fields, boss slams, the vortex pull and stun alike.
+    public bool FullyImmune => Divinity || MenuShielded || InsideFaithShield || BarkActive || _specter || DanceActive || Phasing;   // (FAE) Dance of the Butterfly: untouchable while she is a streak of light   // (REWORK) Barkskin + Specter = full immunity (CC too, not just damage)
     public bool SpecterActive => _specter;   // (REWORK) LifeCurse immaterial transform: cannot act, immune to everything, 3x speed, heals
     public float SpecterActive01 => _specter ? 1f : 0f;   // (MP) synced to allies so they see the violet projection
     private bool _specter = false; private float _specterT = 0f, _specterNetT = 0f, _specterDotT = 0f; private Node3D _specterVfx;
@@ -3192,11 +3737,29 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             if (Flat(e, center) > radius + e.Radius) continue;
             bool zone = AimCritZone(co, cfwd, e); bool ecrit = crit || zone; float edmg = (zone && !crit) ? dmg * CritMult() : dmg;   // (NEW) aim at the boss head/core → crit it
             e.Hurt(edmg, DamageType.Wind, true, ecrit);
-            e.Knockback(center, knock);
+            // (STORM SOVEREIGN) a FULL slam throws the pack up instead of out, so they hang there to be hit again.
+            // Fling replaces the knockback rather than adding to it — both at once shoves them out of her own reach.
+            if (full && StormSovereign && GaleWitch)
+            {
+                var out3 = e.GlobalPosition - center; out3.Y = 0f;
+                out3 = out3.LengthSquared() > 0.01f ? out3.Normalized() : Vector3.Forward;
+                e.Fling(out3 * (2.5f * GustPower) + Vector3.Up * (13f + 4f * GustPower));
+            }
+            else e.Knockback(center, knock);
             OnHitDirect(e, e.Dead, dmg, DamageType.Wind);   // (FIX) build combo + charge finishers PER enemy hit (was ComboFromSource — 0.15s-throttled & never charged finishers; also handles kill/Stormform)
             hits++;
         }
         if (hits > 0) AddMana(1f);   // right-click pays back a mana when it connects — matches every other witch's charged release (NEW)
+        // (STORM SOVEREIGN) …and she goes up after them. Restoring the jump pool is what makes it a LOOP rather than
+        // a party trick: slam, launch, jump, air-slam. Only on a full charge that actually connected, or she would
+        // have infinite air from slamming empty ground.
+        if (full && StormSovereign && GaleWitch && hits > 0)
+        {
+            _jumps = JumpsMax;
+            _vy = Mathf.Max(_vy, JumpVel * S.JumpMul * 0.55f);
+            _grounded = false;
+            Game.I.Sfx?.Cast(DamageType.Wind);
+        }
         Game.I.SmashNear(center, radius);   // the slam shatters pumpkins caught in it (NEW)
         Game.I.GlowFlowersNear(center, radius);   // ...and lights flowers (NEW; the slam's Ring splashes any water it covers)
         if (full) ApplyChargedMods(new Vector3(center.X, 0.04f, center.Z));   // modifiers fire only at full charge
@@ -3677,6 +4240,23 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         int burnStacks = 3 + Mathf.RoundToInt(charge * 3f);          // instant burn toward Living Bomb
         Game.I.SpawnEmberMeteor(at, radius, dmg, burnStacks, burnPer, bombFlat, this);
         if (charge >= 0.95f) Game.I.SpawnGroundSigil(at, radius, DamageTypes.Col(DamageType.Ember));   // full-charge ground rune flourish (shared by every witch's charged right-click)
+        // (SKYFIRE) THE SKY KEEPS FALLING. The aimed circle stays dangerous: a scatter of smaller strikes lands
+        // across it behind the main rock, each on its own delay so it reads as a rain rather than one loud bang.
+        // Count rides the CHARGE (a tap is not a bombardment); radius rides SpellArea through `radius`; damage and
+        // burn ride the same terms the main meteor uses, so every Ember card feeds it.
+        if (Skyfire && EmberWitch)
+        {
+            int shots = 3 + Mathf.RoundToInt(charge * 3f);
+            for (int i = 0; i < shots; i++)
+            {
+                float a = (i + GD.Randf()) / shots * Mathf.Tau;
+                float rr = radius * (0.45f + GD.Randf() * 0.85f);
+                var sp = new Vector3(at.X + Mathf.Cos(a) * rr, 0f, at.Z + Mathf.Sin(a) * rr);
+                float sgy = Game.I.SurfaceHeight(sp, at.Y);
+                Game.I.SpawnEmberMeteor(new Vector3(sp.X, sgy, sp.Z), radius * 0.42f, dmg * 0.38f,
+                    Mathf.Max(1, burnStacks - 1), burnPer, bombFlat, this, 1.5f + i * 0.28f);   // staggered fall = a rain
+            }
+        }
     }
 
     // rocket toward the aimed ground point; slam on arrival (NEW)
@@ -3851,6 +4431,10 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             if (e.RayHitsBody(eye, dir, len, 1.1f, out float et) && et < bestT) { bestT = et; hit = e; }   // (FIX) whole-body ray test — was a sphere at mid-body, missing tall foes' heads
         }
         float beamLen = hit != null ? bestT : len;
+        // (ABSOLUTE ZERO) sweeping the beam across a frozen shot breaks it. Sampled ALONG the beam rather than at its
+        // end point: the ice usually hangs in open air, so the beam passes through it without ever terminating there.
+        if (FrozenShot.All.Count > 0)
+            for (float s = 1.5f; s < beamLen; s += 2f) FrozenShot.FrostTouch(eye + dir * s, 1.4f);
         // when not locked on a foe, terminate the beam on the first surface (pumpkin/tree/wall/ground) so it stops there AND marks it
         Vector3 fSurf = Vector3.Zero, fNorm = Vector3.Up; bool onSurface = false;
         if (hit == null && BeamSurfaceHit(eye, dir, len, out fSurf, out fNorm)) { beamLen = (fSurf - eye).Length(); onSurface = true; }
@@ -4602,6 +5186,9 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         {
             if (full && !b.Crit && RollCrit()) { b.Dmg *= CritMult(); b.Crit = true; }   // full charge: a SECOND crit roll → ~2× base crit chance (not a guaranteed crit)
             b.FrostSpear = true; b.FrostSpearFull = shatterAny;   // shatters frozen foes (full charge, or any charge with Glacial Impaler)
+            // (FROZEN SNIPER) the spear rewards actual distance. Only her SPEAR carries it — putting it on the beam
+            // or the minors would make the route a flat damage bundle again instead of a way of shooting.
+            if (FrozenSniper) { b.DmgPerMetre = SniperPerMetre; b.DmgFlownCap = SniperMaxBonus; }
         }
         Game.I.Sfx?.Release(DamageType.Frost);
     }
@@ -5326,30 +5913,23 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if (Now - ComboT <= S.ComboWindow) Combo += gain; else Combo = gain;
         ComboT = Now;
         _lastAct = act;
-        // (LUNAR COLOSSUS) every 50 Combo looses one crescent orb at the nearest foe. Keyed on the MULTIPLE she has
-        // crossed rather than on equality, because Combo jumps by 3-5 at a time and an `== 50` test would simply
-        // never fire. The mark resets whenever the combo drops, so dropping the chain genuinely costs her the next one.
-        if (LunarColossus)
-        {
-            int mult = Combo / 50;
-            if (Combo < _colossusMark * 50) _colossusMark = mult;      // combo broke — re-baseline
-            else if (mult > _colossusMark) { _colossusMark = mult; FireColossusOrb(); }
-        }
-        // (SUN CLERIC) …and the same milestone shape at 30 for Divine's great mote. Same reasoning: Combo climbs in
-        // steps of 3-5, so this tracks the MULTIPLE crossed rather than testing equality, which would never fire.
-        if (SunCleric)
-        {
-            int m30 = Combo / 30;
-            if (Combo < _sunMark * 30) _sunMark = m30;
-            else if (m30 > _sunMark) { _sunMark = m30; FireGreatMote(); }
-        }
-        // (CRIMSON GOD) …and at 50 for Crimson's blood lashing. Same crossing test, same reasoning.
-        if (CrimsonGod)
-        {
-            int m50 = Combo / 50;
-            if (Combo < _lashMark * 50) _lashMark = m50;
-            else if (m50 > _lashMark) { _lashMark = m50; FireBloodLashing(); }
-        }
+        // (HIDDEN ROUTES) The combo-gated routes charge EXACTLY like a minor does — see TickMinors, which is the
+        // contract they are drawn against in the minor row. Each ACCUMULATES the same `gain` and zeroes only when it
+        // fires; the live Combo counter is deliberately not consulted.
+        //
+        // This was originally keyed on the live counter crossing a multiple (Combo / 50), which quietly demanded 50
+        // hits in ONE UNBROKEN chain — Combo resets to 0 the moment the window lapses (see Tick). No cantrip in the
+        // game works that way, so a route presented as one was several times harder to fire than it looked.
+        RouteCharge(LunarColossus, ref _orbChg, ColossusEvery, FireColossusOrb, gain);
+        RouteCharge(SunCleric,     ref _moteChg, SunMoteEvery, FireGreatMote,   gain);
+        RouteCharge(CrimsonGod,    ref _lashChg, LashEvery,    FireBloodLashing, gain);
+        // Absolute Zero banks a CHARGE rather than firing something, so the payload just increments the bank. The
+        // bank itself is never wiped by a lapsed combo: losing a defensive charge for stopping hitting things would
+        // punish exactly the moment it exists to cover.
+        RouteCharge(AbsoluteZero,  ref _zeroChg, ZeroEvery,    () => ZeroCharges++, gain);
+        RouteCharge(Cataclysm,     ref _tornadoChg, TornadoEvery, FireCataclysmTornado, gain);
+        RouteCharge(Spellblade,    ref _swordChg,   SwordEvery,   FireArcaneSword,      gain);
+        RouteCharge(Fatespinner,   ref _fateChg,    FateEvery,    SpinFate,             gain);
         if (Combo > BestCombo) BestCombo = Combo;
         Game.I?.AccrueCombo(gain);
         TickMinors(gain);
@@ -6310,28 +6890,35 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     {
         switch (t)
         {
-            case MinorType.MoonMote: MinorBolt(DamageType.Lunar, 0.4f, stacks); break;
-            case MinorType.LunarFlare: MinorAoE(DamageType.Lunar, 0.35f, 4f, stacks); break;
-            case MinorType.ArcaneDart: MinorBolt(DamageType.Arcane, 0.45f, stacks); break;
-            case MinorType.ManaSpark: MinorAoE(DamageType.Arcane, 0.35f, 4f, stacks); break;
-            case MinorType.ThornSnap: { var e = NearestEnemy(18f); if (e != null) { e.Root(0.8f + 0.1f * stacks); e.Hurt(Base() * 0.3f, DamageType.Nature, true); } break; }
-            case MinorType.Sporeling: MinorAoE(DamageType.Nature, 0.35f, 4f, stacks); break;
-            case MinorType.FrostNip: { var e = NearestEnemy(22f); if (e != null) { e.Slow(2f, 0.55f); e.Hurt(Base() * 0.3f, DamageType.Frost, true); } break; }
-            case MinorType.IcePrick: MinorAoE(DamageType.Frost, 0.3f, 4f, stacks); break;
+            // (CANTRIP TIERS) The coefficients LADDER with MinorMeta.Tier — a Rare cantrip is designed to beat an
+            // Uncommon, which beats a Common. They used to sit flat between 0.30 and 0.45 regardless of tier, which
+            // is what made rarity meaningless on them. Budget: bolt 0.40 / 0.55 / 0.75, nova 0.30 / 0.45 / 0.60.
+            case MinorType.MoonMote: MinorBolt(DamageType.Lunar, 0.40f, stacks); break;                       // Common
+            case MinorType.LunarFlare: MinorAoE(DamageType.Lunar, 0.45f, 4f, stacks); break;                  // Uncommon
+            case MinorType.ArcaneDart: MinorBolt(DamageType.Arcane, 0.55f, stacks); break;                    // Uncommon
+            case MinorType.ManaSpark: MinorAoE(DamageType.Arcane, 0.45f, 4f, stacks); break;                  // Uncommon
+            // Rare: a hard ROOT is the payload; the damage rides along behind it.
+            case MinorType.ThornSnap: { var e = NearestEnemy(18f); if (e != null) { e.Root(0.9f + 0.12f * stacks); e.Hurt(Base() * 0.60f, DamageType.Nature, true); } break; }
+            case MinorType.Sporeling: MinorAoE(DamageType.Nature, 0.30f, 4f, stacks); break;                  // Common
+            case MinorType.FrostNip: { var e = NearestEnemy(22f); if (e != null) { e.Slow(2f, 0.55f); e.Hurt(Base() * 0.45f, DamageType.Frost, true); } break; }   // Uncommon
+            case MinorType.IcePrick: MinorAoE(DamageType.Frost, 0.30f, 4f, stacks); break;                    // Common
             // (DOOM REWORK) Hex Wisp was the odd one out — every other minor DOES something, while this one applied a Mark
             // that was inert unless something else amplified it (and with Hex Mark retired, nothing raises S.MarkAmp at all).
             // Banking Doom makes it the cheapest on-ramp to the mechanic in the game: it detonates on its own fuse, so even
             // a witch with no curse abilities sees bombs go off.
-            case MinorType.HexWisp: { var e = NearestEnemy(22f); if (e != null) e.AddDoom(Base() * (0.7f + 0.25f * (stacks - 1)) * DoomPower); break; }
-            case MinorType.RotTick: MinorAoE(DamageType.Curse, 0.35f, 4f, stacks); break;
-            case MinorType.Glimmer: Heal(S.MaxHp * (0.015f + 0.004f * (stacks - 1))); Ring(GlobalPosition, DamageTypes.Col(DamageType.Holy), 2.5f, 0.3f); break;
-            case MinorType.RadiantMote: MinorBolt(DamageType.Holy, 0.4f, stacks); break;
-            case MinorType.Cinder: MinorBolt(DamageType.Ember, 0.4f, stacks); break;
-            case MinorType.Ashflare: MinorAoE(DamageType.Ember, 0.35f, 4f, stacks); break;
-            case MinorType.Bloodlet: MinorBolt(DamageType.Blood, 0.4f, stacks); break;
-            case MinorType.Clot: MinorAoE(DamageType.Blood, 0.3f, 3.5f, stacks); BloodReward(0.34f * stacks); Game.I.NetMgr?.BloodAlliesNear(GlobalPosition, 9999f, 0.34f * stacks); break;
-            case MinorType.Gust: { MinorBolt(DamageType.Wind, 0.4f, stacks); var e = NearestEnemy(20f); if (e != null) e.Knockback(GlobalPosition, 1.2f + 0.2f * stacks); break; }   // (NEW)
-            case MinorType.Zephyr: MinorAoE(DamageType.Wind, 0.35f, 4f, stacks); break;   // (NEW)
+            // Rare, but priced at its FLOOR: DoomPower is written only by Forsaken's tree, so on the other nine
+            // witches this never scales. It earns the tier on the bank alone — Doom detonates on its own fuse.
+            case MinorType.HexWisp: { var e = NearestEnemy(22f); if (e != null) e.AddDoom(Base() * (1.1f + 0.30f * (stacks - 1)) * DoomPower); break; }
+            case MinorType.RotTick: MinorAoE(DamageType.Curse, 0.45f, 4f, stacks); break;                     // Uncommon
+            case MinorType.Glimmer: Heal(S.MaxHp * (0.022f + 0.005f * (stacks - 1))); Ring(GlobalPosition, DamageTypes.Col(DamageType.Holy), 2.5f, 0.3f); break;   // Rare — repeatable sustain
+            case MinorType.RadiantMote: MinorBolt(DamageType.Holy, 0.40f, stacks); break;                     // Common
+            case MinorType.Cinder: MinorBolt(DamageType.Ember, 0.40f, stacks); break;                         // Common
+            case MinorType.Ashflare: MinorAoE(DamageType.Ember, 0.45f, 4f, stacks); break;                    // Uncommon
+            case MinorType.Bloodlet: MinorBolt(DamageType.Blood, 0.75f, stacks); break;                       // Rare — bolt + the leech in MinorBolt
+            // Rare: the biggest nova AND it banks Crimson's resource (mends for everyone else — the floor it is priced at).
+            case MinorType.Clot: MinorAoE(DamageType.Blood, 0.60f, 4.5f, stacks); BloodReward(0.34f * stacks); Game.I.NetMgr?.BloodAlliesNear(GlobalPosition, 9999f, 0.34f * stacks); break;
+            case MinorType.Gust: { MinorBolt(DamageType.Wind, 0.55f, stacks); var e = NearestEnemy(20f); if (e != null) e.Knockback(GlobalPosition, 1.2f + 0.2f * stacks); break; }   // Uncommon
+            case MinorType.Zephyr: MinorAoE(DamageType.Wind, 0.30f, 4f, stacks); break;                       // Common
         }
     }
 
@@ -9062,11 +9649,11 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         // The hidden-route flags reset with everything else, or a route found in one run would silently persist into
         // the next — the same class of leak the density work's BossKills had.
         SilverReaper = false; EclipseDashPermanent = false; EclipseFullChargeNova = false;
-        LunarColossus = false; _colossusMark = 0; _fullChargeLiveT = 0f;
+        LunarColossus = false; _orbChg = 0; _fullChargeLiveT = 0f;
         // Divine
         BlessBonus = 0f; MoteFork = 0; Interventions = 0; MartyrGrace = false; RadiantMote = false; GuardianAegis = false;
-        SunCleric = false; BulwarkSaint = false; Archon = false; _sunMark = 0; SanctuaryT = 0f;
-        Bloodletter = false; SanguineLord = false; _brimCd = 0f; BrimCount = 0; BrimFlash = 0f; CrimsonGod = false; _lashMark = 0;
+        SunCleric = false; BulwarkSaint = false; Archon = false; _moteChg = 0; SanctuaryT = 0f;
+        Bloodletter = false; SanguineLord = false; _brimCd = 0f; BrimCount = 0; BrimFlash = 0f; CrimsonGod = false; _lashChg = 0;
         // Crimson
         AuraBonusR = 0f; AuraHealMul = 1f; FinHpCost = 0.18f; MaxArmor = 3;
         SanguineFrenzy = false; FrenzyPeak = 0.25f; Hemoclast = false; Bloodbath = false; CrimsonFrenzy = false;
@@ -9075,17 +9662,25 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         MinionChain = false; AncientGrove = false; VerdantVitality = false;
         EntElement = DamageType.Nature; EntElementChosen = false;
         ModPoisonField = false; ModSeedMine = false; ModThornSkin = false;
+        Grovekeeper = false; AncientWarden = false; Worldtree = false; EntsSpawned = 0; WardenTetherT = 0f;
         // Gale
         GustPower = 1f; TempestHeart = false; Cloudfeather = false; Downburst = false; Jetstream = false;
+        Duelist = false; Skydancer = false; StormSovereign = false;
         // Frost
         FreezeRate = 2.0f; FrostDurBonus = 0f; FreezeThreshMul = 1f; ShatterPowerMul = 1f; ShatterFreezeStacks = 1f;
         ShatterCascade = false; DeepWinter = false; GlacialImpaler = false;
+        FrozenSniper = false; FrostFortress = false; AbsoluteZero = false; ZeroCharges = 0; _zeroChg = 0;
         // Forsaken
         MaxLinks = 6; CurseRate = 2.5f; CurseShareFrac = 0.5f; CurseSpreadRange = 18f;
         CurseBonusMul = 1.5f; CurseStackCap = 5f; CurseBeamLifesteal = 0.13f;
         BloodStackBonus = 0;   // run-scoped like every other witch scalar — miss this and it compounds across restarts
         CurseBonusType = DamageType.Curse; CurseBonusType2 = -1; SoulTether = false; WitheringPresence = false;
         DoomPower = 1f; DoomFocus = 1f; DoomRate = 0.2f; DoomSpreadRadius = 5f; DoomSplashBonus = 0f;     // (DOOM) …or a witch swap carries her wind-up and perk scaling over
+        Hexer = false; SoulEater = false; DoomHerald = false; WraithsRaised = 0; _heraldT = 0f;
+        // Ember + Arcane routes — same leak class: a route found in one run must not persist into the next.
+        Firestarter = false; Skyfire = false; Cataclysm = false; _tornadoChg = 0; TornadoesCalled = 0; _spreadT = 0f;
+        Spellblade = false; PhaseWalker = false; Singularity = false;
+        _swordChg = 0; SwordsThrown = 0; SingularitiesFormed = 0; PhaseT = 0f; PhaseMax = 0f;
         // (WITCH LADDER) the element bonus is earned on WITCH-GATED cards, and ElementDmgMul keys off the CURRENT
         // witch's type — leaving it set would silently re-point a Forsaken's +Curse% onto whatever she swapped into.
         ElementBonus = 0f;
@@ -9099,6 +9694,8 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         // Fae — the guardian cap was NEVER reset here, so a Fae→other→Fae swap kept every Court of Wings she had banked
         MaxFaeGuardians = 12; EndlessRevel = false; Wyrd = false;
         WildMagicBonus = 0f; WildMagicIcdMul = 1f; WildMagicPower = 1f;
+        Ringmistress = false; Fatespinner = false; Thornrunner = false;
+        _fateChg = 0; FatesSpun = 0; LastFateLevel = -1; GuardiansLoosed = 0; BriarsLaid = 0;
         // (CARDS) situational bonuses + on-hit behaviours are run-scoped too — miss these and the leak comes straight back
         SitNight = SitAirborne = SitLowHp = SitHighHp = SitComboCap = SitPostDash = SitGrove = SitStill = SitFullMana = 0f;
         KillRefreshCombo = false; KillHeal = 0f; CritMana = 0f;
@@ -9590,9 +10187,13 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
             if (o == null || !GodotObject.IsInstanceValid(o)) { _faeOrbs.RemoveAt(i); continue; }
             if (o.Batch == null || o.Batch.Left <= 0f)
             {
+                // (RINGMISTRESS) the revel ENDS by loosing itself outward. Fired from the orb's own position along
+                // the radius it was orbiting on, so the volley reads as the ring itself coming apart rather than as
+                // a nova centred on her — twelve lanes, each covering different ground.
+                if (Ringmistress && FaeWitch) LooseGuardian(o);
                 if (o.Slot >= 0 && o.Slot < _faeSlots.Length) { _faeSlots[o.Slot] = false; _slotBatch[o.Slot] = null; }
                 _faeOrbs.RemoveAt(i);
-                if (GodotObject.IsInstanceValid(o)) o.QueueFree();
+                if (GodotObject.IsInstanceValid(o) && !o.IsQueuedForDeletion()) o.QueueFree();
             }
         }
         RebuildFaeNear();
@@ -9672,6 +10273,103 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
     private int FreeFaeSlots(int cap) { int n = 0; for (int i = 0; i < cap; i++) if (!_faeSlots[i]) n++; return n; }
     private int NextFaeSlot(int cap) { for (int i = 0; i < cap; i++) if (!_faeSlots[i]) return i; return -1; }
 
+    // (THORNRUNNER) drop one briar at her feet, spaced along the dash rather than one per frame — a 0.16s dash is
+    // ~10 frames, and ten overlapping fields would stack ten slows on anything standing in one spot.
+    private Vector3 _lastBriarAt = new Vector3(1e9f, 0f, 0f);
+    public int BriarsLaid = 0;   // (HARNESS) monotonic — briars expire on their own
+    private void DropBriar()
+    {
+        if (Game.I == null) return;
+        if (new Vector2(GlobalPosition.X - _lastBriarAt.X, GlobalPosition.Z - _lastBriarAt.Z).LengthSquared() < 4.0f) return;
+        _lastBriarAt = GlobalPosition;
+        var b = new FaeBriar {
+            Src = this,
+            Radius = 2.0f * S.SpellArea,
+            Life = 5f * S.SpellDur,
+            Dps = Base() * 0.55f,
+            SlowMul = 0.55f,
+        };
+        Game.I.AddChild(b);
+        float gy = Game.I.SurfaceHeight(GlobalPosition, GlobalPosition.Y);
+        b.GlobalPosition = new Vector3(GlobalPosition.X, gy, GlobalPosition.Z);
+        BriarsLaid++;
+    }
+
+    // (RINGMISTRESS) one expiring guardian, loosed straight out along its own radius. Routed through SpawnBolt so it
+    // inherits the crit roll, the projectile-speed stat and the RANGE stat (SpawnBolt multiplies life by SpellRange,
+    // and distance is speed x life) — the 28u base is therefore a real distance her range cards extend. Pierces, so
+    // "hits things in its path" is literal rather than first-contact.
+    private void LooseGuardian(FaeGuardian o)
+    {
+        if (o == null || !GodotObject.IsInstanceValid(o) || Game.I == null) return;
+        Vector3 out3 = o.GlobalPosition - GlobalPosition; out3.Y = 0f;
+        if (out3.LengthSquared() < 0.01f) out3 = -GlobalTransform.Basis.Z;   // dead centre: pick any lane
+        out3 = out3.Normalized();
+        const float speed = 40f;
+        float life = RingLoose / speed;   // SpawnBolt scales this by SpellRange, and the speed by ProjSpeed
+        var b = SpawnBolt(o.GlobalPosition + Vector3.Up * 0.2f, out3 * speed,
+            o.Dmg * 3.2f,                 // one parting strike is worth several orbit ticks
+            99, 0.42f, DamageTypes.Col(DamageType.Fae), DamageType.Fae,
+            normal: false, charged: false, combo: false, full: false, life: life, horizontal: true, style: 1);
+        GuardiansLoosed++;
+    }
+
+    // (FATESPINNER) her Wild Magic overflows into a WHOLE FINISHER, rolled at random from the castable set, at a
+    // random LEVEL. Built the same way DevCastFinisher does — a synthetic FinisherSlot handed to Execute — because
+    // this fires abilities she does not own, so there is no equipped slot to read.
+    //
+    // LEVEL IS LUCK-WEIGHTED AND TOP-HEAVY-RARE: the weights fall off steeply, and Luck shifts probability up the
+    // table rather than adding a flat bonus, so a lucky build rolls high levels *more often* instead of rolling a
+    // different set. Level drives the stat stacks, the rarity and the power multiplier together, so a level-4 spin is
+    // a genuinely fearsome cast and a level-0 is a cantrip.
+    // The FULL castable spread, field-layers included. A spin lands once every 60 Combo, which is a rate the world
+    // absorbs fine — the carpet of overlapping fields that looked alarming came from the HARNESS rolling 300 spins
+    // back to back to sample the level distribution, not from play. That is fixed on the test side
+    // (`DebugRollFateLevel` rolls without casting); do not thin this table on the strength of a harness artifact.
+    private static readonly FinType[] FateTable = {
+        FinType.PoisonField, FinType.Root, FinType.Halo, FinType.CrimsonRush, FinType.ThornSkin,
+        FinType.WindRush, FinType.WispRoad,
+    };
+    private void SpinFate()
+    {
+        if (Game.I == null || !FaeWitch) return;
+        // pick a castable finisher — passives occupy a slot and never fire, so they can never be the payload
+        FinType t = FateTable[GD.RandRange(0, FateTable.Length - 1)];
+        int guard = 0;
+        while (FinMeta.Passive(t) && guard++ < 8) t = FateTable[GD.RandRange(0, FateTable.Length - 1)];
+        if (FinMeta.Passive(t)) return;
+
+        int lvl = RollFateLevel();
+        LastFateLevel = lvl;
+        var slot = new FinisherSlot {
+            Type = t,
+            Rarity = (Rarity)Mathf.Clamp(lvl, 0, 4),
+            Pow = 1f + 0.18f * lvl,
+            Every = 6,
+            Armed = true,
+        };
+        slot.Stat[0] = lvl; slot.Stat[1] = lvl; slot.Stat[2] = lvl;
+        if (lvl >= 4) slot.Evo[0] = 1;   // only the rarest spin unlocks an evolution
+        Execute(slot);
+        FatesSpun++;
+        Game.I.Sfx?.Release(DamageType.Fae);
+        Fx.Sparks(GlobalPosition + Vector3.Up * 1.4f, DamageTypes.Col(DamageType.Fae), 0.5f, 22, 7f);
+    }
+    // (HARNESS) roll a fate LEVEL without casting anything. Sampling the distribution by actually spinning 300 times
+    // buries the map in real finishers — fields, roads and novas — which is a property of the test, not the route.
+    public int DebugRollFateLevel() => RollFateLevel();
+    // 0..4, steeply falling, with Luck pushing mass up the table.
+    private int RollFateLevel()
+    {
+        float luck = Mathf.Clamp(S.Luck, 0f, 3f);
+        float[] w = { 46f, 26f, 15f, 9f, 4f };
+        for (int i = 0; i < w.Length; i++) w[i] *= 1f + luck * 0.55f * i;   // higher levels gain the most from Luck
+        float total = 0f; foreach (var x in w) total += x;
+        float r = GD.Randf() * total;
+        for (int i = 0; i < w.Length; i++) { r -= w[i]; if (r <= 0f) return i; }
+        return 0;
+    }
+
     private void FireFaeBoomerang()
     {
         Vector3 fwd = -_cam.GlobalTransform.Basis.Z;
@@ -9734,9 +10432,14 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         _wildDead.Clear();
     }
 
+    // (CROSS-WITCH) Wild Magic now belongs to whoever actually WIELDS fae magic, not to the Fae witch alone. It used
+    // to hard-return unless `FaeWitch`, which made every Wild Magic stat unreachable for the other nine even when
+    // they were carrying a fae ability — and the guaranteed path (`ApplyWildMagic`, used by WispRoad and Heartbloom)
+    // was already firing for them, so the chance-based half was the odd one out rather than a deliberate lock.
+    public bool WieldsFae => FaeWitch || OwnsElement(DamageType.Fae);
     public void WildMagic(Enemy e)
     {
-        if (!FaeWitch || e == null || e.Dead || !GodotObject.IsInstanceValid(e)) return;
+        if (!WieldsFae || e == null || e.Dead || !GodotObject.IsInstanceValid(e)) return;
         ulong id = e.GetInstanceId();
         if (_wildCd.TryGetValue(id, out float until) && _wildClock < until) return;
         if (GD.Randf() >= WildMagicChance) return;
@@ -9987,6 +10690,7 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
         if ((!ignoreIFrame && _iframe > 0) || _divFalling || Downed || FullyImmune || Game.I == null || !Game.I.WorldRunning) return;
         if (Game.I.MenuImmune || InsideFaithShield) return;   // (MP) untouchable inside her elemental bubble; and ALL damage is nullified inside a Faith Shield dome
         _combatT = 0f;   // taking fire = in combat; gates fast out-of-combat shield regen (NEW)
+        dmg = EntShare(dmg);   // (ANCIENT WARDEN) the grove eats its cut first — before armor, shield and resist
         if (Armor.Count > 0)   // one shared armor charge eats this whole hit, then pops (thorn charges also burst)
         {
             var ch = Armor[Armor.Count - 1]; Armor.RemoveAt(Armor.Count - 1);
@@ -10004,6 +10708,22 @@ public partial class Player : Node3D, Grove.Dev.Ai.IAiObservable
                 Ring(GlobalPosition, DamageTypes.Col(DamageType.Nature), r, 0.45f);
                 Game.I.NetMgr?.BroadcastVfx(6, GlobalPosition, Vector3.Zero, r, 0f, DamageTypes.Col(DamageType.Nature));
                 Game.I.Sfx?.Impact(DamageType.Nature);
+            }
+            // (RIME) the cold bites whoever was close enough to land the blow: a short freezing burst that damages and
+            // seeds real freeze buildup, so on a Frost witch a popped charge feeds straight back into her shatter loop.
+            // Deliberately tighter than the thorn burst — this is a counter-punch, not an area clear.
+            else if (ch.Kind == ArmorKind.Rime)
+            {
+                float r = 5.5f * S.SpellArea;
+                foreach (var e in Game.I.Enemies.ToArray())
+                    if (e != null && !e.Dead && GodotObject.IsInstanceValid(e) && Flat(e, GlobalPosition) < r + e.Radius)
+                    { e.Hurt(ch.Dmg, DamageType.Frost, true); e.AddFreeze(1.2f + ShatterFreezeStacks, FreezeThreshMul, FrostDurBonus); e.Slow(2.5f, 0.55f); }
+                Game.I.DamageWorld(GlobalPosition, r, ch.Dmg);
+                FrozenShot.FrostTouch(GlobalPosition, r);   // (ABSOLUTE ZERO) a rime burst is frost damage too
+                Ring(GlobalPosition, DamageTypes.Col(DamageType.Frost), r, 0.45f);
+                Game.I.SpawnFrostShatter(GlobalPosition + Vector3.Up * 1.0f, r * 0.5f);
+                Game.I.NetMgr?.BroadcastVfx(6, GlobalPosition, Vector3.Zero, r, 0f, DamageTypes.Col(DamageType.Frost));
+                Game.I.Sfx?.IceShatter(GlobalPosition);
             }
             else
             {

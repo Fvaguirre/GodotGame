@@ -2715,7 +2715,8 @@ public partial class Hud : Control
             Bar(bx, shieldY, sw, 6 * u, p.MaxShield > 0 ? p.Shield / p.MaxShield : 0, DamageTypes.Col(DamageType.Lunar));
         }
         // ARMOR: shared damage-negating charges, shown for EVERY witch at all times.
-        // red = blood (blood wave), green = thorn (Thorn Skin). Empty slots show the current cap.
+        // red = blood (blood wave), green = thorn (Thorn Skin), pale blue = rime (Frost Fortress / a ward drop).
+        // Empty slots show the current cap.
         {
             var blood = DamageTypes.Col(DamageType.Blood);
             float ay = shieldY - 13 * u;
@@ -2725,7 +2726,10 @@ public partial class Hud : Control
                 bool on = i < p.Armor.Count;
                 if (on)
                 {
-                    var cc = p.Armor[i].Thorn ? Palette.Verdant : blood;
+                    var cc = p.Armor[i].Kind switch {
+                        Player.ArmorKind.Thorn => Palette.Verdant,
+                        Player.ArmorKind.Rime  => DamageTypes.Col(DamageType.Frost),
+                        _                      => blood };
                     DrawRect(pr, new Color(cc.R, cc.G, cc.B, 0.92f));
                     Frame(pr, new Color(1f, 1f, 1f, 0.85f), Mathf.Max(1f, u));
                 }

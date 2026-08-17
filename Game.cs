@@ -1829,7 +1829,11 @@ public partial class Game : Node3D
 		Player.Fin.Clear(); Player.Mods.Clear(); Player.Minors.Clear();
 		Player.S = new Stats();
 		Player.DamageMul = 1f; Player.NightAffinity = false; Player.Interventions = 0;
-		Player.DivineWitch = Player.CrimsonWitch = Player.VerdantWitch = Player.GaleWitch = Player.FrostWitch = Player.ForsakenWitch = Player.EmberWitch = Player.ArcaneWitch = false;
+		// (FIX) FaeWitch was missing from BOTH of these resets. WitchIndex reads `FaeWitch ? 9 : ...` FIRST, so once a
+		// run had ever been the Fae witch the flag was never cleared and she stayed witch 9 through every later swap
+		// AND through a restart — her perk tree, affinity-card gating, HUD readouts and every WitchIndex-keyed branch
+		// all kept answering "Fae". Caught by the cross-witch audit, which could not swap off her to test the gates.
+		Player.DivineWitch = Player.CrimsonWitch = Player.VerdantWitch = Player.GaleWitch = Player.FrostWitch = Player.ForsakenWitch = Player.EmberWitch = Player.ArcaneWitch = Player.FaeWitch = false;
 		Player.ResetWitchScalars();   // drop the OLD witch's perk/card scalars — S alone doesn't carry them
 		ConfigureWitch(i);   // sets the new flag + primary/secondary + witch stats, and RetintHands rebuilds the body model
 		Player.Hp = Player.S.MaxHp; Player.Mana = Player.S.ManaMax; Player.DashStock = Player.S.DashCharges;
@@ -6160,6 +6164,29 @@ void fragment() {
 		AddChild(n);   // flat by default in this build (NEW: removed upright rotation)
 		n.GlobalPosition = at + new Vector3(0, 0.1f, 0);
 		n.GetTree().CreateTimer(0.25f).Timeout += () => { if (GodotObject.IsInstanceValid(n)) n.QueueFree(); };
+	}
+
+	// (HEXER) The tell for a Doom bank CHANGING HANDS: a curse tendril snapping from the corpse to its heir. Without
+	// it the route is completely invisible — a foe across the room quietly starts smoking and nothing connects the two.
+	// Built in world space, not parented, because it is a snapshot of one instant and both ends are moving.
+	public void CurseTether(Vector3 from, Vector3 to)
+	{
+		float len = from.DistanceTo(to);
+		if (len < 0.3f) return;
+		var col = DamageTypes.Col(DamageType.Curse);
+		var mat = ToonEmissive(col, 2.6f, 0f);
+		if (mat is StandardMaterial3D sm) { sm.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; sm.AlbedoColor = new Color(col.R, col.G, col.B, 0.85f); }
+		var beam = new MeshInstance3D { Mesh = Vis.Box(new Vector3(0.11f, 0.11f, len)), MaterialOverride = mat };
+		AddChild(beam);
+		beam.GlobalPosition = (from + to) * 0.5f;
+		var dir = (to - from).Normalized();
+		if (Mathf.Abs(dir.Dot(Vector3.Up)) < 0.98f) beam.Basis = Basis.LookingAt(dir, Vector3.Up);
+		var tw = beam.CreateTween(); tw.SetParallel(true);
+		tw.TweenProperty(beam, "scale", new Vector3(0.15f, 0.15f, 1f), 0.34f);
+		tw.TweenProperty(beam, "transparency", 1f, 0.36f);
+		tw.SetParallel(false);
+		tw.TweenCallback(Callable.From(() => { if (GodotObject.IsInstanceValid(beam)) beam.QueueFree(); }));
+		VfxRing(to, col, 1.6f, 0.3f);
 	}
 
 	public void VfxRing(Vector3 at, Color col, float grow, float life)
@@ -10833,7 +10860,11 @@ void fragment() {
 			Player.ResetWitchScalars();   // (MP retry) the ~50 witch scalars perks/cards mutate directly; Stats alone isn't the whole warden
 			Player.ResetPerks();          // and drop the lit perk nodes + fired hidden routes from the dead run
 			Player.DamageMul = 1f; Player.NightAffinity = false; Player.Interventions = 0;
-			Player.DivineWitch = Player.CrimsonWitch = Player.VerdantWitch = Player.GaleWitch = Player.FrostWitch = Player.ForsakenWitch = Player.EmberWitch = Player.ArcaneWitch = false;
+			// (FIX) FaeWitch was missing from BOTH of these resets. WitchIndex reads `FaeWitch ? 9 : ...` FIRST, so once a
+		// run had ever been the Fae witch the flag was never cleared and she stayed witch 9 through every later swap
+		// AND through a restart — her perk tree, affinity-card gating, HUD readouts and every WitchIndex-keyed branch
+		// all kept answering "Fae". Caught by the cross-witch audit, which could not swap off her to test the gates.
+		Player.DivineWitch = Player.CrimsonWitch = Player.VerdantWitch = Player.GaleWitch = Player.FrostWitch = Player.ForsakenWitch = Player.EmberWitch = Player.ArcaneWitch = Player.FaeWitch = false;
 			Player.Level = 1; Player.Xp = 0f; Player.XpNext = 26f; Player.Combo = 0; Player.BestCombo = 0;
 			Player.Ult = Player.UltKind.None; Player.UltCharge = 0f; Player.UltActive = false;
 			Player.UltTier = 0; Player.UltTiers.Clear(); _ultOfferCount = 0;   // (ULT CARDS) fresh witch/run → forget persisted ult tiers + pity

@@ -45,6 +45,35 @@ public static class MinorMeta
     // base combos-per-proc (stacks shorten this)
     public static int Every(MinorType t) => 12;
 
+    // THE RARITY OF A CANTRIP IS FIXED, and it is a POWER BUDGET rather than a frequency dial. Each one is balanced
+    // to its tier, so a Rare cantrip is designed to be better than an Uncommon — the card never rolls at some other
+    // rarity with the same effect (which is what it used to do: `MinorCard` was registered across all five tiers and
+    // threw the rarity away, so a Legendary Moon Mote and a Common Moon Mote were the identical pickup).
+    //
+    // WHAT EARNS A TIER — apply this to anything added later:
+    //   Common    one small thing, no rider (a single-target bolt, or a tight nova)
+    //   Uncommon  the same shape but meaningfully bigger, OR damage plus a light rider
+    //   Rare      a real effect: hard CC, repeatable sustain, or resource generation
+    //   Epic      two effects at once, or one that scales off a stat/mechanic — a build enabler
+    //   Legendary reserved for the witch-locked route cantrips (Player.RouteCharge)
+    //
+    // TIER BY THE FLOOR, NOT THE CEILING: price a cantrip by what it does for a witch who CANNOT scale it. Hex Wisp
+    // reads Epic on a Forsaken (DoomPower is hers alone — nothing outside her tree writes it) and merely good on the
+    // other nine, so it sits at Rare. Clot is the same shape: it banks blood for Crimson and quietly mends for
+    // everybody else.
+    public static Rarity Tier(MinorType t) => t switch {
+        // ---- Common: plain, one target or one small burst ----
+        MinorType.MoonMote or MinorType.RadiantMote or MinorType.Cinder => Rarity.Common,
+        MinorType.IcePrick or MinorType.Sporeling or MinorType.Zephyr   => Rarity.Common,
+        // ---- Uncommon: a harder hit, an area, or a light rider ----
+        MinorType.ArcaneDart or MinorType.Gust or MinorType.FrostNip    => Rarity.Uncommon,
+        MinorType.LunarFlare or MinorType.ManaSpark
+            or MinorType.Ashflare or MinorType.RotTick                  => Rarity.Uncommon,
+        // ---- Rare: hard CC, sustain, or resource generation ----
+        MinorType.ThornSnap or MinorType.Bloodlet
+            or MinorType.Glimmer or MinorType.Clot or MinorType.HexWisp => Rarity.Rare,
+        _ => Rarity.Common };
+
     public static Color Col(MinorType t) => DamageTypes.Col(DType(t));
 
     public static string Desc(MinorType t) => t switch {
